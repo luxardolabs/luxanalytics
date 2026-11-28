@@ -40,6 +40,281 @@ EVENTS_PER_PAGE = 50
 
 Context = dict[str, Any]
 
+# ── Presentation the view decides (fw.no_template_logic) ────────────────
+# Chart configs, a variant per insight and a class per performance category are built here, and the
+# templates only serialize or print them. Tailwind scans this directory for the class names.
+
+# The info_box variant for each insight type a page's core reports; anything else is "brand".
+DEVICE_INSIGHT_VARIANTS = {"info": "brand", "warning": "amber", "attention": "danger"}
+PERFORMANCE_INSIGHT_VARIANTS = {
+    "positive": "brand",
+    "warning": "amber",
+    "attention": "danger",
+}
+
+# A performance category's threshold card, and its colour in an operation's distribution bar.
+CATEGORY_CARD_CLASSES = {
+    "excellent": "border-green-500/30 bg-green-500/5 text-green-400",
+    "good": "border-green-500/20 bg-green-500/5 text-green-300",
+    "average": "border-amber-500/20 bg-amber-500/5 text-amber-400",
+    "slow": "border-orange-500/20 bg-orange-500/5 text-orange-400",
+    "very_slow": "border-red-500/20 bg-red-500/5 text-red-400",
+}
+CATEGORY_BAR_CLASSES = {
+    "excellent": "bg-green-500",
+    "good": "bg-green-400",
+    "average": "bg-amber-400",
+    "slow": "bg-orange-500",
+    "very_slow": "bg-red-500",
+}
+
+_CHART_TOOLTIP = {
+    "backgroundColor": "#282828",
+    "borderColor": "#3f3f3f",
+    "borderWidth": 1,
+    "titleColor": "#ffa500",
+    "bodyColor": "#e2e8f0",
+}
+HEATMAP_COLORS = ["#1e1b2e", "#4a2800", "#b36200", "#ffa500", "#ffd080"]
+
+
+def _with_variants(insights: list[Context], variants: dict[str, str]) -> list[Context]:
+    return [{**i, "variant": variants.get(i["type"], "brand")} for i in insights]
+
+
+def timeline_chart_config(labels: list[str], counts: list[int]) -> Context:
+    """Chart.js: events per hour, a filled brand-orange line on a time axis."""
+    return {
+        "type": "line",
+        "data": {
+            "labels": labels,
+            "datasets": [
+                {
+                    "label": "Events",
+                    "data": counts,
+                    "borderColor": "#ffa500",
+                    "backgroundColor": "rgba(255, 165, 0, 0.08)",
+                    "borderWidth": 2,
+                    "fill": True,
+                    "tension": 0.3,
+                    "pointRadius": 0,
+                    "pointHitRadius": 10,
+                }
+            ],
+        },
+        "options": {
+            "responsive": True,
+            "maintainAspectRatio": False,
+            "interaction": {"intersect": False, "mode": "index"},
+            "plugins": {"legend": {"display": False}, "tooltip": _CHART_TOOLTIP},
+            "scales": {
+                "x": {
+                    "type": "time",
+                    "time": {"tooltipFormat": "MMM d, h:mm a"},
+                    "ticks": {"color": "#64748b", "maxTicksLimit": 12},
+                    "grid": {"color": "#282828"},
+                },
+                "y": {
+                    "beginAtZero": True,
+                    "ticks": {"color": "#64748b"},
+                    "grid": {"color": "#282828"},
+                },
+            },
+        },
+    }
+
+
+def error_timeline_chart_config(labels: list[str], counts: list[int]) -> Context:
+    """Chart.js: errors per hour, red bars."""
+    return {
+        "type": "bar",
+        "data": {
+            "labels": labels,
+            "datasets": [
+                {
+                    "label": "Errors",
+                    "data": counts,
+                    "backgroundColor": "rgba(217, 74, 74, 0.6)",
+                    "borderColor": "#d94a4a",
+                    "borderWidth": 1,
+                }
+            ],
+        },
+        "options": {
+            "responsive": True,
+            "maintainAspectRatio": False,
+            "plugins": {"legend": {"display": False}},
+            "scales": {
+                "x": {"ticks": {"color": "#64748b"}, "grid": {"color": "#1e293b"}},
+                "y": {
+                    "beginAtZero": True,
+                    "ticks": {"color": "#64748b"},
+                    "grid": {"color": "#1e293b"},
+                },
+            },
+        },
+    }
+
+
+def event_types_chart_config(pie_data: list[Context]) -> Context:
+    """ECharts: the top event types as a donut."""
+    return {
+        "backgroundColor": "transparent",
+        "tooltip": {"trigger": "item", "formatter": "{b}: {c} ({d}%)"},
+        "series": [
+            {
+                "type": "pie",
+                "radius": ["40%", "70%"],
+                "center": ["50%", "50%"],
+                "avoidLabelOverlap": True,
+                "itemStyle": {
+                    "borderRadius": 6,
+                    "borderColor": "#121212",
+                    "borderWidth": 2,
+                },
+                "label": {"color": "#94a3b8", "fontSize": 11},
+                "emphasis": {
+                    "label": {
+                        "show": True,
+                        "fontSize": 14,
+                        "fontWeight": "bold",
+                        "color": "#ffffff",
+                    }
+                },
+                "data": pie_data,
+            }
+        ],
+    }
+
+
+def top_screens_chart_config(labels: list[str], totals: list[int]) -> Context:
+    """ECharts: the busiest screens as horizontal brand-orange bars."""
+    return {
+        "backgroundColor": "transparent",
+        "tooltip": {"trigger": "axis", "axisPointer": {"type": "shadow"}},
+        "grid": {"left": 120, "right": 20, "top": 10, "bottom": 20},
+        "xAxis": {
+            "type": "value",
+            "axisLabel": {"color": "#64748b"},
+            "splitLine": {"lineStyle": {"color": "#282828"}},
+        },
+        "yAxis": {
+            "type": "category",
+            "data": labels,
+            "axisLabel": {"color": "#94a3b8", "fontSize": 11},
+            "axisLine": {"show": False},
+            "axisTick": {"show": False},
+        },
+        "series": [
+            {
+                "type": "bar",
+                "data": totals,
+                "itemStyle": {"color": "#ffa500", "borderRadius": [0, 4, 4, 0]},
+                "barWidth": "60%",
+            }
+        ],
+    }
+
+
+def sankey_chart_config(
+    nodes: list[dict[str, str]], links: list[dict[str, str | int]]
+) -> Context:
+    """ECharts: the user flow between screens."""
+    return {
+        "backgroundColor": "transparent",
+        "tooltip": {"trigger": "item", "triggerOn": "mousemove"},
+        "series": [
+            {
+                "type": "sankey",
+                "layout": "none",
+                "emphasis": {"focus": "adjacency"},
+                "nodeAlign": "left",
+                "orient": "horizontal",
+                "draggable": True,
+                "label": {"color": "#e2e8f0", "fontSize": 12},
+                "lineStyle": {"color": "gradient", "curveness": 0.5, "opacity": 0.4},
+                "itemStyle": {"borderWidth": 0},
+                "data": nodes,
+                "links": links,
+            }
+        ],
+    }
+
+
+def _heatmap_axis(
+    screens: list[str], name: str, name_gap: int, rotate: bool
+) -> Context:
+    label: Context = {"color": "#94a3b8", "fontSize": 11, "interval": 0}
+    if rotate:
+        label["rotate"] = 45
+    return {
+        "type": "category",
+        "data": screens,
+        "axisLabel": label,
+        "axisTick": {"show": False},
+        "axisLine": {"show": False},
+        "splitLine": {"show": False},
+        "name": name,
+        "nameLocation": "center",
+        "nameGap": name_gap,
+        "nameTextStyle": {"color": "#64748b", "fontSize": 12},
+    }
+
+
+def transition_heatmap_config(
+    screens: list[str], cells: list[list[int]], max_count: int
+) -> Context:
+    """ECharts: screen-to-screen transition counts, from-screen rows by to-screen columns."""
+    return {
+        "backgroundColor": "transparent",
+        "tooltip": {"position": "top"},
+        "grid": {"top": 10, "bottom": 80, "left": 140, "right": 20},
+        "xAxis": _heatmap_axis(screens, "To", 65, rotate=True),
+        "yAxis": _heatmap_axis(screens, "From", 125, rotate=False),
+        "visualMap": {
+            "min": 0,
+            "max": max_count,
+            "calculable": False,
+            "show": True,
+            "orient": "horizontal",
+            "right": 20,
+            "top": 0,
+            "itemWidth": 12,
+            "itemHeight": 80,
+            "textStyle": {"color": "#94a3b8", "fontSize": 10},
+            "inRange": {"color": HEATMAP_COLORS},
+        },
+        "series": [
+            {
+                "type": "heatmap",
+                "data": cells,
+                "label": {"show": True, "color": "#e2e8f0", "fontSize": 11},
+                "emphasis": {
+                    "itemStyle": {
+                        "shadowBlur": 10,
+                        "shadowColor": "rgba(255, 165, 0, 0.3)",
+                    }
+                },
+                "itemStyle": {"borderWidth": 2, "borderColor": "#121212"},
+            }
+        ],
+    }
+
+
+def distribution_rows(distribution: dict[str, Context]) -> list[Context]:
+    """An operation's distribution bar: the categories with a share, each with its colour."""
+    return [
+        {
+            "category": category,
+            "count": share["count"],
+            "percentage": share["percentage"],
+            "bar_class": CATEGORY_BAR_CLASSES.get(category, "bg-surface-20"),
+            "dot_class": CATEGORY_BAR_CLASSES.get(category, ""),
+        }
+        for category, share in distribution.items()
+        if share["percentage"] > 0
+    ]
+
 
 def cookie_app_id(request: Request) -> str | None:
     """The app the nav selector's cookie names. The cookie holds the id percent-encoded (an app_id
@@ -247,9 +522,12 @@ class DashboardViewService:
             "DashboardViewService", "timeline_context", app_id=app_id
         ):
             points = await self._core.get_timeline_data(app_id=app_id, hours=hours)
+            counts = [p["count"] for p in points]
             return {
-                "timeline_labels": [p["hour"] for p in points],
-                "timeline_counts": [p["count"] for p in points],
+                "timeline_counts": counts,
+                "timeline_chart_config": timeline_chart_config(
+                    [p["hour"] for p in points], counts
+                ),
             }
 
     async def event_types_context(self, app_id: str | None, hours: int) -> Context:
@@ -257,11 +535,13 @@ class DashboardViewService:
             "DashboardViewService", "event_types_context", app_id=app_id
         ):
             stats = await self._core.get_stats_overview(app_id=app_id, hours=hours)
+            pie_data = [
+                {"name": friendly_name(e["name"]), "value": e["count"]}
+                for e in stats["top_events"]
+            ]
             return {
-                "pie_data": [
-                    {"name": friendly_name(e["name"]), "value": e["count"]}
-                    for e in stats["top_events"]
-                ]
+                "pie_data": pie_data,
+                "event_types_chart_config": event_types_chart_config(pie_data),
             }
 
     async def top_screens_context(self, app_id: str | None, hours: int) -> Context:
@@ -274,9 +554,12 @@ class DashboardViewService:
             # The ten busiest screens, busiest at the top: ECharts draws a category axis
             # bottom-up, so the lists run least-busy first.
             top = list(reversed(features["screens"][:TOP_SCREENS_CHARTED]))
+            bar_data = [s["total"] for s in top]
             return {
-                "bar_labels": [friendly_name(s["name"]) for s in top],
-                "bar_data": [s["total"] for s in top],
+                "bar_data": bar_data,
+                "top_screens_chart_config": top_screens_chart_config(
+                    [friendly_name(s["name"]) for s in top], bar_data
+                ),
             }
 
     # ── Events ───────────────────────────────────────────────────────────
@@ -375,6 +658,9 @@ class DashboardViewService:
                 hours,
                 {
                     **data,
+                    "insights": _with_variants(
+                        data["insights"], DEVICE_INSIGHT_VARIANTS
+                    ),
                     "events_per_device": round(events / devices, 1) if devices else 0,
                     "testflight_pct": round(
                         testflight["testflight"] / installs * 100, 1
@@ -396,8 +682,9 @@ class DashboardViewService:
                 hours,
                 {
                     **data,
-                    "error_timeline_labels": [p["hour"] for p in points],
-                    "error_timeline_counts": [p["count"] for p in points],
+                    "error_timeline_chart_config": error_timeline_chart_config(
+                        [p["hour"] for p in points], [p["count"] for p in points]
+                    ),
                 },
             )
 
@@ -408,7 +695,39 @@ class DashboardViewService:
             data = await self._core.get_performance_analytics(
                 app_id=app_id, hours=hours
             )
-            return self._page("performance", app_id, hours, data)
+            summary = data.get("performance_summary") or {}
+            threshold_cards = [
+                {
+                    "category": category,
+                    "threshold": threshold,
+                    "classes": CATEGORY_CARD_CLASSES.get(category, ""),
+                }
+                for category, threshold in summary.get(
+                    "performance_thresholds", {}
+                ).items()
+            ]
+            operations = [
+                {
+                    **op,
+                    "distribution_rows": distribution_rows(
+                        op["performance_distribution"]
+                    ),
+                }
+                for op in data["operations"]
+            ]
+            return self._page(
+                "performance",
+                app_id,
+                hours,
+                {
+                    **data,
+                    "operations": operations,
+                    "threshold_cards": threshold_cards,
+                    "insights": _with_variants(
+                        data["insights"], PERFORMANCE_INSIGHT_VARIANTS
+                    ),
+                },
+            )
 
     async def features_context(self, app_id: str | None, hours: int) -> Context:
         with create_service_span(
@@ -482,7 +801,16 @@ class DashboardViewService:
                     "heatmap_tooltip_screens": [
                         html.escape(s) for s in heatmap["screens"]
                     ],
-                    "heatmap_max": max((d[2] for d in heatmap["data"]), default=1),
+                    "heatmap_chart_config": transition_heatmap_config(
+                        heatmap["screens"],
+                        heatmap["data"],
+                        max((d[2] for d in heatmap["data"]), default=1),
+                    ),
+                    "sankey_chart_config": sankey_chart_config(
+                        data["sankey_data"]["nodes"], data["sankey_data"]["links"]
+                    )
+                    if data.get("sankey_data")
+                    else None,
                     "flow_rows": flow_rows,
                     "screen_cards": screen_cards,
                     # hours=0 is "All": a per-hour rate over an unbounded window means nothing.
@@ -582,9 +910,16 @@ class DashboardViewService:
                 }
                 for s in profile["sessions"]
             ]
+            first, last = profile.get("first_seen"), profile.get("last_seen")
             # With no app selected the totals span every app: the panel says so and names the app
             # on each session, device and error row.
-            return {**profile, "sessions": sessions, "all_apps": not app_id}
+            return {
+                **profile,
+                "sessions": sessions,
+                "all_apps": not app_id,
+                # Calendar span, counting both ends: seen once is one day active.
+                "days_active": (last - first).days + 1 if first and last else None,
+            }
 
     async def session_detail_context(
         self, session_id: str, app_id: str | None

@@ -20,8 +20,7 @@
 {% if insights %}
 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 mb-6">
     {% for insight in insights %}
-    {% set variant_map = {'positive': 'brand', 'warning': 'amber', 'attention': 'danger'} %}
-    {% call info_box(title=insight.title, variant=variant_map.get(insight.type, 'brand')) %}
+    {% call info_box(title=insight.title, variant=insight.variant) %}
         <p class="text-sm text-slate-300">{{ insight.description }}</p>
     {% endcall %}
     {% endfor %}
@@ -29,22 +28,15 @@
 {% endif %}
 
 {# ── Dynamic Performance Thresholds ── #}
-{% if performance_summary and performance_summary.performance_thresholds %}
+{% if threshold_cards %}
 <div class="mb-6">
 {% call analytics_card("Dynamic Performance Categories") %}
     <p class="text-sm text-slate-500 mb-4">Categories auto-calculated from your actual performance distribution:</p>
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-        {% set cat_colors = {
-            'excellent': 'border-green-500/30 bg-green-500/5 text-green-400',
-            'good': 'border-green-500/20 bg-green-500/5 text-green-300',
-            'average': 'border-amber-500/20 bg-amber-500/5 text-amber-400',
-            'slow': 'border-orange-500/20 bg-orange-500/5 text-orange-400',
-            'very_slow': 'border-red-500/20 bg-red-500/5 text-red-400'
-        } %}
-        {% for category, threshold in performance_summary.performance_thresholds.items() %}
-        <div class="rounded-lg border p-3 {{ cat_colors.get(category, '') }}">
-            <div class="font-semibold capitalize text-sm">{{ category | replace('_', ' ') }}</div>
-            <div class="text-xs text-slate-500 mt-1">{{ threshold }}</div>
+        {% for card in threshold_cards %}
+        <div class="rounded-lg border p-3 {{ card.classes }}">
+            <div class="font-semibold capitalize text-sm">{{ card.category | replace('_', ' ') }}</div>
+            <div class="text-xs text-slate-500 mt-1">{{ card.threshold }}</div>
         </div>
         {% endfor %}
     </div>
@@ -97,24 +89,19 @@
             {# Performance Distribution Bar #}
             <div class="mb-4">
                 <h5 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Performance Distribution</h5>
-                {% set dist_colors = {'excellent': 'bg-green-500', 'good': 'bg-green-400', 'average': 'bg-amber-400', 'slow': 'bg-orange-500', 'very_slow': 'bg-red-500'} %}
                 <div class="flex h-5 rounded overflow-hidden mb-2 bg-surface-20">
-                    {% for category, data in op.performance_distribution.items() %}
-                    {% if data.percentage > 0 %}
-                    <div class="w-[var(--bar-w)] {{ dist_colors.get(category, 'bg-surface-20') }}" style="--bar-w: {{ data.percentage }}%"
-                         title="{{ category }}: {{ data.count }} ({{ data.percentage }}%)"></div>
-                    {% endif %}
+                    {% for row in op.distribution_rows %}
+                    <div class="w-[var(--bar-w)] {{ row.bar_class }}" style="--bar-w: {{ row.percentage }}%"
+                         title="{{ row.category }}: {{ row.count }} ({{ row.percentage }}%)"></div>
                     {% endfor %}
                 </div>
                 <div class="flex flex-wrap gap-3 text-xs">
-                    {% for category, data in op.performance_distribution.items() %}
-                    {% if data.percentage > 0 %}
+                    {% for row in op.distribution_rows %}
                     <span class="flex items-center gap-1">
-                        <span class="w-2.5 h-2.5 rounded-sm {{ dist_colors.get(category, '') }}"></span>
-                        <strong class="capitalize">{{ category | replace('_', ' ') }}:</strong>
-                        <span class="text-slate-500">{{ data.percentage }}% ({{ data.count }})</span>
+                        <span class="w-2.5 h-2.5 rounded-sm {{ row.dot_class }}"></span>
+                        <strong class="capitalize">{{ row.category | replace('_', ' ') }}:</strong>
+                        <span class="text-slate-500">{{ row.percentage }}% ({{ row.count }})</span>
                     </span>
-                    {% endif %}
                     {% endfor %}
                 </div>
             </div>

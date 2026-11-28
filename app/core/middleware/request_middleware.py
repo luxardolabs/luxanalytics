@@ -38,6 +38,8 @@ def inflate_body(body: bytes, limit: int) -> tuple[bytes, bool] | None:
     authentication, so an unbounded inflate let one small anonymous request exhaust memory."""
     for wbits, legacy in ((zlib.MAX_WBITS, False), (-zlib.MAX_WBITS, True)):
         inflater = zlib.decompressobj(wbits)
+        # swallowed-exceptions: a format probe, not a dropped item. The next format is tried, and
+        # a body that neither decodes returns None, which the caller refuses.
         try:
             out = inflater.decompress(body, limit + 1)
         except zlib.error:

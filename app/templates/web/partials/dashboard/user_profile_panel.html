@@ -25,7 +25,7 @@
                     {{ kv_pair("First Seen", first_seen | datetime('medium') if first_seen else '—') }}
                     {{ kv_pair("Last Seen", last_seen | datetime('medium') if last_seen else '—') }}
                     {{ kv_pair("Event Types", event_types) }}
-                    {{ kv_pair("Days Active", ((last_seen - first_seen).days + 1) if first_seen and last_seen else '—') }}
+                    {{ kv_pair("Days Active", days_active if days_active is not none else '—') }}
                 {% endcall %}
             {% endcall %}
 

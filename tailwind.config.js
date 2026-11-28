@@ -7,6 +7,8 @@ export default {
   content: [
     './app/templates/**/*.html',
     './app/static/js/**/*.js',
+    // View services hand templates finished class names (fw.no_template_logic).
+    './app/services/views/**/*.py',
   ],
   safelist: [
     // Grid layout classes (built dynamically in Jinja macros via dicts)

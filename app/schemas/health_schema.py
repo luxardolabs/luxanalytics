@@ -1,4 +1,5 @@
-"""GET /health: the contract the container health check and monitoring read."""
+"""GET /health (liveness, monitoring and `make smoke`) and GET /health/ready (the container
+healthcheck)."""
 
 from typing import Literal
 
@@ -26,6 +27,12 @@ class DatabaseHealth(BaseModel):
 class RedisHealth(BaseModel):
     status: Literal["healthy", "unhealthy", "not configured"]
     error: str | None = None
+
+
+class ReadinessResponse(BaseModel):
+    """200 with "ready" while the database answers, 503 with "unavailable" otherwise."""
+
+    status: Literal["ready", "unavailable"]
 
 
 class HealthResponse(BaseModel):

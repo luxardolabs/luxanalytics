@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.372.0",
+  "guard_version": "0.377.6",
   "repo": "/repo",
   "targets": [
     {
@@ -1761,13 +1761,13 @@
         },
         {
           "rule": "fw.rate_limit_key_unspoofable",
-          "status": "PASS",
+          "status": "INERT",
           "since": "0.278.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": false,
-          "inert_reason": "",
+          "inert": true,
+          "inert_reason": "no key read here is client-chosen, but whom nginx believes about the client's address could not be decided: nginx `set_real_ip_from 172.30.0.2 with real_ip_header X-Forwarded-For` trusts 172.30.0.2, which may be the gateway the docker daemon's address pool hands network `luxardolabs` in `compose.yml`, the networks of a `docker run` whose options this reading cannot parse (no static read sees that pool): pin the network's subnet (ipam.config) so its gateway is a committed fact",
           "fix": "",
           "example": ""
         },
@@ -2025,14 +2025,14 @@
         },
         {
           "rule": "fw.no_concurrent_session_use",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.328.0",
-          "violations": 1,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
-          "fix": "Run the branches one after another (`a = await ...; b = await ...`). Gather only work that touches no session (external HTTP, push sends, file I/O), or give each branch its own session from the repo's session owner (`async with get_db_context() as s:` inside the branch). Each branch then holds its own pooled connection, and a request that already holds get_db must not open more (fw.no_nested_session). See --playbook db-mutations \u00a79.",
+          "fix": "",
           "example": ""
         },
         {
@@ -2092,6 +2092,150 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "target does not declare api_only = true \u2014 no attestation to check",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.no_hand_rolled_macro_components",
+          "status": "PASS",
+          "since": "0.374.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.enum_validates_strings",
+          "status": "INERT",
+          "since": "0.374.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "the rule reads every model column whose type is (or SQLAlchemy infers) an Enum. See --playbook enum-typing.",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.optional_header_empty_safe",
+          "status": "PASS",
+          "since": "0.374.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_neutral_family",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].neutral`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_hues_in_macros",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].hues_in`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_text_contrast",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].text_floor`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_flat_elevation",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].flat`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_no_mono_figures",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].figure_filters`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_closed_vocabulary",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].closed_vocab_macros`) to hold its templates to them; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_chart_palette",
+          "status": "INERT",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "no [design] table declared: declare `[design].chart_palette = \"<module>:<NAME>\"` to hold chart colours to one constant; off until then",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.compose_app_healthcheck_ready",
+          "status": "PASS",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.narrow_except_skip_is_logged",
+          "status": "PASS",
+          "since": "0.376.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
           "fix": "",
           "example": ""
         },
@@ -2253,11 +2397,11 @@
         }
       ],
       "summary": {
-        "PASS": 156,
-        "FAIL": 1,
+        "PASS": 160,
+        "FAIL": 0,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 30
+        "INERT": 39
       }
     }
   ],
@@ -2372,9 +2516,33 @@
         "example": ""
       },
       {
+        "rule": "repo.python_bytecode_compiled",
+        "status": "PASS",
+        "since": "0.376.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
         "rule": "repo.runtime_user_cannot_write_code",
         "status": "PASS",
         "since": "0.334.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.os_packages_refreshed",
+        "status": "PASS",
+        "since": "0.376.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
@@ -2936,15 +3104,63 @@
         "example": ""
       },
       {
-        "rule": "repo.compose_pg_healthcheck_tcp",
-        "status": "FAIL",
-        "since": "0.358.0",
-        "violations": 1,
+        "rule": "repo.compose_jaeger_bounded",
+        "status": "INERT",
+        "since": "0.376.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": true,
+        "inert_reason": "the deployed stack in the committed compose files runs no Jaeger \u2014 nothing to check",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.compose_healthcheck_canonical",
+        "status": "PASS",
+        "since": "0.376.0",
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "Probe over TCP so the check cannot pass against initdb's temporary socket-only server: `test: [\"CMD-SHELL\", \"pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB\"]`, or an authenticated query, `PGPASSWORD=$$POSTGRES_PASSWORD psql -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB -tAc 'select 1'`. See --playbook compose-hygiene.",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.compose_logs_bounded",
+        "status": "PASS",
+        "since": "0.374.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.compose_no_source_mounts",
+        "status": "PASS",
+        "since": "0.376.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.compose_pg_healthcheck_tcp",
+        "status": "PASS",
+        "since": "0.358.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
         "example": ""
       },
       {
@@ -3165,20 +3381,20 @@
       }
     ],
     "summary": {
-      "PASS": 72,
-      "FAIL": 1,
+      "PASS": 78,
+      "FAIL": 0,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 2
+      "INERT": 3
     }
   },
   "summary": {
-    "PASS": 228,
-    "FAIL": 2,
+    "PASS": 238,
+    "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 32
+    "INERT": 42
   },
-  "commit": "41d8eb1e6e3b2bc37b3ec3a943a1c7f8f04acde6",
-  "generated_at": "2026-11-19T01:44:36Z"
+  "commit": "23ff7bd57eeb5dab8584d41e610ed20dff50e217",
+  "generated_at": "2026-11-28T18:02:58Z"
 }

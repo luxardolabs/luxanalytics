@@ -69,101 +69,18 @@
 {% call analytics_card("User Flow") %}
     <div id="journey-sankey"
          class="h-[400px]"
-         data-echart-config='{{ {
-             "backgroundColor": "transparent",
-             "tooltip": {"trigger": "item", "triggerOn": "mousemove"},
-             "series": [{
-                 "type": "sankey",
-                 "layout": "none",
-                 "emphasis": {"focus": "adjacency"},
-                 "nodeAlign": "left",
-                 "orient": "horizontal",
-                 "draggable": true,
-                 "label": {"color": "#e2e8f0", "fontSize": 12},
-                 "lineStyle": {"color": "gradient", "curveness": 0.5, "opacity": 0.4},
-                 "itemStyle": {"borderWidth": 0},
-                 "data": sankey_data.nodes,
-                 "links": sankey_data.links
-             }]
-         } | tojson_safe }}'></div>
+         data-echart-config='{{ sankey_chart_config | tojson_safe }}'></div>
 {% endcall %}
 </div>
 {% endif %}
 
 {# ── Transition Heatmap ── #}
 {% if transition_heatmap and transition_heatmap.data %}
-{% set hm = transition_heatmap %}
 <div class="mb-6">
 {% call analytics_card("Screen Transitions") %}
     <div id="transition-heatmap"
          class="h-[var(--chart-h)] min-h-[300px]" style="--chart-h: {{ heatmap_height }}px"
-         data-echart-config='{{ {
-             "backgroundColor": "transparent",
-             "tooltip": {
-                 "position": "top"
-             },
-             "grid": {
-                 "top": 10,
-                 "bottom": 80,
-                 "left": 140,
-                 "right": 20
-             },
-             "xAxis": {
-                 "type": "category",
-                 "data": hm.screens,
-                 "axisLabel": {"color": "#94a3b8", "fontSize": 11, "rotate": 45, "interval": 0},
-                 "axisTick": {"show": false},
-                 "axisLine": {"show": false},
-                 "splitLine": {"show": false},
-                 "name": "To",
-                 "nameLocation": "center",
-                 "nameGap": 65,
-                 "nameTextStyle": {"color": "#64748b", "fontSize": 12}
-             },
-             "yAxis": {
-                 "type": "category",
-                 "data": hm.screens,
-                 "axisLabel": {"color": "#94a3b8", "fontSize": 11, "interval": 0},
-                 "axisTick": {"show": false},
-                 "axisLine": {"show": false},
-                 "splitLine": {"show": false},
-                 "name": "From",
-                 "nameLocation": "center",
-                 "nameGap": 125,
-                 "nameTextStyle": {"color": "#64748b", "fontSize": 12}
-             },
-             "visualMap": {
-                 "min": 0,
-                 "max": heatmap_max,
-                 "calculable": false,
-                 "show": true,
-                 "orient": "horizontal",
-                 "right": 20,
-                 "top": 0,
-                 "itemWidth": 12,
-                 "itemHeight": 80,
-                 "textStyle": {"color": "#94a3b8", "fontSize": 10},
-                 "inRange": {
-                     "color": ["#1e1b2e", "#4a2800", "#b36200", "#ffa500", "#ffd080"]
-                 }
-             },
-             "series": [{
-                 "type": "heatmap",
-                 "data": hm.data,
-                 "label": {
-                     "show": true,
-                     "color": "#e2e8f0",
-                     "fontSize": 11
-                 },
-                 "emphasis": {
-                     "itemStyle": {"shadowBlur": 10, "shadowColor": "rgba(255, 165, 0, 0.3)"}
-                 },
-                 "itemStyle": {
-                     "borderWidth": 2,
-                     "borderColor": "#121212"
-                 }
-             }]
-         } | tojson_safe }}'
+         data-echart-config='{{ heatmap_chart_config | tojson_safe }}'
          data-heatmap-screens='{{ heatmap_tooltip_screens | tojson_safe }}'></div>
 {% endcall %}
 </div>

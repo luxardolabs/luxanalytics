@@ -1,5 +1,8 @@
-"""HealthCoreService — the liveness report: database reachability + pool counters, Redis."""
+"""HealthCoreService — the liveness report (database reachability + pool counters, Redis) and the
+readiness check the container healthcheck probes."""
 
+import asyncio
+import logging
 import time
 
 from redis.exceptions import RedisError
@@ -16,8 +19,32 @@ from app.schemas.health_schema import (
     RedisHealth,
 )
 
+logger = logging.getLogger(__name__)
+
+# Under the probe's own 2 s budget (scripts/healthcheck.py), so a wedged database answers "not
+# ready" instead of timing the probe out.
+READY_PING_TIMEOUT_SECONDS = 1.5
+
+
+class DatabaseNotReady(Exception):
+    """The database did not answer SELECT 1 within READY_PING_TIMEOUT_SECONDS."""
+
 
 class HealthCoreService:
+    async def ensure_ready(self) -> None:
+        """Return when the database answers SELECT 1 within the bound; raise DatabaseNotReady."""
+        with create_service_span("HealthCoreService", "ensure_ready"):
+            try:
+                async with asyncio.timeout(READY_PING_TIMEOUT_SECONDS):
+                    await ping_database()
+            except (SQLAlchemyError, OSError, TimeoutError) as e:
+                record_exception_in_span(e)
+                logger.warning(
+                    "Readiness: the database did not answer",
+                    extra={"error_type": type(e).__name__},
+                )
+                raise DatabaseNotReady from e
+
     async def report(self) -> HealthResponse:
         """`status` is "healthy" when the database answers, otherwise "degraded"."""
         with create_service_span("HealthCoreService", "report"):

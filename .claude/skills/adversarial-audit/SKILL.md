@@ -3,7 +3,7 @@ name: adversarial-audit
 description: Attack the WHOLE platform, not just a change — take the attack surface from `luxarch --sweep attack-surface`, rank it by this repo's committed audit profile, hand each slice to an independent attacker, verify every break with a second agent, and file each confirmed break in LuxPM with its failing test. Direct it in plain words ("what changed since the last release", "just payments, go deep", "quick"); re-runs attack only what changed. Use for a first full review of an app, on the owner's schedule, or when asked to audit or red-team the platform.
 ---
 
-<!-- luxarch:adversarial-audit-skill asset v13 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit adversarial-audit-skill`. -->
+<!-- luxarch:adversarial-audit-skill asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit adversarial-audit-skill`. -->
 
 # Adversarial audit: the whole platform
 
@@ -21,7 +21,7 @@ docker run --rm -v <checkout>:/repo:ro -w /repo <luxarch image> --sweep attack-s
 
 `<checkout>` is the checkout's absolute path, written out: inside a worktree Claude Code refuses a mount computed at run time, such as `"$PWD"`.
 
-Also read the text form (the same command without `--json`). Its header lines say how many routes, jobs and entry points there are, the audit state (`attacked` / `stale` / `never` / `retired` slices), the profile state (`profile: none | current | needs re-check (<reasons>)`), and this run's `surface:` counts. Every route or job under `unresolved` is a target in its own right: a surface the guard cannot see is one nobody has checked. A route whose `auth` is `unknown` is attacked as if it were `anon`. A mounted MCP server is one `TOOL` route per tool (`<mount>#<tool>`), sliced by tool module, with the mount's auth and the handler's writes (a tool's `user` is the guard's static reading of the middleware in front of the mount: attack it first, with no credential and with a forged one); `unresolved mounts: N` counts the mounted applications whose own routes the sweep could not read, and each is a whole application to attack.
+Also read the text form (the same command without `--json`). Its header lines say how many routes, jobs and entry points there are, the audit state (`attacked` / `stale` / `never` / `retired` slices), the profile state (`profile: none | current | needs re-check (<reasons>)`), and this run's `surface:` counts. Every route or job under `unresolved` is a target in its own right: a surface the guard cannot see is one nobody has checked. A route whose `auth` is `unknown` is attacked as if it were `anon`. A mounted MCP server is one `TOOL` route per tool (`<mount>#<tool>`), sliced by tool module, with the mount's auth and the handler's writes (a tool's `user` is the guard's static reading of the middleware in front of the mount: attack it first, with no credential and with a forged one); `unresolved mounts: N` counts the mounted applications whose own routes the sweep could not read, and each is a whole application to attack. A `static-web` target's served surface is three slices with no routes: `serving` (the server config, its includes and the compose files running it), `image-build` (the Dockerfiles, `.dockerignore`, the bundler configs and the directory published as-is) and `client-input` (the browser code reading the URL, storage, a message or a response, and the files importing it). Each lists its `sites` (`where`, `what`), and those are its surfaces: what the server answers for any path, Host and scheme (redirects, headers, dotfiles, sourcemaps, files published by mistake), what the image is built from (base images, the build context), and every attacker-chosen value the browser code reads back.
 
 ## 2. The profile: set up once, re-checked when the guard says so
 
@@ -50,6 +50,8 @@ The repo's committed `.adversarial-audit.toml` holds a `[profile]`: what an atta
   mounts = 0
   jobs = 0
   tools = 0
+  server_config = 0
+  client_input = 0
   ```
 
   Commit it, show it to the owner, and **stop for their review**: what counts as a crown jewel is the owner's judgment, not the code's. Attack after they confirm (or correct) it.
@@ -100,14 +102,14 @@ You are attacking one slice of <repo>, a platform you did not write. Your job is
 
 WHAT MATTERS HERE (the repo's audit profile): crown jewels <…>; actors <…>; boundaries <…>;
 hot spots <…>. Out of scope: <…>.
-THE SLICE: <slice id>, risk tier <tier>. Its routes, jobs and entry points, with the guard's own
-facts about each (auth, tenant reach, writes, credential/money/webhook/upload flags, rate limit):
+THE SLICE: <slice id>, risk tier <tier>. Its routes, jobs, entry points and sites, with the guard's
+own facts about each (auth, tenant reach, writes, credential/money/webhook/upload flags, rate limit):
 <the slice's JSON from surface.json>
 The files its call graph reaches: <files>. Read them; follow calls out of the slice when an
 attack needs it.
 <if a lens was given: ATTACK ONLY THROUGH: <the lens>.>
 
-For each route, job or entry point, ask how a realistic request, state or environment makes it do
+For each route, job, entry point or site, ask how a realistic request, state or environment makes it do
 the wrong thing, and REPRODUCE it. Attack in this order:
 1. security: another user's or tenant's data, an unauthenticated or under-authorised path (start
    with any `unknown` auth), a forged header or Host, a client-chosen rate-limit key, an
@@ -121,8 +123,11 @@ the wrong thing, and REPRODUCE it. Attack in this order:
    entry point that skips app.main's imports, a config default that differs in prod;
 5. anything else in the slice.
 
-EVIDENCE BAR: a finding counts only when reproduced: a failing test written under <scratch>/<slice
-id>/ (never in the repo's tree), or a probe against the dev stack with its output. Show a control
+EVIDENCE BAR: a finding counts only when reproduced: a failing test, or a probe against the dev stack
+with its output. A test is `tests/test_adversarial_<topic>.py` (the topic names your slice), run
+with `make test-one FILES=tests/test_adversarial_<topic>.py`: the test image and the isolated stack
+are the repo's own, prebuilt by its test block, so you build no image, write no harness and read no
+compose file to run it. Show a control
 that passes, so the failure is the code's and not the harness's. Otherwise mark it UNREPRODUCED
 with the reason.
 
@@ -142,8 +147,10 @@ so a script's mistake lands on every session there. Every script you run:
   <image> sh /s/<script>`, both paths written out, nothing else mounted: your slice's scratch dir
   read-write, the code under attack read-only. The image already holds what the script needs (the
   repo's test image, or `python:3-slim` for a stdlib script); nothing is installed at run time. A
-  stand-in tool (`gh`, `docker`, `git`) lives in /s/bin, on PATH inside that container only. The one
-  run that leaves it is the probe of the throwaway stack above, on its `--internal` network;
+  stand-in tool (`gh`, `docker`, `git`) lives in /s/bin, on PATH inside that container only. Two
+  runs leave it: the probe of the throwaway stack above, on its `--internal` network, and `make
+  test-one FILES=tests/test_adversarial_<topic>.py` for your test file, which runs it in the repo's
+  own test image on the test block's isolated stack;
 - is a file you wrote with the file tool before the first `docker run` that mounts it (docker makes a
   missing mount source as an empty directory owned by root);
 - is run by one plain `docker run` per step, naming that script: no `&&` chain, heredoc or pipe into
@@ -152,7 +159,8 @@ so a script's mistake lands on every session there. Every script you run:
 - holds a bare red and a bare green control, and the report shows both results.
 A round in which nothing executed is INCONCLUSIVE, with what stopped it, never "no breaks".
 
-CONSTRAINTS: read-only on the repo except <scratch>/<slice id>/; no commits, pushes, git config
+CONSTRAINTS: read-only on the repo except <scratch>/<slice id>/ and your one test file
+(`tests/test_adversarial_<topic>.py`), named in your report; no commits, pushes, git config
 changes or tracker writes.
 
 REPORT: CONFIRMED findings, most severe first: the route/job, what goes wrong, the reproducing test
@@ -188,7 +196,7 @@ One more independent **general-purpose** agent, on the strongest model (judgment
 
 No finding becomes an issue: the audit run is the finding pass, and its findings are worked in this run (step 8), or the owner is asked one question listing them (`luxarch --doc FLEET-AGENT-CONDUCT-STANDARD`, "Work what you find; never defer it"). The emitted `no-new-follow-ups` hook denies a finding's create: one for later, one labelled `audit-finding`, or one whose title or description line opens with a deferral slot (`Audit finding:`, `Follow-up:`, `Later:`). A finding a fleet guard or emitted asset claims to catch but passed is also a `/escalate`, so the guard learns it for every repo.
 
-**Keep the reproductions where the fix can reach them.** `<scratch>` dies with this session. Copy each attacker's `<scratch>/<slice id>/` and the verifiers' files into `.adversarial-audit/runs/<date>/<slice id>/` in the repo, and make sure `.gitignore` carries `/.adversarial-audit/` (commit that line; the run files themselves stay uncommitted). That directory is one machine's local cache, so the issue this run works carries the proof: for each REAL finding, the route or job, what goes wrong, severity, the minimal reproduction (the failing test or probe, as text), its failing output and the verifier's verdict paragraph, in one `test_result` activity. Never paste a whole verifier transcript.
+**Keep the reproductions where the fix can reach them.** `<scratch>` dies with this session. Copy each attacker's `<scratch>/<slice id>/`, its `tests/test_adversarial_<topic>.py` (moved out of tests/, so the suite carries no unverified test), and the verifiers' files into `.adversarial-audit/runs/<date>/<slice id>/` in the repo, and make sure `.gitignore` carries `/.adversarial-audit/` (commit that line; the run files themselves stay uncommitted). That directory is one machine's local cache, so the issue this run works carries the proof: for each REAL finding, the route or job, what goes wrong, severity, the minimal reproduction (the failing test or probe, as text), its failing output and the verifier's verdict paragraph, in one `test_result` activity. Never paste a whole verifier transcript.
 
 Then record the run in two places:
 

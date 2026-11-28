@@ -40,11 +40,12 @@ RUN poetry install --no-root --only main \
 # ---- production: what ships (the default — last — stage) ----
 FROM python:3.14-slim AS production
 
-# Current OS packages (the release gate refuses fixable HIGH/CRITICAL), curl for the
-# HEALTHCHECK only, and no pip in the system interpreter either.
+# Current OS packages (the release gate refuses fixable HIGH/CRITICAL), and no pip in the system
+# interpreter either. The image block passes today's UTC date, so the build cache re-runs this layer
+# daily (repo.os_packages_refreshed); the healthcheck needs no curl (scripts/healthcheck.py).
+ARG OS_UPGRADE_DATE
 RUN apt-get update \
     && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \
     && python -m pip uninstall -y pip
 
@@ -60,15 +61,22 @@ COPY app ./app
 COPY --from=css /build/app/static/css/app.css /app/app/static/css/app.css
 COPY alembic ./alembic
 COPY alembic.ini ./
+# The container's one healthcheck probe (luxarch --emit healthcheck): standard library only.
+COPY scripts/healthcheck.py ./scripts/healthcheck.py
 
 # The code stays root-owned: the runtime user reads it and can rewrite none of it. COPY keeps each
 # file's mode from the build context, so a 0600 file in a checkout would be unreadable and a 0666 one
 # writable: set both. The app writes nothing to disk (logs go to stdout), so it owns no directory here.
 RUN chmod -R a+rX,go-w /app && useradd -m -u 1000 luxanalytics
+# Bytecode for the installed packages and the app (repo.python_bytecode_compiled): Poetry installs
+# without compiling and the runtime user cannot write __pycache__, so every process would recompile
+# its imports. A package file that does not compile is skipped, as pip does; the app's must compile.
+RUN python -m compileall -q -j 0 "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" || true; python -m compileall -q -j 0 /app
 USER luxanalytics
 
+# Readiness: 2xx only while the database answers (fw.compose_app_healthcheck_ready).
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:4000/health || exit 1
+    CMD ["python", "-I", "-S", "/app/scripts/healthcheck.py", "http", "/health/ready", "4000"]
 
 EXPOSE 4000
 
@@ -84,7 +92,8 @@ LABEL org.opencontainers.image.version="$BUILD_VERSION" \
       org.opencontainers.image.source="https://github.com/luxardolabs/luxanalytics" \
       org.opencontainers.image.title="luxanalytics"
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "4000"]
+# The entrypoint module: configure_logging(), then uvicorn.run in one process (app/main.py main()).
+CMD ["python", "-m", "app.main"]
 
 # ---- test: the SHIPPED layers + the dev group, from the same lock ----
 # FROM production, putting back what production stripped (FLEET-BUILD-DEPLOY-STANDARD, "Lint &

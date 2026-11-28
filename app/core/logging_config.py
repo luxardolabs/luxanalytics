@@ -1,4 +1,4 @@
-# luxarch:logging asset v12 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit logging`.
+# luxarch:logging asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit logging`.
 """The fleet's ONE logging setup: standard-library `logging`, one JSON line per record on stdout.
 
 Why the standard library (sources in `luxarch --playbook logging`): every log platform the fleet might
@@ -34,9 +34,14 @@ Per-request context (on every line logged inside it, across awaits):
         response = await call_next(request)
 
 Starting uvicorn from code with an app OBJECT (`uvicorn.run(app)`, `uvicorn.Config(app)`) re-applies
-uvicorn's own text config after this one: pass `log_config=None`. The `uvicorn app.main:app` CLI,
-`--reload` and workers are unaffected. A separate process (a `multiprocessing` spawn/forkserver child,
-a script with its own `__main__`) starts with stock logging: call `configure_logging()` there too.
+uvicorn's own text config after this one: pass `log_config=None`. Under the `uvicorn app.main:app` CLI
+each worker imports the app and logs through this module, but with `--workers` above 1 (or
+`--reload`) PID 1 is uvicorn's supervisor, which never imports the app: its start, stop and
+child-died lines are uvicorn's plain text. Start such a server from the service's own entrypoint
+instead (`python -m app.main`: call `configure_logging()`, then `uvicorn.run("app.main:app",
+workers=n, log_config=None)`), so the supervisor logs through this module too. A separate process (a
+`multiprocessing` spawn/forkserver child, a script with its own `__main__`) starts with stock logging:
+call `configure_logging()` there too.
 
 A service that logs personal data (transcripts, prompts, emails, tokens) passes a redactor, and every
 line goes through it before it is written: `configure_logging(..., redact=scrub)`, where `scrub` takes
@@ -86,10 +91,24 @@ its type. Text the application builds itself (`f"failed: {err}"`, `str(err)`,
 `err.json()`) is already a string when the log call is made and is written as it is: log
 `err.errors(include_input=False)` instead. A custom error type named like one of pydantic's own keeps
 its message; an object whose text comes from state outside its instance dict and slots is written
-as it renders. Each argument and field of a log call is first searched, without recursion (20,000
+as it renders.
+
+A database driver's error quotes the values the caller sent in the same way (PostgreSQL's
+`DETAIL:  Key (slug)=(<value>) already exists.`, `invalid input syntax for type uuid: "<value>"`,
+asyncpg's `invalid input for query argument $1: '<value>'`, MySQL's `Duplicate entry '<value>'`),
+and SQLAlchemy's wrapper repeats it beside the statement, so it is withheld as a validation error
+is: an error of a class from `asyncpg`, `psycopg`, `psycopg2`, `pymysql`, `MySQLdb`, `aiomysql` or
+`asyncmy`, or any error SQLAlchemy defines (a class from `sqlalchemy.exc` or deriving from one:
+`IntegrityError`, and `PendingRollbackError`, whose message repeats the failed flush's error with its
+statement and parameters), named by package so this module imports none of them, and any error
+whose message carries SQLAlchemy's `[parameters: ...]` or a PostgreSQL `DETAIL:` line (`DETAIL:  Key
+(slug)=(<value>)`, `DETAIL:  Failing row contains (<values>)`: the server's detail lines quote row
+values), whatever class re-raised it. A traceback whose chain holds one keeps
+its frames under a message naming the exception type and, when the driver gives them, the error's
+SQLSTATE and constraint name, which identify the fault without quoting input. Each argument and field of a log call is first searched, without recursion (20,000
 values for the whole call), for a validation error or an `errors()` entry: one that holds none is
 written as passed, so an ordinary error with a live, cyclic object graph (an HTTP client's status
-error, a database client's API error) keeps its text, beside a validation error too. One that holds
+error, a cloud client's API error) keeps its text, beside a validation error too. One that holds
 one, or that the search could not clear (a batch of more than 20,000 values), is walked: a dict's
 `keys()`, `values()` and `items()` views as the dict, and a container nested past 16 levels, or an
 argument whose graph runs past 10,000 containers and objects, is written as its type. An answer the
@@ -278,6 +297,19 @@ def _make_record(
 # A validation error's text quotes the value that failed (`input_value=...`), a password included.
 _QUOTING_CLASSES = frozenset({"ValidationError", "ValidationException"})
 _QUOTING_PACKAGES = frozenset({"pydantic", "pydantic_core", "fastapi"})
+# A database driver's error quotes the values the caller sent (`Key (slug)=(<value>)`), and SQLAlchemy's
+# errors repeat it (a `StatementError`, and a `PendingRollbackError` naming the flush that failed):
+# each is known by its package, imported by none, and any error by the text those quotes carry. Every
+# `DETAIL:` line the PostgreSQL server sends may quote a row's values (`Failing row contains (...)`,
+# `Key (slug)=(...)`), so any message carrying one is withheld.
+_DRIVER_PACKAGES = frozenset(
+    {"asyncpg", "psycopg", "psycopg2", "pymysql", "MySQLdb", "aiomysql", "asyncmy"}
+)
+_WRAPPER_MODULE = "sqlalchemy.exc"
+_QUOTING_TEXT = ("[parameters:", "DETAIL:")
+# What a withheld driver error keeps: its SQLSTATE and constraint name, read only in these shapes.
+_SQLSTATE = re.compile(r"[0-9A-Z]{5}")
+_CONSTRAINT = re.compile(r"[A-Za-z_][A-Za-z0-9_$.]{0,127}")
 # The keys of one entry of a validation error's `errors()`; its `input` is the value that failed.
 _ERROR_ENTRY = frozenset({"type", "loc", "msg", "input"})
 # The pydantic error types whose `msg` is a fixed template, or one filled only from the schema
@@ -473,10 +505,10 @@ def _holds_input(values: list[object], walk: _Walk, depth: int) -> bool:
 
 
 def _quotes_input(exc: BaseException, walk: _Walk, depth: int) -> bool:
-    """Whether `exc` is a pydantic or FastAPI validation error (classes named by package, so this
-    module imports neither), or anything in its cause / context chain, its exception group or its
-    arguments is one or holds one, or an entry of one's `errors()`."""
-    if _is_validation_error(exc):
+    """Whether `exc` is a pydantic or FastAPI validation error or a database driver error (classes
+    named by package, so this module imports none), or anything in its cause / context chain, its
+    exception group or its arguments is one or holds one, or an entry of one's `errors()`."""
+    if _quotes_by_class(exc):
         return True
     members = getattr(exc, "exceptions", None)
     inner = (
@@ -502,6 +534,69 @@ def _is_validation_error(exc: BaseException) -> bool:
         and cls.__name__ in _QUOTING_CLASSES
         for cls in type(exc).__mro__
     )
+
+
+def _is_driver_error(exc: BaseException) -> bool:
+    """A database driver's error, or any error SQLAlchemy defines, by its class alone."""
+    return any(
+        cls.__module__.partition(".")[0] in _DRIVER_PACKAGES
+        or cls.__module__ == _WRAPPER_MODULE
+        for cls in type(exc).__mro__
+    )
+
+
+def _quotes_by_text(exc: BaseException) -> bool:
+    """An error whose message carries a statement's parameters or a PostgreSQL DETAIL line,
+    whatever its class (an application's own error built from one); a message that cannot be read
+    counts as one."""
+    try:
+        text = str(exc)
+    except Exception:
+        return True
+    return any(mark in text for mark in _QUOTING_TEXT)
+
+
+def _quotes_by_class(exc: BaseException) -> bool:
+    """An error whose text quotes input by what it is: a validation error or a driver error, or one
+    whose message carries a driver's quote."""
+    return _is_validation_error(exc) or _is_driver_error(exc) or _quotes_by_text(exc)
+
+
+def _fact(value: object, names: tuple[str, ...], shape: re.Pattern[str]) -> str | None:
+    """The first of `names` on `value` (a dotted name reads through an attribute) that is a string of
+    `shape`, else None, never raising."""
+    for name in names:
+        found: object = value
+        try:
+            for part in name.split("."):
+                found = getattr(found, part, None)
+        except Exception:
+            continue
+        if type(found) is str and shape.fullmatch(found):
+            return found
+    return None
+
+
+def _driver_facts(exc: BaseException) -> str:
+    """` (SQLSTATE 23505, constraint uq_page_slug)` for the first driver error in `exc`'s chain that
+    gives either, else "": the facts that name the fault without quoting what the caller sent."""
+    todo: list[object] = [exc]
+    seen: set[int] = set()
+    while todo and len(seen) < 64:
+        item = todo.pop(0)
+        if not isinstance(item, BaseException) or id(item) in seen:
+            continue
+        seen.add(id(item))
+        if _is_driver_error(item):
+            state = _fact(item, ("sqlstate", "pgcode"), _SQLSTATE)
+            name = _fact(item, ("constraint_name", "diag.constraint_name"), _CONSTRAINT)
+            said = [f"SQLSTATE {state}"] if state else []
+            said += [f"constraint {name}"] if name else []
+            if said:
+                return f" ({', '.join(said)})"
+        # SQLAlchemy raises its wrapper from the driver's error: the driver's is its cause
+        todo.extend([item.__cause__, item.__context__])
+    return ""
 
 
 # How many values the one search of a log call looks at before it stops, finding nothing.
@@ -569,7 +664,7 @@ def _search(root: object, budget: int) -> tuple[bool, int]:
             continue
         seen[id(item)] = item
         try:
-            if isinstance(item, BaseException) and _is_validation_error(item):
+            if isinstance(item, BaseException) and _quotes_by_class(item):
                 return True, len(seen)
             if isinstance(item, Mapping) and _ERROR_ENTRY.issubset(item.keys()):
                 return True, len(seen)
@@ -680,13 +775,15 @@ def _hidden_fields(fields: dict[str, Any]) -> dict[str, Any]:
 
 
 def _withhold_input(exc_info: _SysExcInfo) -> _SysExcInfo:
-    """`exc_info`, or, when its chain holds a validation error, the same frames under a message that
-    names the exception type and withholds the text."""
+    """`exc_info`, or, when its chain holds a validation error or a driver error, the same frames
+    under a message that names the exception type (and a driver error's SQLSTATE and constraint) and
+    withholds the text."""
     exc = exc_info[1]
     if exc is None or _hide_input(exc) is exc:
         return exc_info
     kept = RuntimeError(
-        f"{type(exc).__qualname__} (message withheld: its chain holds a validation error's input)"
+        f"{type(exc).__qualname__}{_driver_facts(exc)} (message withheld: its chain holds a"
+        " validation or database driver error's input)"
     )
     return (RuntimeError, kept, exc_info[2])
 

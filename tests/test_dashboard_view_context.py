@@ -21,6 +21,7 @@ async def test_event_types_pie_is_labelled_and_counted(
     db: AsyncSession, sample_events: list[dict[str, object]]
 ) -> None:
     ctx = await _view(db).event_types_context("test_app", 24)
+    assert ctx["event_types_chart_config"]["series"][0]["data"] == ctx["pie_data"]
     pie = {slice_["name"]: slice_["value"] for slice_ in ctx["pie_data"]}
     assert pie == {
         "Screen View": 1,
@@ -35,7 +36,10 @@ async def test_timeline_series_line_up(
     db: AsyncSession, sample_events: list[dict[str, object]]
 ) -> None:
     ctx = await _view(db).timeline_context("test_app", 24)
-    assert len(ctx["timeline_labels"]) == len(ctx["timeline_counts"]) > 0
+    (dataset,) = ctx["timeline_chart_config"]["data"]["datasets"]
+    labels = ctx["timeline_chart_config"]["data"]["labels"]
+    assert dataset["data"] == ctx["timeline_counts"]
+    assert len(labels) == len(ctx["timeline_counts"]) > 0
     assert sum(ctx["timeline_counts"]) == len(sample_events)
 
 
@@ -44,9 +48,12 @@ async def test_top_screens_bar_runs_least_busy_first(
     db: AsyncSession, sample_events: list[dict[str, object]]
 ) -> None:
     ctx = await _view(db).top_screens_context("test_app", 24)
-    assert len(ctx["bar_labels"]) == len(ctx["bar_data"]) > 0
+    config = ctx["top_screens_chart_config"]
+    labels = config["yAxis"]["data"]
+    assert config["series"][0]["data"] == ctx["bar_data"]
+    assert len(labels) == len(ctx["bar_data"]) > 0
     assert ctx["bar_data"] == sorted(ctx["bar_data"])
-    assert "Home" in ctx["bar_labels"]  # friendly_name applied in the view
+    assert "Home" in labels  # friendly_name applied in the view
 
 
 @pytest.mark.db
@@ -69,8 +76,10 @@ async def test_error_series_and_bounds(
     )
 
     ctx = await _view(db).errors_context("test_app", 24)
-    assert sum(ctx["error_timeline_counts"]) >= 1  # the seeded error_occurred
-    assert len(ctx["error_timeline_labels"]) == len(ctx["error_timeline_counts"])
+    chart = ctx["error_timeline_chart_config"]["data"]
+    counts = chart["datasets"][0]["data"]
+    assert sum(counts) >= 1  # the seeded error_occurred
+    assert len(chart["labels"]) == len(counts)
     for error in ctx["error_types"]:
         assert len(error["top_screens"]) <= ERROR_TOP_SCREENS
         assert len(error["top_messages"]) <= ERROR_TOP_MESSAGES

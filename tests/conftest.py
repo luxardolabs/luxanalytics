@@ -2,8 +2,10 @@
 # database (not mocks). Emit it as a starting point:  luxlint --emit-config conftest  (as tests/conftest.py)
 #
 # The other half is NOT here and is not yours to write: luxarch's shipped test-db-bound block
-# (`luxarch --emit test-db-bound`, in its own conftest.py one directory above tests, with its three
-# EDIT THIS settings naming your app, its session dependency and its sessionmaker). It runs EVERY test
+# (`luxarch --emit test-db-bound --update conftest.py`, v7 or later, run by luxarch's test-block v15
+# or later: its conftest.py one directory above tests and the `luxarch_test_db/` plugin package beside
+# it, with its three EDIT THIS settings naming your app, its session dependency and its sessionmaker). Under
+# `pytest -n` it also creates each worker's database (`luxarch_worker_database`). It runs EVERY test
 # in one transaction that is rolled back: it binds the app's own sessionmaker to one connection per
 # test, so a route's get_db, a background job's own session and any module that imported the factory
 # all write inside it. That is why nothing below overrides `get_db`, patches `get_db_context` or swaps
@@ -21,11 +23,12 @@ from __future__ import annotations
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from sqlalchemy.engine import URL, make_url
 
 # THE test database. A DEDICATED env var — never the app's DATABASE_URL — so the suite can never
 # accidentally run against the dev/prod database (it did once: a committing test left real rows behind,
@@ -37,20 +40,55 @@ TEST_DATABASE_URL = os.environ.get(
 )
 
 
+# The same URL parsed. Its TEXT holds the password, and a traceback prints every argument of a
+# frame it passes through (pytest's `--tb=long`) and every local (`--showlocals`); a URL OBJECT prints
+# the password as `***`. So every helper below that can raise takes the object, never the text, and
+# no message names the URL.
+TEST_DATABASE: URL = make_url(TEST_DATABASE_URL)
+
+
+def _guard_not_the_dev_database(url: URL) -> None:
+    """Refuse to run the DB suite against anything but a throwaway test database. This is the
+    fleet floor — the suite really commits, so pointing it at dev/prod mutates real data. A test DB's
+    name must be clearly test-scoped (`test`/`_test`) or on a test-only host (`-test`)."""
+    database, host = url.database or "", url.host or ""
+    if "test" not in database.lower() and "-test" not in host.lower():
+        raise RuntimeError(
+            "TEST_DATABASE_URL does not look like a disposable test database: database "
+            f"{database!r} on host {host!r}. The DB suite must NEVER point at the dev/prod "
+            "database — start the throwaway one with `make test-db`."
+        )
+
+
+# Checked NOW, when pytest imports this file: under `pytest -n` the block's `luxarch_worker_database`
+# drops and creates `<db>_<worker>` on this URL's server before any fixture below runs, so a guard in
+# a fixture would refuse only after that DDL ran on a mis-pointed (dev, prod) server.
+_guard_not_the_dev_database(TEST_DATABASE)
+
+
+def _database_of(url: str) -> str:
+    """The database a URL names: its last path segment, before any query string, decoded."""
+    return unquote(url.partition("?")[0].rsplit("/", 1)[-1])
+
+
 def _worker_url() -> str:
     """This worker's OWN database: `<db>_gw0`, `<db>_gw1`, ... under `pytest -n`, the plain URL when
-    serial. The test-db-bound block reads the same convention, so it holds each worker to its own.
+    serial. The test-db-bound block names it the same way: it creates that database and holds the
+    worker to it. The suffix goes on the database name, before any query string.
 
     Read from the ENV VAR xdist sets, not from xdist's `worker_id` fixture: that exists only while the
     plugin is loaded, so depending on it errors the whole suite on any repo without pytest-xdist."""
     worker = os.environ.get("PYTEST_XDIST_WORKER", "master")
     if worker == "master":
         return TEST_DATABASE_URL
-    base, name = TEST_DATABASE_URL.rsplit("/", 1)
-    return f"{base}/{name}_{worker}"
+    base, sep, query = TEST_DATABASE_URL.partition("?")
+    return f"{base}_{worker}{sep}{query}"
 
 
 WORKER_DATABASE_URL = _worker_url()
+WORKER_DATABASE: URL = make_url(
+    WORKER_DATABASE_URL
+)  # the object the helpers below take
 # The app's engine is built from its own setting when the app is imported, so point that setting at
 # this worker's database FIRST: the block refuses a sessionmaker on any other database.
 os.environ["DATABASE_URL"] = (
@@ -61,32 +99,20 @@ os.environ["DATABASE_URL"] = (
 # when the app is built).
 os.environ["OTEL_TRACES_EXPORTER"] = "none"
 
-from httpx import ASGITransport, AsyncClient  # noqa: E402  (after the database is chosen)
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter  # noqa: E402
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402 - imported after the test database is chosen
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter  # noqa: E402 - imported after the test database is chosen
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine  # noqa: E402 - imported after the test database is chosen
 
 # The app's sessionmaker (the one TEST_DB_SESSION_FACTORY names) and its app factory
-from app.core.config import settings as app_settings  # noqa: E402
-from app.core.instrumentation import configure_app_tracing  # noqa: E402
-from app.core.redis_client import close_redis_client, get_redis_client  # noqa: E402
+from app.core.config import settings as app_settings  # noqa: E402 - the app reads DATABASE_URL at import, so after it is set
+from app.core.instrumentation import configure_app_tracing  # noqa: E402 - the app reads DATABASE_URL at import, so after it is set
+from app.core.redis_client import close_redis_client, get_redis_client  # noqa: E402 - the app reads DATABASE_URL at import, so after it is set
 from app.crud.dashboard_session_crud import ensure_session_generation  # noqa: E402 - imported once the test database is chosen, like the app modules above
-from app.db.database import AsyncSessionLocal  # noqa: E402
-from app.main import create_application  # noqa: E402
+from app.db.database import AsyncSessionLocal  # noqa: E402 - the app reads DATABASE_URL at import, so after it is set
+from app.main import create_application  # noqa: E402 - the app reads DATABASE_URL at import, so after it is set
 
 
-def _guard_not_the_dev_database(url: str) -> None:
-    """Refuse to run the DB suite against anything but a throwaway test database. This is the
-    fleet floor — the suite really commits, so pointing it at dev/prod mutates real data. A test DB's
-    name must be clearly test-scoped (`test`/`_test`) or on a test-only host."""
-    if "test" not in url.rsplit("/", 1)[-1].lower() and "-test" not in url.lower():
-        raise RuntimeError(
-            f"TEST_DATABASE_URL does not look like a disposable test database: {url!r}. "
-            "The DB suite must NEVER point at the dev/prod database — start the throwaway one "
-            "with `make test-db`."
-        )
-
-
-def _build_test_schema(url: str = WORKER_DATABASE_URL) -> None:
+def _build_test_schema(url: URL = WORKER_DATABASE) -> None:
     """Build the throwaway DB's schema the SAME WAY dev/prod does — from the MIGRATION CHAIN. On an
     alembic repo `Base.metadata.create_all` is banned (fw.schema_from_migrations): a create_all schema
     is built from the models, NOT the chain, so the suite would run on a schema that can silently
@@ -113,33 +139,13 @@ def _build_test_schema(url: str = WORKER_DATABASE_URL) -> None:
 
     from alembic import command
 
-    # Under xdist each worker owns its own database; create it before migrating into it. The serial
-    # case (url == TEST_DATABASE_URL) already exists, so this is a no-op there.
-    #
-    # Done through the ASYNC driver the repo already has, not a sync one. Stripping "+asyncpg" to get
-    # a sync URL silently demands psycopg — and which psycopg, since SQLAlchemy 2.1 resolves a bare
-    # `postgresql://` to psycopg v3 — so it would make an async-native repo install a driver it does
-    # not otherwise need. That is the same "(sync driver)" trap an adopter reported in this file's
-    # docstring, and it is not worth re-introducing two fixtures below the correction.
-    if url != TEST_DATABASE_URL:
-        import asyncio as _asyncio
-
-        import sqlalchemy as _sa
-        from sqlalchemy.ext.asyncio import create_async_engine as _cae
-
-        base, target = url.rsplit("/", 1)
-
-        async def _create() -> None:
-            admin = _cae(f"{base}/postgres", isolation_level="AUTOCOMMIT")
-            async with admin.connect() as c:
-                await c.execute(_sa.text(f'drop database if exists "{target}"'))
-                await c.execute(_sa.text(f'create database "{target}"'))
-            await admin.dispose()
-
-        _asyncio.run(_create())
-
     cfg = Config("alembic.ini")  # «EDIT» path to your alembic.ini
-    cfg.set_main_option("sqlalchemy.url", url)
+    # alembic's Config interpolates `%`, so a URL with a %-encoded character (a password with `!` or
+    # `@` in it) raises "invalid interpolation syntax" and prints the URL, password included: `%%`.
+    # The text is rendered straight into the option, so no local of this frame holds it.
+    cfg.set_main_option(
+        "sqlalchemy.url", url.render_as_string(hide_password=False).replace("%", "%%")
+    )
     command.upgrade(cfg, "head")  # sync API — the fixture runs it off the event loop
 
 
@@ -147,14 +153,26 @@ def _build_test_schema(url: str = WORKER_DATABASE_URL) -> None:
 # nothing created here can outlive the loop that made it. A fresh database per worker is also what
 # makes `pytest -n auto` possible at all: a shared one forces serial execution. Measured on a
 # 69-revision chain: `alembic upgrade head` is 0.6s, and workers build in parallel.
+#
+# The worker's database itself comes from the block's session fixture `luxarch_worker_database`: it
+# creates `<db>_<worker>` under `pytest -n` ("" when serial, where TEST_DATABASE_URL's database already
+# exists). The block refuses every other connection to the server's maintenance database, so this file
+# creates no database. Requesting the fixture by name makes pytest build the database first, wherever
+# the block's conftest sits.
 @pytest.fixture(scope="session", autouse=True)
-def _schema() -> str:
-    """Build this worker's database + schema from the MIGRATION CHAIN, once. Returns its URL."""
-    _guard_not_the_dev_database(WORKER_DATABASE_URL)
+def _schema(luxarch_worker_database: str) -> URL:
+    """Build this worker's schema from the MIGRATION CHAIN, once, in the database the block created.
+    Returns its URL, as the object (a test that requests this fixture prints it in a traceback)."""
+    mine = _database_of(WORKER_DATABASE_URL)
+    if luxarch_worker_database and mine != luxarch_worker_database:
+        raise RuntimeError(
+            f"the test-db-bound block created {luxarch_worker_database!r}, but this worker's "
+            f"database is {mine!r}: the two must agree"
+        )
     _build_test_schema(
-        WORKER_DATABASE_URL
+        WORKER_DATABASE
     )  # `alembic upgrade head` — a sync call, no loop needed
-    return WORKER_DATABASE_URL
+    return WORKER_DATABASE
 
 
 @pytest_asyncio.fixture
@@ -244,7 +262,7 @@ async def separate_connection(real_commits: None) -> AsyncIterator[AsyncSession]
     """A DISTINCT connection that sees only COMMITTED rows: the reader in a durability lock. Assert
     invisibility on THIS before the owner commits, visibility after. Reading back through the writing
     session proves nothing."""
-    engine = create_async_engine(WORKER_DATABASE_URL)
+    engine = create_async_engine(WORKER_DATABASE)
     try:
         async with AsyncSession(engine, expire_on_commit=False) as s:
             yield s
@@ -441,6 +459,9 @@ APP_IMPORT = "app.main:app"  # "package.module:attribute"
 EXPECT_5XX: frozenset[str] = frozenset(
     {
         # "/__error__",  # exercises the 500 handler on purpose
+        # Readiness answers 503 while the database does not answer: tests/test_health_ready.py
+        # stops the ping on purpose to prove the container turns unhealthy.
+        "/health/ready",
     }
 )
 

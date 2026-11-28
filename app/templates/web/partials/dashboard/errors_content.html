@@ -18,28 +18,7 @@
         {% if error_timeline %}
         <div class="h-[250px] relative">
             <canvas id="error-timeline-chart"
-                    data-chart-config='{{ {
-                        "type": "bar",
-                        "data": {
-                            "labels": error_timeline_labels,
-                            "datasets": [{
-                                "label": "Errors",
-                                "data": error_timeline_counts,
-                                "backgroundColor": "rgba(217, 74, 74, 0.6)",
-                                "borderColor": "#d94a4a",
-                                "borderWidth": 1
-                            }]
-                        },
-                        "options": {
-                            "responsive": true,
-                            "maintainAspectRatio": false,
-                            "plugins": {"legend": {"display": false}},
-                            "scales": {
-                                "x": {"ticks": {"color": "#64748b"}, "grid": {"color": "#1e293b"}},
-                                "y": {"beginAtZero": true, "ticks": {"color": "#64748b"}, "grid": {"color": "#1e293b"}}
-                            }
-                        }
-                    } | tojson_safe }}'></canvas>
+                    data-chart-config='{{ error_timeline_chart_config | tojson_safe }}'></canvas>
         </div>
         {% else %}
         {{ no_data_message() }}

@@ -164,6 +164,15 @@
             "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/release-action-close.py\""
           }
         ]
+      },
+      {
+        "matcher": "Agent",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR/.claude/hooks/adversarial-round-gate.py\""
+          }
+        ]
       }
     ],
     "PostToolUse": [

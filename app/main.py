@@ -6,6 +6,7 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import uvicorn
 from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -52,16 +53,21 @@ from app.utils.validation_handlers import request_validation_handler
 from app.web.routers import router as web_router
 from app.web.templates import error_templates
 
-# Setup logging
-configure_logging(
-    service="luxanalytics",
-    version=settings.APP_VERSION,
-    environment=settings.ENVIRONMENT,
-    # uvicorn's access line logs every path and query string (end-user ids, searches); the
-    # LoggingMiddleware line, by route template, replaces it.
-    levels={"uvicorn.access": "WARNING"},
-    trace_ids=current_trace_ids,
-)
+
+def _configure_logging() -> None:
+    """The fleet JSON logging, for every process that imports the app (idempotent)."""
+    configure_logging(
+        service="luxanalytics",
+        version=settings.APP_VERSION,
+        environment=settings.ENVIRONMENT,
+        # uvicorn's access line logs every path and query string (end-user ids, searches); the
+        # LoggingMiddleware line, by route template, replaces it.
+        levels={"uvicorn.access": "WARNING"},
+        trace_ids=current_trace_ids,
+    )
+
+
+_configure_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -221,6 +227,7 @@ def create_application() -> FastAPI:
         RateLimitMiddleware,
         exempt_paths=(
             app.url_path_for("system.health"),
+            app.url_path_for("system.health_ready"),
             app.url_path_for("system.metrics"),
             *(p for p in (app.docs_url, app.openapi_url) if p),
         ),
@@ -247,7 +254,10 @@ def create_application() -> FastAPI:
         AllowedHostsMiddleware,
         allowed_hosts=settings.ALLOWED_HOSTS,
         # the container HEALTHCHECK (Dockerfile, compose.yml)
-        health_paths=(app.url_path_for("system.health"),),
+        health_paths=(
+            app.url_path_for("system.health"),
+            app.url_path_for("system.health_ready"),
+        ),
     )
 
     # The canonical exception handler renders its error page/partial through this instance.
@@ -269,3 +279,17 @@ def create_application() -> FastAPI:
 
 
 app = create_application()
+
+
+def main() -> None:
+    """The image's start, `python -m app.main` (repo.logging_canonical, the entrypoint module).
+
+    One process, the app's own logging for uvicorn too (`log_config=None`): uvicorn's CLI would
+    read its settings, worker count included, from the deploy's env file.
+    """
+    _configure_logging()
+    uvicorn.run("app.main:app", host="0.0.0.0", port=4000, workers=1, log_config=None)
+
+
+if __name__ == "__main__":
+    main()

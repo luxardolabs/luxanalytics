@@ -43,13 +43,13 @@ endif
 # =============================================================================
 # Fleet guards — pinned (`:=`, a committed fact); see luxarch --doc FLEET-MAKEFILE-STANDARD
 # =============================================================================
-LUXARCH_VERSION  := 0.372.0
-LUXLINT_VERSION  := 0.81.0
-LUXAUDIT_VERSION := 0.20.0
+LUXARCH_VERSION  := 0.377.6
+LUXLINT_VERSION  := 0.84.0
+LUXAUDIT_VERSION := 0.22.1
 LUXARCH  := $(REGISTRY)/luxardolabs/luxarch:$(LUXARCH_VERSION)
 LUXLINT  := $(REGISTRY)/luxardolabs/luxlint:$(LUXLINT_VERSION)
 LUXAUDIT := $(REGISTRY)/luxardolabs/luxaudit:$(LUXAUDIT_VERSION)
-# luxarch:guard-run asset v11 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-run`.
+# luxarch:guard-run asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-run`.
 # ── GUARD_RUN: how every guard sees this checkout ───────────────────────────────────────────────────
 # Emitted by `luxarch --emit guard-run`; paste it above the targets that run the guards (`status:`, and
 # `arch:` / `lint:` / `audit:` where they run a guard image).
@@ -83,7 +83,7 @@ override GUARD_MAIN := $(if $(filter command,$(origin GUARD_MAIN)),$(GUARD_MAIN)
 # luxlint read a makefile with (`make -n`, in a copy of the tree, CURDIR naming the real one, each
 # sub-make at its own MAKELEVEL) were refused at the first sub-make, so a correctly wired repo read
 # red. The block's own variables are set with `override` and never
-# exported, so neither `make -e` nor a parent's bare `export` can hand a sub-make other values.
+# exported (but GUARD_SLOT_SH, the slot code each recipe's shell reads), so neither `make -e` nor a parent's bare `export` can hand a sub-make other values.
 # Refused rather than misread: a `-f` path holding two spaces in a row or a tab
 # (MAKEFILE_LIST collapses them: run `make -C`), and a checkout path holding `:` (docker reads it
 # as a mount option). Not refused: under `make -n`, a guard line that make runs anyway (a `+` line,
@@ -95,7 +95,12 @@ unexport CURDIR GUARD_MAIN GUARD_HERE GUARD_PWD GUARD_RUN guard_same guard_dry
 override GUARD_HERE := $(shell set -- $(foreach w,$(MAKEFILE_LIST),'$(subst ','\'',$(w))'); p=; for w do p="$${p:+$$p }$$w"; if [ -f "$$p" ]; then h=$$(cd -P -- "$$(dirname -- "$$p")" && pwd -P); fi; done; printf '%s\n' "$$h")
 override GUARD_PWD := $(shell pwd -P)
 $(if $(and $(filter command,$(origin CURDIR)),$(or $(filter 0,$(MAKELEVEL)),$(guard_dry))),,$(if $(and $(GUARD_HERE),$(call guard_same,$(GUARD_HERE),$(GUARD_PWD)),$(call guard_same,$(GUARD_HERE),$(CURDIR))),,$(if $(filter environment%,$(origin GUARD_MAIN)),$(error REFUSING: GUARD_MAIN comes from the environment, so the caller chose a tree to mount: unset it))$(error REFUSING: make runs in $(GUARD_PWD) (CURDIR $(CURDIR)), not in this makefile's directory $(or $(GUARD_HERE),(not found)), so every guard would read the wrong tree: run make -C <the makefile's directory>)))
-override GUARD_RUN = guard_slot_run() ( $(guard_slot_body) $(guard_capped) ); guard_slot_run $(guard_slot_vals) docker run --rm $(guard_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(if $(GUARD_MAIN),$(if $(call guard_same,$(CURDIR),$(GUARD_MAIN)),,-v '$(subst ','\'',$(GUARD_MAIN))':'$(subst ','\'',$(GUARD_MAIN))':ro))
+# The slot code reaches the recipe's shell in GUARD_SLOT_SH, never in the recipe's text: a recipe line
+# without `@` prints only `eval "$GUARD_SLOT_SH"; guard_slot_run <dir> <count> <job> docker run …`, so
+# a log shows a wait only when a job waits. Set with `export override`: neither the environment nor
+# `make -e` replaces it, and each make hands its recipes its own.
+export override GUARD_SLOT_SH = guard_slot_run() ( $(guard_slot_body) $(guard_capped) )
+override GUARD_RUN = eval "$$GUARD_SLOT_SH"; gs_mem='$(subst ','\'',$(guard_cap_says))'; guard_slot_run $(guard_slot_vals) docker run --rm $(guard_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(if $(GUARD_MAIN),$(if $(call guard_same,$(CURDIR),$(GUARD_MAIN)),,-v '$(subst ','\'',$(GUARD_MAIN))':'$(subst ','\'',$(GUARD_MAIN))':ro))
 #
 # ── Heavy-job slots (v5): at most HEAVY_SLOTS heavy jobs run on this machine at once ─────────────────
 # A full guard scan, the full gate (`make check`) and the full test suite each hold one slot for as long
@@ -111,8 +116,12 @@ override GUARD_RUN = guard_slot_run() ( $(guard_slot_body) $(guard_capped) ); gu
 # container `fleet.heavy-slot=<slot file>`, and a slot whose lock is free while a running container
 # carries its label (`docker ps -q --filter label=...` lists one) counts as held: the slot stays
 # taken until that container ends (v9). Where docker cannot be asked, only the lock counts.
-# It is taken with flock(1), or where there is none (macOS) with python3's fcntl.flock on the same
-# descriptor; with neither, the job is refused, naming both.
+# Under the land queue a guard container also carries `fleet.land-run=<id>` (LUXARCH_LAND_RUN,
+# which the queue sets per command): killing a docker CLI leaves its container running, so the
+# queue removes a command's containers when it stops that command at its time limit.
+# It is taken with util-linux flock(1), or where there is none (macOS, or another flock that may
+# lack its options) with python3's fcntl.flock on the same descriptor; with neither, the job is
+# refused, naming both. The code is POSIX sh, so macOS's /bin/sh (bash 3.2) and BSD tools run it.
 # The slot code runs in the recipe's own shell and holds under `set -e` there, as the fleet's
 # recipes run: a held slot, a slot file another job made first or an ancestor that exits mid-walk
 # moves the job on, never ends it.
@@ -123,18 +132,66 @@ override GUARD_RUN = guard_slot_run() ( $(guard_slot_body) $(guard_capped) ); gu
 #   - TARGETED runs take none: a GUARD_RUN naming `--rule <id>` (a value holding more than blanks
 #     and commas, which luxarch drops, so `--rule ' '` runs every rule), or a flag that scans nothing
 #     (`--emit*`, `--doc`, `--docs`, `--playbook`, `--version`, `--list-rules`, `--changelog`,
-#     `--new-rules`, `--coverage-ratchet`, `--help`), and `make test-fast PYTEST_ARGS=<…>`. Every
-#     other guard run is a full scan and takes one: `--path <file>` alone too, which narrows only
-#     what is shown while every rule still reads the whole repo.
+#     `--new-rules`, `--coverage-ratchet`, `--help`), a luxarch run with `--path <file>` (a value
+#     holding more than blanks), which from luxarch 0.373.0 runs only the per-file rules on the named
+#     files, and `make test-fast PYTEST_ARGS=<…>`. The image is read as docker reads it: the first
+#     word after `docker run` that is no option and no option's value (`-v <mount>`, `--name <x>`,
+#     `-e <K=V>`). It is `luxarch:<version>` at 0.373.0 or later, or a checkout's own
+#     `luxarch:local-<hash>`. Only the words after it are the guard's, so `--path` and the modes that
+#     read the whole repo (`--plan`, `--sweep`, `--ratchet`, `--json`) are read there, and an
+#     `--entrypoint` anywhere makes it a full scan. Every other guard run is a full scan and takes
+#     one: `--path` on an older image, under another tag, or on another guard, too.
 #   - NESTED heavy jobs take no second slot: a job whose descriptor 9 is open on one of slots
 #     1..HEAVY_SLOTS and holds its lock runs inside the job that took it (`check` running `test`
 #     running a scan), so it starts at once, at HEAVY_SLOTS=1 too. So does a job one of whose
-#     ancestor processes has descriptor 9 open on such a slot while it is locked (read from /proc),
+#     ancestor processes has descriptor 9 open on a slot while it is locked (read from /proc),
 #     which finds the holder through a process that closed the descriptors it inherited (Python's
-#     subprocess does by default). That job opens the slot on
+#     subprocess does by default). An ancestor's slot counts whatever this job's own HEAVY_SLOTS is
+#     (every slot file in the directory, `slot.1` up to the first number with no file): a job that
+#     reads a smaller count than its holder (another makefile, or the machine's size read when docker
+#     could not answer) still runs inside the holder's slot, where waiting for a slot of its own
+#     would hold one slot while waiting for another. Where neither the descriptor nor /proc leads
+#     back (macOS has no /proc; a job reparented or started with its descriptors closed), the
+#     environment does: every job that holds or runs in a slot exports FLEET_HEAVY_SLOT=<pid>:<start
+#     time>:<slot file> (its shell's pid, that process's start time from `ps -o lstart=`, read in UTC
+#     and the C locale so a child with another TZ or locale reads the same time, or /proc where
+#     there is no ps), which sub-makes, parallel legs, background shells and Python children
+#     inherit. A job trusts it only when that slot file is in its own HEAVY_SLOT_DIR, a process with
+#     that pid runs and started at that time (a reused pid did not), and the slot's lock is held; a
+#     stale or malformed token is ignored. That job opens the slot on
 #     descriptor 9 itself and waits in the background to take the lock, so it keeps the slot
-#     after its ancestor exits, for as long as it runs. No variable can claim either: the descriptor and the lock are the
-#     proof.
+#     after its ancestor exits, for as long as it runs. The waiter holds descriptor 9 and no other:
+#     it closes 0 and 3 to 8, so a lock its job holds there (a gate leg's place on 8, a recipe's
+#     own `flock`) ends with the job, not with the slot the waiter waits for. A held lock is the proof on every path: no
+#     descriptor or token earns a slot whose lock nobody holds.
+#   - HOW MANY (v15): unset, HEAVY_SLOTS is a ceiling from the machine's capacity as docker reports
+#     it (`docker info`, asked once per make): one slot per 2 CPUs, and no more than 85% of its memory
+#     holds at HEAVY_MEMORY each, at least 1; 3 where docker cannot say. So the caps of every slot
+#     never add up past 85% of the memory. HEAVY_MEMORY, each container's hard cap and what one job
+#     is counted at, is 9g by default (half of two thirds of a machine where that is less, or all of
+#     two thirds where half would be under 4g): a gate's two legs then run at 4.5g each, above the
+#     4143 MiB a full luxarch scan of the fleet's largest repo peaked at. A 32-CPU, 57 GiB machine
+#     runs up to 5, a 32-CPU, 96 GiB one up to 9, a 64-CPU, 128 GiB one up to 12.
+#   - ADMITTED BY USE (v15): below the ceiling, a job takes a free slot while no other slot is held,
+#     or while the machine's available memory (`MemAvailable`, /proc/meminfo) covers HEAVY_MEMORY for
+#     it and for every job admitted in the last minute (their memory is not in use yet; each admission touches its own `slot.<n>.at.<uid>`). Admission
+#     runs under one lock in HEAVY_SLOT_DIR (`.admit`), so jobs starting together are counted one by
+#     one. A job that waits says why, naming only the jobs that hold a slot: every slot in use, or the
+#     memory available and what it needs. With no /proc (macOS) only the ceiling applies.
+#     Set HEAVY_SLOTS or HEAVY_MEMORY in Makefile.local to size a machine by hand; a count whose caps
+#     add up past 85% of the memory says so once on stderr.
+#     HEAVY_MEMORY is read as docker reads a size (24g, 24GB, 24GiB and 24576MB are one size); a
+#     value docker would not read is refused.
+#   - A GATE'S LEGS SHARE ITS SLOT (v14): the check gate holds one slot and runs its legs at once,
+#     so its legs split that slot's HEAVY_MEMORY. Each container a leg runs is capped at
+#     HEAVY_LEG_MEMORY (half the slot's HEAVY_MEMORY, in whole MiB, unless Makefile.local sets it;
+#     never more than the slot's HEAVY_MEMORY), and the gate runs at once only as many legs as fit
+#     (HEAVY_MEMORY / HEAVY_LEG_MEMORY, at least 1: two by default); the next leg waits inside the gate until one ends. A leg reads its cap from
+#     FLEET_HEAVY_LEG (MiB), which the gate exports after its fatal steps, which run alone at the
+#     whole HEAVY_MEMORY. A value that is not a whole number of MiB at most this job's own budget is
+#     ignored, so the variable can only lower a cap, never raise one. A gate that is itself a leg
+#     shares out that leg's cap. A job outside a gate (a plain `make test`) keeps the whole
+#     HEAVY_MEMORY. HEAVY_LEG_MEMORY is machine configuration, read as HEAVY_MEMORY is.
 #   - HEAVY_SLOTS and HEAVY_SLOT_DIR are machine settings: set them in Makefile.local (`HEAVY_SLOTS :=
 #     2`, a whole number from 1 to 9999). From the environment, the command line or `--eval` they
 #     are refused, as check refuses CHECK_LEGS: a value set in passing would let one caller choose
@@ -151,8 +208,12 @@ override GUARD_RUN = guard_slot_run() ( $(guard_slot_body) $(guard_capped) ); gu
 # The cap counts slots 1..HEAVY_SLOTS of each caller, so a caller with a larger setting
 # (or a second makefile given with `-f` that sets one) uses more slots than one with a smaller; a
 # process a job starts that outlives it (a backgrounded daemon) keeps the descriptor, and so the slot,
-# until it exits; where there is no /proc (macOS) a job started through a process that closed its
-# descriptors is not seen as nested and waits for a slot of its own; and an ancestor shell that opens
+# until it exits; a job whose environment was cleared (`env -i`) and whose descriptors were closed
+# is not seen as nested where there is no /proc (macOS), and waits for a slot of its own; a job
+# a gate's leg starts with its environment cleared (`env -i`) loses FLEET_HEAVY_LEG and runs at the
+# whole HEAVY_MEMORY beside the gate's other legs; a
+# FLEET_HEAVY_SLOT copied from a live holder (its pid, start time and slot) makes a job read as
+# nested in that slot; and an ancestor shell that opens
 # a held slot file on descriptor 9 by hand makes its children read as nested in that slot.
 # Also as built: a `--rule` substring that matches many rules (`--rule .`) is taken as
 # targeted; a job nested through an ancestor runs unlocked from the moment it finds the ancestor's
@@ -165,62 +226,129 @@ override GUARD_RUN = guard_slot_run() ( $(guard_slot_body) $(guard_capped) ); gu
 # jobs refuse; a `slot.<n>.who` left by another user cannot be replaced, so waiters may name an
 # earlier job; and a command that unlocks its inherited descriptor 9 (`flock -u 9`) frees its job's
 # slot.
-HEAVY_SLOTS ?= 3
+# The machine's size as docker reports it (its CPUs, and its memory in MiB), asked once per make.
+override guard_machine = $(eval override guard_machine := $(shell docker info --format '{{.NCPU}} {{.MemTotal}}' 2>/dev/null | awk '$$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/ { printf "%d %d\n", $$1, $$2 / 1048576; exit }'))$(guard_machine)
+# A size in MiB (the variable named), read as docker reads a size: a number, then an optional k, m,
+# g, t or p (any case), an optional `i` and an optional `b`, so 24g, 24GB, 24GiB and 24576MB are one
+# size, and a bare number is bytes. HEAVY_MEMORY and HEAVY_LEG_MEMORY are read so, once per make, and
+# a value docker would not read is refused, naming it: read as no size, the slot count would follow
+# the machine and overcommit it.
+override guard_size_mib = $(shell printf '%s\n' '$(subst ','\'',$($(1)))' | awk '{ v = tolower($$0); sub(/b$$/, "", v); sub(/i$$/, "", v); u = substr(v, length(v)); if (u ~ /^[kmgtp]$$/) v = substr(v, 1, length(v) - 1); else u = ""; sub(/ $$/, "", v); if (v !~ /^[0-9]+(\.[0-9]+)?$$/) { print "x"; exit } n = v + 0; if (u == "p") n *= 1073741824; else if (u == "t") n *= 1048576; else if (u == "g") n *= 1024; else if (u == "k") n /= 1024; else if (u == "") n /= 1048576; if (n < 1) n = 1; printf "%d\n", n; exit }')
+override guard_memory_mib = $(eval override guard_memory_mib := $(call guard_size_mib,HEAVY_MEMORY))$(if $(filter-out x,$(guard_memory_mib)),,$(error REFUSING: HEAVY_MEMORY is "$(HEAVY_MEMORY)", not a size docker reads (a number with k, m, g or t, as in 24g, 24GiB or 24576m): set it in Makefile.local))$(guard_memory_mib)
+override guard_leg_mib = $(eval override guard_leg_mib := $(call guard_size_mib,HEAVY_LEG_MEMORY))$(if $(filter-out x,$(guard_leg_mib)),,$(error REFUSING: HEAVY_LEG_MEMORY is "$(HEAVY_LEG_MEMORY)", not a size docker reads (a number with k, m, g or t, as in 24g, 24GiB or 24576m): set it in Makefile.local))$(guard_leg_mib)
+# The cap of one leg of a gate, in MiB: FLEET_HEAVY_LEG from the environment (the gate exports it) when
+# it is a whole number no larger than HEAVY_MEMORY; else empty, and the job runs at HEAVY_MEMORY.
+override guard_leg_env = $(eval override guard_leg_env := $(if $(filter environment%,$(origin FLEET_HEAVY_LEG)),$(shell awk -v v='$(subst ','\'',$(FLEET_HEAVY_LEG))' -v m='$(guard_memory_mib)' 'BEGIN { if (v ~ /^[1-9][0-9]*$$/ && length(v) < 10 && v + 0 <= m + 0) print v + 0 }')))$(guard_leg_env)
+# The memory every capped container of this job runs at, and how a run killed at it names it.
+override guard_cap = $(if $(guard_leg_env),$(guard_leg_env)m,$(HEAVY_MEMORY))
+override guard_cap_says = $(if $(guard_leg_env),HEAVY_LEG_MEMORY $(guard_leg_env)m$(guard_comma) one leg of a gate,HEAVY_MEMORY $(HEAVY_MEMORY))
+override guard_comma := ,
+# A gate shares out this job's budget (HEAVY_MEMORY, or its own leg cap when the gate is itself a
+# leg): each leg at HEAVY_LEG_MEMORY or the whole budget, whichever is less, as many at once as fit.
+override guard_leg_cap = $(shell awk -v m='$(or $(guard_leg_env),$(guard_memory_mib))' -v l='$(guard_leg_mib)' 'BEGIN { print (l + 0 < m + 0 ? l : m) + 0 }')
+override guard_leg_fit = $(shell awk -v m='$(or $(guard_leg_env),$(guard_memory_mib))' -v l='$(guard_leg_mib)' 'BEGIN { k = int(m / l); print (k < 1 ? 1 : k) }')
+# The memory one job is counted at, in MiB: its cap, HEAVY_MEMORY.
+override guard_per_slot = $(guard_memory_mib)
+override guard_default_slots = $(eval override guard_default_slots := $(or $(shell set -- $(guard_machine); [ $$# = 2 ] || exit 0; awk -v c="$$1" -v m="$$2" -v p='$(guard_per_slot)' 'BEGIN { if (p < 256) p = 256; n = int(c / 2); k = int(m * 0.85 / p); if (k < n) n = k; if (n < 1) n = 1; if (n > 9999) n = 9999; print n }'),3))$(guard_default_slots)
+HEAVY_SLOTS ?= $(guard_default_slots)
 HEAVY_SLOT_DIR ?= /var/tmp/fleet-heavy-slots
 # ── Heavy-job caps: how much of the machine one guard or test container may take ────────────────────
 # Every guard run (and the test block's suite) runs with `--memory=HEAVY_MEMORY` (swap included, so it
-# cannot spill). Without it one run that grows (a full scan of a large repo reached 5-7 GB) shares the
-# Docker VM's memory with the app and its database, and when the VM runs out the kernel's OOM killer
+# cannot spill), or at HEAVY_LEG_MEMORY as one leg of a gate (v14, above). Every container a gate's
+# leg starts is capped so: the emitted db-verify and gitleaks blocks pass these caps too, and a leg
+# that runs two containers at once splits its cap between them (`guard_caps_at`). Without it one run that
+# grows (a full scan of a large repo reached 5-7 GB) shares the Docker VM's memory with the app and
+# its database, and when the VM runs out the kernel's OOM killer
 # picks whichever it likes: on one Mac it took the app and Postgres. Capped, a run that hits its own
 # limit is the one killed, exit 137, and it says so. Machine configuration, like HEAVY_SLOTS, set in
-# Makefile.local; unset, it is two thirds of the Docker VM's memory shared among HEAVY_SLOTS (`docker
-# info`; 6 GiB on a 27 GiB Docker Desktop VM), or 6g where docker cannot say. HEAVY_CPUS, when set,
+# Makefile.local; unset, it is 9g, or half of two thirds of the Docker VM's memory where that is less
+# (all of two thirds where half would be under 4g; `docker info`); 6g where docker cannot say. HEAVY_CPUS, when set,
 # adds `--cpus`; unset there is no CPU cap (a suite that sizes its workers from the host's cores, as
 # pytest-xdist's `-n auto` does, would run them all inside the quota).
 # Each also runs at `--oom-score-adj=500`, so when the VM runs out anyway the kernel kills a guard
 # or test container before the app and its database, which compose ranks at -500
 # (`repo.compose_oom_ranked`).
-# (recursive, so `docker info` runs only when a capped run expands it, never on every parse)
-HEAVY_MEMORY ?= $(or $(shell docker info --format '{{.MemTotal}}' 2>/dev/null | awk -v n='$(HEAVY_SLOTS)' '$$1 ~ /^[0-9]+$$/ { n += 0; if (n < 1) n = 3; m = int($$1 * 2 / 3 / n / 1048576); if (m < 1024) m = 1024; print m "m"; exit }'),6g)
+# (recursive, so `docker info` runs only when a heavy-job setting is expanded, once per make)
+override guard_default_memory = $(or $(shell set -- $(guard_machine); [ $$# = 2 ] || exit 0; awk -v m="$$2" 'BEGIN { t = int(m * 2 / 3); k = int(t / 2); if (k > 9216) k = 9216; if (k < 4096) k = t; if (k < 1024) k = 1024; print k "m" }'),6g)
+HEAVY_MEMORY ?= $(guard_default_memory)
+# Unset, one leg of a gate is capped at half the slot's HEAVY_MEMORY (whole MiB, at least 1), so a
+# gate runs two legs at once and each leg's suite keeps room for one test that grows.
+override guard_default_leg_memory = $(shell awk -v m='$(guard_memory_mib)' 'BEGIN { k = int(m / 2); if (k < 1) k = 1; print k "m" }')
+HEAVY_LEG_MEMORY ?= $(guard_default_leg_memory)
 HEAVY_CPUS ?=
-unexport HEAVY_SLOTS HEAVY_SLOT_DIR HEAVY_MEMORY HEAVY_CPUS guard_slot guard_slot_vals guard_slot_body guard_caps guard_capped
-override guard_caps = $(foreach v,HEAVY_MEMORY HEAVY_CPUS,$(if $(filter environment% command,$(origin $(v))),$(error REFUSING: $(v) comes from the $(origin $(v)), so the caller chose how much of this machine one heavy job may take: set it in Makefile.local)))--oom-score-adj=500 --memory='$(subst ','\'',$(HEAVY_MEMORY))' --memory-swap='$(subst ','\'',$(HEAVY_MEMORY))'$(if $(HEAVY_CPUS), --cpus='$(subst ','\'',$(HEAVY_CPUS))')
+unexport HEAVY_SLOTS HEAVY_SLOT_DIR HEAVY_MEMORY HEAVY_LEG_MEMORY HEAVY_CPUS guard_slot guard_slot_vals guard_slot_body guard_caps guard_capped guard_machine guard_memory_mib guard_per_slot guard_default_slots guard_default_memory guard_default_leg_memory guard_size_mib guard_leg_mib guard_leg_env guard_cap guard_cap_says guard_comma guard_leg_cap guard_leg_fit guard_caps_from guard_cap_mib guard_caps_at
+override guard_caps_from = $(foreach v,HEAVY_MEMORY HEAVY_LEG_MEMORY HEAVY_CPUS,$(if $(filter environment% command,$(origin $(v))),$(error REFUSING: $(v) comes from the $(origin $(v)), so the caller chose how much of this machine one heavy job may take: set it in Makefile.local)))
+override guard_caps = $(guard_caps_from)$(if $(guard_memory_mib),)--oom-score-adj=500 --memory='$(subst ','\'',$(guard_cap))' --memory-swap='$(subst ','\'',$(guard_cap))'$(if $(HEAVY_CPUS), --cpus='$(subst ','\'',$(HEAVY_CPUS))')
+# A job that runs several containers at once splits its cap among them: `$(call guard_caps_at,<MiB>)`
+# caps one of them at that many MiB of this job's guard_cap_mib (its leg cap in a gate, else
+# HEAVY_MEMORY), and the shares it hands out add up to no more than guard_cap_mib.
+override guard_cap_mib = $(or $(guard_leg_env),$(guard_memory_mib))
+override guard_caps_at = $(guard_caps_from)--oom-score-adj=500 --memory=$(strip $(1))m --memory-swap=$(strip $(1))m$(if $(HEAVY_CPUS), --cpus='$(subst ','\'',$(HEAVY_CPUS))')
 # the run, then its exit: 137 is a SIGKILL, which for a capped container is almost always its own limit
-override guard_capped = if [ -z "$$gs_x" ] && [ "$${1:-}" = docker ] && [ "$${2:-}" = run ]; then shift 2; set -- docker run --label "fleet.heavy-slot=$$gs_f" "$$@"; fi; gs_rc=0; "$$@" || gs_rc=$$?; [ "$$gs_rc" != 137 ] || echo "$$gs_job: the container was killed (exit 137), most likely at its memory cap (HEAVY_MEMORY $(HEAVY_MEMORY)): raise HEAVY_MEMORY in Makefile.local, or lower HEAVY_SLOTS so the machine has room" >&2; exit "$$gs_rc"
+override guard_capped = if [ -z "$$gs_x" ] && [ "$${1:-}" = docker ] && [ "$${2:-}" = run ]; then shift 2; set -- docker run --label "fleet.heavy-slot=$$gs_f" $${LUXARCH_LAND_RUN:+--label "fleet.land-run=$$LUXARCH_LAND_RUN"} "$$@"; fi; gs_rc=0; "$$@" || gs_rc=$$?; [ "$$gs_rc" != 137 ] || echo "$$gs_job: the container was killed (exit 137), most likely at its memory cap ($$gs_mem): raise $${gs_mem%% *} in Makefile.local, or lower HEAVY_SLOTS so the machine has room" >&2; exit "$$gs_rc"
 # make's own flags are what MAKEFLAGS holds before ` -- `: a variable's value after it can read like a flag.
 override guard_space := $(subst x,,x x)
 override guard_flags = $(subst :SP:, ,$(firstword $(subst :CUT:, ,$(subst $(guard_space),:SP:,$(subst $(guard_space)--$(guard_space),:CUT:,x $(MAKEFLAGS))))))
-override guard_slot_vals = $(foreach v,HEAVY_SLOTS HEAVY_SLOT_DIR,$(if $(filter environment% command,$(origin $(v))),$(error REFUSING: $(v) comes from the $(origin $(v)), so the caller chose how many heavy jobs this machine runs at once: set it in Makefile.local)))$(if $(filter --eval=%,$(MAKEFLAGS)),$(error REFUSING: --eval adds makefile text from the command line, which could choose the heavy-job slots: put it in Makefile.local))$(if $(guard_dry),,$(if $(filter -I% --include-dir%,$(guard_flags)),$(error REFUSING: -I lets make read a Makefile.local from another directory, which could choose the heavy-job slots: run without it)))'$(subst ','\'',$(HEAVY_SLOT_DIR))' '$(subst ','\'',$(HEAVY_SLOTS))' '$(subst ','\'',make $@ in $(CURDIR))'
+override guard_slot_vals = $(foreach v,HEAVY_SLOTS HEAVY_SLOT_DIR,$(if $(filter environment% command,$(origin $(v))),$(error REFUSING: $(v) comes from the $(origin $(v)), so the caller chose how many heavy jobs this machine runs at once: set it in Makefile.local)))$(if $(filter --eval=%,$(MAKEFLAGS)),$(error REFUSING: --eval adds makefile text from the command line, which could choose the heavy-job slots: put it in Makefile.local))$(if $(guard_dry),,$(if $(filter -I% --include-dir%,$(guard_flags)),$(error REFUSING: -I lets make read a Makefile.local from another directory, which could choose the heavy-job slots: run without it)))'$(subst ','\'',$(HEAVY_SLOT_DIR))' '$(subst ','\'',$(HEAVY_SLOTS))' '$(subst ','\'',make $@ in $(CURDIR))' '$(guard_memory_mib):$(subst ','\'',$(HEAVY_MEMORY))' '$(guard_per_slot)'
 override guard_slot = $(if $(guard_dry),:,set -- $(guard_slot_vals); $(guard_slot_body) :)
-override guard_slot_body = gs_d=$$1 gs_n=$$2 gs_job=$$3; shift 3; \
+override guard_slot_body = gs_d=$$1 gs_n=$$2 gs_job=$$3 gs_ov=$$4 gs_rq=$$5; shift 5; \
   case "$$gs_n" in (""|0*|*[!0-9]*|?????*) echo "REFUSING: HEAVY_SLOTS is \"$$gs_n\", not a whole number from 1 to 9999: set it in Makefile.local" >&2; exit 2;; esac; \
-  gs_x=; gs_p=; for gs_a in "$$@"; do case "$$gs_p" in (--rule) case "$$gs_a" in (*[![:space:],]*) gs_x=1;; esac;; esac; \
-    case "$$gs_a" in (--rule=*[![:space:],]*|--emit|--emit=?*|--emit-*|--doc|--doc=?*|--docs|--playbook|--playbook=?*|--version|--list-rules|--changelog|--new-rules|--coverage-ratchet|--help) gs_x=1;; esac; gs_p=$$gs_a; done; \
+  gs_x=; gs_p=; gs_pa=; gs_nw=; gs_la=; gs_im=; gs_rn=; gs_sk=; for gs_a in "$$@"; do case "$$gs_p" in (--rule) case "$$gs_a" in (*[![:space:],]*) gs_x=1;; esac;; (--path) [ -z "$$gs_im" ] || case "$$gs_a" in (*[![:space:]]*) gs_pa=1;; (*) gs_nw=1;; esac;; esac; \
+    case "$$gs_a" in (--rule=*[![:space:],]*|--emit|--emit=?*|--emit-*|--doc|--doc=?*|--docs|--playbook|--playbook=?*|--version|--list-rules|--changelog|--new-rules|--coverage-ratchet|--help) gs_x=1;; (--entrypoint|--entrypoint=*) gs_nw=1;; esac; \
+    if [ -n "$$gs_im" ]; then case "$$gs_a" in (--path=*[![:space:]]*) gs_pa=1;; (--path=*|--pl*|--sw*|--ra*|--js*) gs_nw=1;; esac; \
+    elif [ -z "$$gs_rn" ]; then [ "$$gs_a" != run ] || gs_rn=1; \
+    elif [ -n "$$gs_sk" ]; then gs_sk=; \
+    else case "$$gs_a" in (-v|--volume|-e|--env|--env-file|--name|-h|--hostname|-w|--workdir|--network|--net|--network-alias|-u|--user|-l|--label|--label-file|--mount|--platform|-m|--memory|--memory-swap|--memory-reservation|-c|--cpu-shares|--cpus|--cpuset-cpus|--oom-score-adj|--add-host|--cap-add|--cap-drop|--device|--dns|--group-add|--ipc|--pid|--uts|--userns|--cgroupns|--security-opt|--tmpfs|--ulimit|--shm-size|--log-driver|--log-opt|-p|--publish|--expose|--runtime|--gpus|--restart|--stop-signal|--stop-timeout|--cidfile|--pull|--volumes-from|--link|--ip|--ip6|--mac-address|--health-cmd|--health-interval|--health-retries|--health-timeout|--isolation|--attach|-a) gs_sk=1;; (-*) ;; \
+      (*) gs_im=1; case "$$gs_a" in (luxarch:local-?*|*/luxarch:local-?*) gs_la=1;; (luxarch:[0-9]*|*/luxarch:[0-9]*) \
+      gs_mj=$$(expr "x$$gs_a" : '.*luxarch:\([0-9][0-9]*\)\.' || :); gs_mn=$$(expr "x$$gs_a" : '.*luxarch:[0-9][0-9]*\.\([0-9][0-9]*\)' || :); \
+      if [ -n "$$gs_mj" ] && [ -n "$$gs_mn" ] && { [ "$$gs_mj" -gt 0 ] || [ "$$gs_mn" -ge 373 ]; }; then gs_la=1; fi;; esac;; esac; fi; gs_p=$$gs_a; done; \
+  [ -z "$$gs_pa" ] || [ -n "$$gs_nw" ] || [ -z "$$gs_la" ] || gs_x=1; \
   gs_who() { gs_t=$$(mktemp "$$gs_d/.who.XXXXXX") && { printf "%s\n" "$$gs_job (shell pid $$$$, user $$(id -un 2>/dev/null))" > "$$gs_t"; chmod 644 "$$gs_t"; mv -f "$$gs_t" "$$gs_f.who" 2>/dev/null || rm -f "$$gs_t"; }; }; \
+  gs_free() { awk '$$1 == "MemAvailable:" { print int($$2 / 1024); f = 1; exit } END { if (!f) print "" }' /proc/meminfo 2>/dev/null; }; \
+  gs_held() { [ -f "$$gs_d/slot.$$1" ] || return 1; ( exec 9<"$$gs_d/slot.$$1"; gs_lock ) 2>/dev/null; [ $$? = 75 ]; }; \
+  gs_room() { gs_ot=0; gs_rc=0; gs_j=1; while [ "$$gs_j" -le "$$gs_n" ]; do if [ "$$gs_j" != "$$1" ] && gs_held "$$gs_j"; then gs_ot=$$((gs_ot + 1)); \
+      [ -z "$$(find "$$gs_d" -maxdepth 1 -name "slot.$$gs_j.at.*" -mmin -1 2>/dev/null)" ] || gs_rc=$$((gs_rc + 1)); fi; gs_j=$$((gs_j + 1)); done; \
+    [ "$$gs_ot" = 0 ] && return 0; gs_fm=$$(gs_free); case "$$gs_fm" in (""|*[!0-9]*) return 0;; esac; gs_nd=$$(( $${gs_rq:-0} * (1 + gs_rc) )); [ "$$gs_fm" -ge "$$gs_nd" ]; }; \
+  gs_admit() { gs_af=$$gs_d/.admit; if [ ! -e "$$gs_af" ] && [ ! -L "$$gs_af" ]; then gs_t=$$(mktemp "$$gs_d/.slot.XXXXXX") && { chmod 644 "$$gs_t"; ln "$$gs_t" "$$gs_af" 2>/dev/null || :; rm -f "$$gs_t"; }; fi; \
+    [ -f "$$gs_af" ] && [ ! -L "$$gs_af" ] && exec 8<"$$gs_af" || return 0; \
+    if [ -n "$$gs_fl" ]; then flock 8; else python3 -I -c "import fcntl; fcntl.flock(8, fcntl.LOCK_EX)"; fi; }; \
   gs_busy() { command -v docker >/dev/null 2>&1 && docker ps -q --filter "label=fleet.heavy-slot=$$1" 2>/dev/null | grep -qE '^[0-9a-f]{12,64}$$'; }; \
-  gs_lock() { if command -v flock >/dev/null 2>&1; then flock -n -E 75 9; else python3 -I -c "import fcntl,os,sys; sys.excepthook=lambda t,v,b: os._exit(75 if t is BlockingIOError else 2); fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)"; fi; }; \
+  gs_fl=; if command -v flock >/dev/null 2>&1 && flock --version 2>/dev/null | grep -q util-linux; then gs_fl=1; fi; \
+  gs_lock() { if [ -n "$$gs_fl" ]; then flock -n -E 75 9; else python3 -I -c "import fcntl,os,sys; sys.excepthook=lambda t,v,b: os._exit(75 if t is BlockingIOError else 2); fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)"; fi; }; \
+  gs_start() { gs_st=$$(TZ=UTC0 LC_ALL=C ps -o lstart= -p "$$1" 2>/dev/null | tr -d ' :') || gs_st=; [ -n "$$gs_st" ] || gs_st=$$(sed -e 's/.*) //' "/proc/$$1/stat" 2>/dev/null | cut -d ' ' -f 20) || gs_st=; printf '%s\n' "$$gs_st"; }; \
   gs_have=; if [ -z "$$gs_x" ]; then gs_i=1; while [ "$$gs_i" -le "$$gs_n" ]; do gs_f=$$gs_d/slot.$$gs_i; \
       if [ /dev/fd/9 -ef "$$gs_f" ] && gs_lock; then gs_have=1; break; fi; gs_i=$$((gs_i + 1)); done; \
+    gs_m=$$gs_n; while [ "$$gs_m" -lt 9999 ] && [ -e "$$gs_d/slot.$$((gs_m + 1))" ]; do gs_m=$$((gs_m + 1)); done; \
+    gs_tk=$${FLEET_HEAVY_SLOT:-}; gs_tp=$${gs_tk%%:*}; gs_tr=$${gs_tk\#*:}; gs_ts=$${gs_tr%%:*}; gs_tf=$${gs_tr\#*:}; gs_tn=$${gs_tf\#"$$gs_d"/slot.}; \
+    case "$$gs_tp:$$gs_tn" in (*[!0-9:]*|:*|*:) ;; (*) if [ -z "$$gs_have" ] && [ "$$gs_tf" = "$$gs_d/slot.$$gs_tn" ] && [ -n "$$gs_ts" ] && [ -f "$$gs_tf" ] \
+      && [ "$$(gs_start "$$gs_tp")" = "$$gs_ts" ] && { ( exec 9<"$$gs_tf"; gs_lock ); [ $$? = 75 ]; }; then gs_have=1; gs_anc=1; gs_f=$$gs_tf; fi;; esac; \
     gs_a=$$PPID; while [ -z "$$gs_have" ] && [ "$$gs_a" -gt 1 ] 2>/dev/null && [ -d "/proc/$$gs_a/fd" ]; do gs_i=1; \
-      while [ "$$gs_i" -le "$$gs_n" ]; do gs_f=$$gs_d/slot.$$gs_i; \
+      [ -e "/proc/$$gs_a/fd/9" ] || gs_i=$$((gs_m + 1)); \
+      while [ "$$gs_i" -le "$$gs_m" ]; do gs_f=$$gs_d/slot.$$gs_i; \
         if [ "/proc/$$gs_a/fd/9" -ef "$$gs_f" ] && { ( exec 9<"$$gs_f"; gs_lock ); [ $$? = 75 ]; }; then gs_have=1; gs_anc=1; break; fi; gs_i=$$((gs_i + 1)); done; \
       gs_a=$$(sed -e "s/.*) . //" -e "s/ .*//" "/proc/$$gs_a/stat" 2>/dev/null) || gs_a=; done; \
-    if [ -n "$${gs_anc:-}" ]; then exec 9<"$$gs_f"; ( if command -v flock >/dev/null 2>&1; then flock 9; else python3 -I -c "import fcntl; fcntl.flock(9, fcntl.LOCK_EX)"; fi && gs_who ) >/dev/null 2>&1 & fi; fi; \
+    if [ -n "$${gs_anc:-}" ]; then exec 9<"$$gs_f"; ( if [ -n "$$gs_fl" ]; then flock 9; else python3 -I -c "import fcntl; fcntl.flock(9, fcntl.LOCK_EX)"; fi && gs_who ) </dev/null >/dev/null 2>&1 3<&- 4<&- 5<&- 6<&- 7<&- 8<&- & fi; fi; \
   if [ -z "$$gs_x$$gs_have" ]; then \
+    if [ -n "$$gs_ov" ] && command -v docker >/dev/null 2>&1; then gs_mt=$$(docker info --format '{{.MemTotal}}' 2>/dev/null) || gs_mt=; case "$$gs_mt" in (""|*[!0-9]*) ;; (*) \
+      awk -v n="$$gs_n" -v p="$${gs_ov%%:*}" -v v="$${gs_ov\#*:}" -v t="$$gs_mt" -v j="$$gs_job" 'BEGIN { m = int(t / 1048576); if (n * p > m * 0.85) printf "%s: HEAVY_SLOTS %d at HEAVY_MEMORY %s each is %d MiB, more than 85%% of the %d MiB docker has (%d MiB): when the jobs grow at once the OOM killer takes guard and test containers mid-run; lower HEAVY_MEMORY or HEAVY_SLOTS in Makefile.local until they fit\n", j, n, v, n * p, m, int(m * 0.85) }' >&2;; esac; fi; \
     if [ -L "$$gs_d" ] || { [ ! -d "$$gs_d" ] && ! mkdir -m 1777 "$$gs_d" 2>/dev/null && [ ! -d "$$gs_d" ]; }; then \
       echo "REFUSING: the heavy-job slot directory $$gs_d (HEAVY_SLOT_DIR) is not a directory this job can use" >&2; exit 2; fi; \
-    gs_w=; gs_r=75; while :; do gs_i=1; \
+    gs_w=; gs_r=75; while :; do gs_admit; gs_i=1; \
       while [ "$$gs_i" -le "$$gs_n" ]; do gs_f=$$gs_d/slot.$$gs_i; \
         if [ ! -e "$$gs_f" ] && [ ! -L "$$gs_f" ]; then gs_t=$$(mktemp "$$gs_d/.slot.XXXXXX") && { chmod 644 "$$gs_t"; ln "$$gs_t" "$$gs_f" 2>/dev/null || :; rm -f "$$gs_t"; }; fi; \
         if [ -L "$$gs_f" ] || [ ! -f "$$gs_f" ] || [ ! -r "$$gs_f" ]; then \
           echo "REFUSING: $$gs_f is not a plain file this job can read, so the heavy-job slots cannot be counted: remove it" >&2; exit 2; fi; \
-        exec 9<"$$gs_f"; gs_r=0; gs_lock || gs_r=$$?; [ "$$gs_r" != 0 ] || ! gs_busy "$$gs_f" || gs_r=75; [ "$$gs_r" = 75 ] || break 2; gs_i=$$((gs_i + 1)); done; \
-      if [ -z "$$gs_w" ]; then gs_w=0; elif [ "$$gs_w" = 0 ]; then gs_w=1; gs_h=; gs_i=1; while [ "$$gs_i" -le "$$gs_n" ]; do gs_o=; gs_f=$$gs_d/slot.$$gs_i.who; \
+        exec 9<"$$gs_f"; gs_r=0; gs_lock || gs_r=$$?; [ "$$gs_r" != 0 ] || ! gs_busy "$$gs_f" || gs_r=75; \
+        if [ "$$gs_r" = 0 ] && ! gs_room "$$gs_i"; then exec 9<&-; gs_r=75; gs_mw=1; break; fi; [ "$$gs_r" = 75 ] || break 2; gs_i=$$((gs_i + 1)); done; \
+      exec 8<&-; \
+      if [ -z "$$gs_w" ]; then gs_w=0; elif [ "$$gs_w" = 0 ]; then gs_w=1; gs_h=; gs_hn=0; gs_i=1; while [ "$$gs_i" -le "$$gs_n" ]; do gs_held "$$gs_i" || { gs_i=$$((gs_i + 1)); continue; }; gs_hn=$$((gs_hn + 1)); gs_o=; gs_f=$$gs_d/slot.$$gs_i.who; \
           if [ -f "$$gs_f" ] && [ ! -L "$$gs_f" ]; then read -r gs_o < "$$gs_f" || :; fi; gs_h="$$gs_h$${gs_h:+; }$${gs_o:-slot $$gs_i: holder unknown}"; gs_i=$$((gs_i + 1)); done; \
-        echo "$$gs_job: waiting for a heavy-job slot ($$gs_n in use in $$gs_d, held by: $$gs_h)" >&2; fi; \
+        if [ -n "$${gs_mw:-}" ]; then echo "$$gs_job: waiting for memory: $$(gs_free) MiB available, this job needs $$gs_nd MiB (HEAVY_MEMORY $$gs_rq MiB, for it and $$gs_rc admitted in the last minute); running ($$gs_hn): $$gs_h" >&2; \
+        else echo "$$gs_job: waiting for a heavy-job slot ($$gs_n in use in $$gs_d, held by: $$gs_h)" >&2; fi; fi; gs_mw=; \
       sleep 1; done; \
     [ "$$gs_r" = 0 ] || { echo "REFUSING: could not lock the heavy-job slot $$gs_f with flock(1) or python3 (exit $$gs_r)" >&2; exit 2; }; \
-    gs_who; fi;
+    gs_who; gs_at=$$gs_f.at.$$(id -u 2>/dev/null || echo 0); [ -L "$$gs_at" ] || touch "$$gs_at" 2>/dev/null || :; exec 8<&-; fi; \
+  if [ -z "$$gs_x" ]; then FLEET_HEAVY_SLOT="$$$$:$$(gs_start $$$$):$$gs_f"; export FLEET_HEAVY_SLOT; fi;
 
 # Host TLS cert dir for the local nginx (compose.yml); set in Makefile.local.
 TLS_CERTS_DIR ?=
@@ -240,17 +368,17 @@ export TLS_CERTS_DIR
 
 # THE fleet gate — byte-identical composition across every app repo. Make stops at the FIRST
 # failing step; for every architecture red at once, run `make plan`.
-# luxarch:check-gate asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
+# luxarch:check-gate asset v9 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
 # ── The fleet gate: every leg runs, then the gate fails naming each red leg ───────────────────────
 # Emitted by `luxarch --emit check-gate`; it replaces a hand-written `check:` line. A gate written as a
 # prerequisite list (`check: … lint mypy test arch …`) stops at the FIRST failing leg: one ruff finding
 # hid a 4,700-test suite, every hidden red cost one more fix-and-rerun cycle, and agents reached for
 # `make -k`, which keeps going but also throws away the fatal steps' fatality.
 #
-# `guard-version-check` and `honest` are fatal and run first, as sub-makes on their own recipe lines: a
-# stale guard or a rule family that scanned nothing makes every later verdict meaningless, and `make -o`
-# can skip a prerequisite, which the recipe could never see. Each ends `|| exit 2`, so it stays fatal
-# under `.ONESHELL`. Every other leg then runs in order. A leg that fails is recorded, never skipped, and the gate exits non-zero naming
+# `guard-version-check` and `honest` are fatal and run first, as sub-makes the recipe starts: a stale
+# guard or a rule family that scanned nothing makes every later verdict meaningless, and `make -o` can
+# skip a prerequisite, which the recipe could never see. Each ends `|| exit 2`, so it stays fatal
+# under `.ONESHELL`. Every other leg then runs. A leg that fails is recorded, never skipped, and the gate exits non-zero naming
 # each one. `repo.makefile_canonical` credits CHECK_LEGS only when this recipe is the asset's own, so
 # a hand-written loop that drops an exit code earns nothing.
 #
@@ -279,34 +407,116 @@ export TLS_CERTS_DIR
 # tell neither from your own. `make -o check`, or `-o` in MAKEFLAGS in the environment, marks `check`
 # itself as made, so nothing here runs, and an untracked Makefile.local can say `.IGNORE`: neither
 # reaches a recipe. The emitted git hooks clear make's flags before they run it.
-# v3: the gate holds one of the machine's heavy-job slots (the guard-run block's `guard_slot`, v4) while
-# its legs run, so a full gate counts once against HEAVY_SLOTS and every scan and suite it starts runs
-# inside that slot instead of waiting for a second one. Its two fatal steps run before it takes the
-# slot, so each of their full scans takes a slot of its own for as long as it runs.
+# v3: the gate holds one of the machine's heavy-job slots (the guard-run block's `guard_slot`, v4) for
+# its whole run, so a full gate counts once against HEAVY_SLOTS and every scan and suite it starts runs
+# inside that slot instead of waiting for a second one. v7: it takes the slot before its two fatal
+# steps, so their full scans run inside it too: a gate waits for a slot once, and never holds one
+# while it waits for another.
 # Each leg ends with a `── make <leg>: <N>s` line, its wall time, so a slow gate says which leg holds
 # the time.
+# v7: the legs run at once, each in its own sub-make with its output in a file of its own, so the gate
+# takes as long as its slowest leg, not the sum of them. Each leg's output is printed whole, in
+# CHECK_LEGS order, as soon as it and every leg before it have finished, and the summary names every
+# red leg. A leg reads no terminal (its stdin is /dev/null).
+# v8: the legs share the memory of the gate's one slot (the guard-run block, v14). Each container a
+# leg runs is capped at HEAVY_LEG_MEMORY (half the slot's HEAVY_MEMORY unless Makefile.local sets
+# it, never more than the slot's HEAVY_MEMORY), and the gate runs at once only as many legs as fit
+# in HEAVY_MEMORY (HEAVY_MEMORY / HEAVY_LEG_MEMORY, at least 1: two by default). Each running leg holds one of those places, a lock
+# on a file in the gate's own run directory that the kernel frees when the leg's last process
+# exits; the next leg waits for a place in CHECK_LEGS order, and once it has waited a second says so
+# on stderr, naming the legs that hold the places (a leg's name goes as the leg ends, so a place a
+# process the ended leg started still holds reads as that). A leg only ever waits on a sibling leg
+# that runs, so no leg waits on itself or on the gate. The fatal steps run first and alone, at the whole
+# HEAVY_MEMORY; the legs read their cap from FLEET_HEAVY_LEG, which the gate exports after them.
+# v9: a heavy leg (CHECK_HEAVY_LEGS, `test` by default) waits for the legs already running to end,
+# then runs alone, capped at the whole slot's HEAVY_MEMORY, and the legs after it start when it
+# ends. A test suite sizes its workers from the cap it is given, so at half the slot it ran half the
+# workers and the gate took about 60% longer. The other legs still share the slot, so the caps of
+# everything a gate runs never pass HEAVY_MEMORY.
+# Under `make -n` nothing runs, so no place is taken and the printed commands show HEAVY_MEMORY.
+# Three gates at HEAVY_SLOTS 3 would otherwise run 18 containers, each capped at the whole HEAVY_MEMORY.
+# v7: a leg that passed is recorded against the tree it passed on, and not run again on that tree for
+# 24 hours: a second `make check` on the same commit (the land queue's retry of a red gate,
+# `make release` after the queue gated that commit) runs only the legs that have not passed there,
+# and says which it took from the record. The record is kept only for a clean checkout (`git status`
+# shows nothing, untracked files included) and is keyed on everything outside the tree a leg reads
+# besides the tree itself: the commit's tree, the legs, the text of every makefile make read
+# (Makefile.local included), the build arguments every image build passes (OS_UPGRADE_DATE, which
+# changes each UTC day, and BUILD_ARGS, as make expands them, less the build's time stamp), and the
+# image ID the docker daemon holds for each guard image the makefile names (LUXARCH, LUXLINT,
+# LUXAUDIT, their _IMAGE forms and GITLEAKS_IMAGE): a leg that builds the image tested yesterday's OS
+# layer, and one that runs a guard ran the image it found, so a new day or a re-tagged image is a new
+# key. The key holds what changes the content a leg tests. The time stamp (`--build-arg
+# BUILD_TIMESTAMP=…` and the `--label org.opencontainers.image.created=…` it feeds) names when an
+# image was built, not what it holds, and it changes every run, so it stays out of the key; every
+# other build argument (BUILD_VERSION, BUILD_COMMIT, which the tree decides) stays in. It lives in
+# git's common directory (`<git dir>/luxarch-gate/`, shared by every worktree of the repository);
+# delete that directory to make every leg run again. The record's `git status` runs with
+# `core.fsmonitor=false` and descriptors 8 and 9 closed, so it starts no fsmonitor daemon (a
+# repository's `core.fsmonitor=true`, as macOS setups enable it) that would hold this gate's slot and
+# a leg's place for as long as the daemon lives. Each gate on a clean tree deletes the records
+# there that hold no pass from the last 24 hours. guard-version-check and honest run every time, and so
+# do two legs that are never recorded: `audit`, whose verdict depends on what it fetches as it runs
+# (the advisories, a released image), so an advisory published since its last pass makes the same
+# tree red, and `gitleaks`, which judges the HISTORY, not the tree: a secret committed and then
+# reverted leaves the tree it was committed on, and the history holds it. Under `make -n` nothing is
+# recorded or reused.
 
 # Setting: the legs, in order, set in the makefile. An app repo's are exactly these; a repo with more
 # legs (a guard's own parity suite) appends them. Removing one reds repo.makefile_canonical ----------
 CHECK_LEGS ?= lint mypy test arch audit gitleaks db-verify
 unexport CHECK_LEGS
+# Setting: the legs that run alone at the whole slot's memory (a test suite), set in the makefile.
+CHECK_HEAVY_LEGS ?= test
+unexport CHECK_HEAVY_LEGS
+# The guard images the record is keyed on (their image IDs, as the docker daemon holds them).
+override gate_images = $(sort $(foreach v,LUXARCH LUXLINT LUXAUDIT LUXARCH_IMAGE LUXLINT_IMAGE LUXAUDIT_IMAGE GITLEAKS_IMAGE,$($(v))))
+unexport gate_images
+# The build arguments the record is keyed on: BUILD_ARGS less the build's time stamp (both spellings).
+override gate_build_args = $(filter-out --build-arg=BUILD_TIMESTAMP=% --label=org.opencontainers.image.created=%,$(subst --label org.opencontainers.image.created=,--label=org.opencontainers.image.created=,$(subst --build-arg BUILD_TIMESTAMP=,--build-arg=BUILD_TIMESTAMP=,$(strip $(BUILD_ARGS)))))
+unexport gate_build_args
 
 check: override MAKEOVERRIDES :=
 .PHONY: check
 check: ## THE fleet gate: runs every leg, then fails naming each red one
-	@$(MAKE) --no-print-directory guard-version-check || exit 2
-	@$(MAKE) --no-print-directory honest || exit 2
 	@$(foreach v,MAKEFLAGS GNUMAKEFLAGS,$(if $(filter command,$(origin $(v))),$(error REFUSING: $(v) is given as a command-line variable, so every leg would inherit flags this gate never saw: pass make's flags as flags)))$(if $(filter-out default,$(origin MAKE_COMMAND)),$(error REFUSING: MAKE_COMMAND is set by the $(origin MAKE_COMMAND), so a leg would not be make))$(if $(filter-out override,$(origin MAKEOVERRIDES)),$(error REFUSING: check's own `override MAKEOVERRIDES :=` is missing or changed, so a command-line variable would reach the legs: re-emit the gate))$(if $(subst $$(MAKE_COMMAND),,$(value MAKE)),$(error REFUSING: MAKE is $(value MAKE), not make's own $$(MAKE_COMMAND), so a leg would not be make))$(if $(and $(filter 1,$(words $(SHELL))),$(filter /bin/sh /usr/bin/sh /bin/bash /usr/bin/bash /bin/dash /usr/bin/dash /bin/zsh /usr/bin/zsh,$(SHELL))),,$(error REFUSING: SHELL is $(SHELL), not a POSIX shell that returns each leg's status))$(if $(or $(findstring i,$(filter-out -%,$(firstword $(MAKEFLAGS)))),$(findstring t,$(filter-out -%,$(firstword $(MAKEFLAGS)))),$(findstring e,$(filter-out -%,$(firstword $(MAKEFLAGS))))),$(error REFUSING: make -i ignores every failure, -t touches the legs instead of running them, and -e lets the environment override the makefile's tools (flags: $(filter-out -%,$(firstword $(MAKEFLAGS)))), so a red leg could pass: run make check without them))$(if $(findstring n,$(filter-out -%,$(firstword $(MAKEFLAGS)))),,$(if $(filter -I% --include-dir%,$(MAKEFLAGS)),$(error REFUSING: -I lets an included file (Makefile.local) come from another directory, into every leg: run make check without it))$(if $(filter --eval=%,$(MAKEFLAGS)),$(error REFUSING: --eval adds makefile text from the command line to every leg: put it in the makefile))$(if $(strip $(MAKEFILES)),$(error REFUSING: MAKEFILES ($(MAKEFILES)) reads other makefiles into every leg: unset it))$(foreach v,CHECK_LEGS MAKE MAKE_COMMAND SHELL .SHELLFLAGS,$(if $(filter environment% command,$(origin $(v))),$(error REFUSING: $(v) comes from the $(origin $(v)), so the caller chose how the legs run: set it in the makefile))))$(if $(strip $(CHECK_LEGS)),,$(error REFUSING: CHECK_LEGS is empty, so no leg would run))$(foreach v,$(filter-out PATH PPID SHELLOPTS BASHOPTS OPTIND UID EUID BASH_VERSINFO,$(.VARIABLES)),$(if $(filter command,$(origin $(v))),case '$(subst ','\'',$(v))' in ([0-9]*|*[!A-Za-z0-9_]*) ;; (*) unset '$(subst ','\'',$(v))';; esac; )) \
-	$(if $(value guard_slot),,$(error REFUSING: the gate holds a heavy-job slot from the guard-run block (v4), which this makefile does not define: paste luxarch --emit guard-run above it))$(guard_slot); \
-	failed=; for leg in $(CHECK_LEGS); do \
-	  printf '\n── make %s\n' "$$leg"; \
-	  started=$$(date +%s); \
-	  $(MAKE) --no-print-directory "$$leg" || failed="$$failed $$leg"; \
-	  printf '── make %s: %ss\n' "$$leg" "$$(($$(date +%s) - started))"; \
+	$(if $(value guard_slot),,$(error REFUSING: the gate holds a heavy-job slot from the guard-run block (v4), which this makefile does not define: paste luxarch --emit guard-run above it))$(if $(value guard_leg_fit),,$(error REFUSING: the gate shares its slot's memory among its legs with the guard-run block's HEAVY_LEG_MEMORY (v14), which this makefile does not define: re-emit luxarch --emit guard-run above it))$(if $(filter environment% command,$(origin HEAVY_LEG_MEMORY)),$(error REFUSING: HEAVY_LEG_MEMORY comes from the $(origin HEAVY_LEG_MEMORY), so the caller chose how much of this machine one leg may take: set it in Makefile.local))$(guard_slot); \
+	$(MAKE) --no-print-directory guard-version-check || exit 2; $(MAKE) --no-print-directory honest || exit 2; \
+	D=$$(mktemp -d) || exit 2; pids=; slots=; trap 'trap "" HUP INT TERM; [ -z "$$pids" ] || kill $$pids 2>/dev/null || :; rm -rf "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	gl_k=; $(if $(guard_dry),,FLEET_HEAVY_LEG=$(guard_leg_cap); export FLEET_HEAVY_LEG; gl_k=$(guard_leg_fit); gl_m=$(or $(guard_leg_env),$(guard_memory_mib));) \
+	gl_fl=; if command -v flock >/dev/null 2>&1 && flock --version 2>/dev/null | grep -q util-linux; then gl_fl=1; fi; \
+	gl_take() { if [ -n "$$gl_fl" ]; then flock -n -E 75 8; else python3 -I -c "import fcntl,os,sys; sys.excepthook=lambda t,v,b: os._exit(75 if t is BlockingIOError else 2); fcntl.flock(8, fcntl.LOCK_EX | fcntl.LOCK_NB)"; fi; }; \
+	gl_place() { gl_w=; while :; do gl_j=1; while [ "$$gl_j" -le "$$gl_k" ]; do [ -f "$$D/leg.$$gl_j" ] || : > "$$D/leg.$$gl_j" || exit 2; \
+	    exec 8<"$$D/leg.$$gl_j"; gl_r=0; gl_take || gl_r=$$?; if [ "$$gl_r" = 0 ]; then printf 'make %s\n' "$$1" > "$$D/leg.$$gl_j.who"; return 0; fi; exec 8<&-; \
+	    [ "$$gl_r" = 75 ] || { echo "REFUSING: could not lock a leg's place in the gate with flock(1) or python3 (exit $$gl_r)" >&2; exit 2; }; gl_j=$$((gl_j + 1)); done; \
+	  if [ -z "$$gl_w" ]; then gl_w=0; elif [ "$$gl_w" = 0 ]; then gl_w=1; gl_h=; gl_j=1; while [ "$$gl_j" -le "$$gl_k" ]; do gl_o=; [ ! -f "$$D/leg.$$gl_j.who" ] || read -r gl_o < "$$D/leg.$$gl_j.who" || :; gl_h="$$gl_h$${gl_h:+, }$${gl_o:-a process an ended leg left running}"; gl_j=$$((gl_j + 1)); done; \
+	    printf '%s: make %s waits for a leg to end (this gate'"'"'s slot, %s MiB, holds %s at HEAVY_LEG_MEMORY %s MiB each; running: %s)\n' '$(subst ','\'',make check in $(CURDIR))' "$$1" "$$gl_m" "$$gl_k" "$$FLEET_HEAVY_LEG" "$$gl_h" >&2; fi; \
+	  sleep 1; done; }; \
+	gate_key() { s=$$(git -c core.fsmonitor=false status --porcelain --untracked-files=all 2>/dev/null 8<&- 9<&-) && [ -z "$$s" ] && t=$$(git rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) && c=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && k=$$({ printf '%s\n' "$$t" '$(subst ','\'',$(CHECK_LEGS))' 'OS_UPGRADE_DATE=$(subst ','\'',$(OS_UPGRADE_DATE))' 'BUILD_ARGS=$(subst ','\'',$(gate_build_args))'; $(if $(strip $(gate_images)),docker image inspect --format '{{.Id}}' -- $(foreach i,$(gate_images),'$(subst ','\'',$(i))') 2>&1 < /dev/null || :;) cat -- $(foreach f,$(MAKEFILE_LIST),'$(subst ','\'',$(f))'); } | git hash-object --stdin) && printf '%s/luxarch-gate/%s\n' "$$c" "$$k"; }; \
+	R=; case '$(filter-out -%,$(firstword $(MAKEFLAGS)))' in *n*) ;; *) R=$$(gate_key) || R=;; esac; \
+	i=0; for leg in $(CHECK_LEGS); do \
+	  i=$$((i + 1)); n=$$(printf '%s' "$$leg" | tr -c 'A-Za-z0-9_.-' '_'); \
+	  if [ -n "$$R" ] && [ "$$leg" != audit ] && [ "$$leg" != gitleaks ] && [ -n "$$(find "$$R/$$n" -mmin -1440 2>/dev/null)" ]; then slots="$$slots -"; continue; fi; \
+	  hv=; if [ -n "$$gl_k" ]; then case ' $(strip $(CHECK_HEAVY_LEGS)) ' in (*" $$leg "*) hv=1; wait $$pids 2>/dev/null || :;; esac; fi; \
+	  [ -n "$$hv" ] || [ -z "$$gl_k" ] || gl_place "$$leg"; \
+	  ( [ -z "$$hv" ] || FLEET_HEAVY_LEG=$$gl_m; started=$$(date +%s); rc=0; $(MAKE) --no-print-directory "$$leg" > "$$D/$$i.log" 2>&1 < /dev/null || rc=$$?; [ -z "$$gl_k" ] || [ -n "$$hv" ] || rm -f "$$D/leg.$$gl_j.who"; printf '%s %s\n' "$$rc" "$$(($$(date +%s) - started))" > "$$D/$$i.rc" ) & pids="$$pids $$!"; slots="$$slots $$!"; \
+	  [ -z "$$hv" ] || wait "$$!" 2>/dev/null || :; \
+	  [ -n "$$hv" ] || [ -z "$$gl_k" ] || exec 8<&-; \
 	done; \
+	set -- $$slots; failed=; passed=; reused=; i=0; for leg in $(CHECK_LEGS); do \
+	  i=$$((i + 1)); n=$$(printf '%s' "$$leg" | tr -c 'A-Za-z0-9_.-' '_'); p=$$1; shift; \
+	  printf '\n── make %s\n' "$$leg"; \
+	  if [ "$$p" = - ]; then reused="$$reused $$leg"; printf '── make %s: passed on this tree at %s, not run again\n' "$$leg" "$$(date -r "$$R/$$n" '+%F %T' 2>/dev/null || echo 'an earlier run')"; continue; fi; \
+	  wait "$$p" 2>/dev/null || :; rc=; secs=; [ ! -f "$$D/$$i.rc" ] || read -r rc secs < "$$D/$$i.rc"; \
+	  cat "$$D/$$i.log" 2>/dev/null || :; \
+	  if [ "$$rc" != 0 ]; then failed="$$failed $$leg"; elif [ "$$leg" != audit ] && [ "$$leg" != gitleaks ]; then passed="$$passed $$n"; fi; \
+	  printf '── make %s: %ss\n' "$$leg" "$${secs:-?}"; \
+	done; pids=; \
+	if [ -n "$$R" ] && [ -n "$$passed" ] && [ "$$(gate_key)" = "$$R" ] && mkdir -p "$$R"; then for n in $$passed; do : > "$$R/$$n"; done; fi; \
+	if [ -n "$$R" ]; then for d in "$${R%/*}"/*/; do [ ! -d "$$d" ] || [ -n "$$(find "$$d" -type f -mmin -1440 2>/dev/null)" ] || find "$$d" -depth -delete 2>/dev/null || :; done; fi; \
 	if [ -n "$$failed" ]; then printf '\n✗ make check FAILED:%s (every leg ran; each one is above)\n' "$$failed"; exit 1; fi; \
 	case '$(filter-out -%,$(firstword $(MAKEFLAGS)))' in *n*) printf '\nmake -n: the legs above were printed, not run, so make check gives no verdict\n'; exit 1;; esac; \
-	printf '\n✓ make check: every leg passed (%s)\n' '$(CHECK_LEGS)'
+	printf '\n✓ make check: every leg passed (%s)%s\n' '$(CHECK_LEGS)' "$${reused:+, on an earlier run on this tree:$$reused}"
 
 guard-registry:
 	@[ -n "$(REGISTRY)" ] || { echo "REGISTRY unset — copy Makefile.local.example to Makefile.local"; exit 1; }
@@ -429,7 +639,7 @@ DBV_PG_IMAGE  := postgres:16-alpine
 DBV_EXTRA_ENV := -e ENVIRONMENT=test -e DASHBOARD_PASSWORD=db-verify-only \
                  -e ALLOWED_HOSTS=db-verify.invalid
 
-# luxarch:db-verify asset v11 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit db-verify`.
+# luxarch:db-verify asset v12 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit db-verify`.
 # ── The migration-chain gate ────────────────────────────────────────────────────────────────────
 # Emitted by `luxarch --emit db-verify`. Drop in verbatim and set the variables above it.
 #
@@ -472,6 +682,11 @@ DBV_SCRIPTS   ?= $(abspath $(BUILD_CONTEXT)/scripts)
 # The image builds with the repo's BUILD_ARGS, as every other build of it does: a Dockerfile that
 # copies from a named context (`COPY --from=shared`, `BUILD_ARGS += --build-context shared=apps/shared`)
 # builds here too. The image carries that code, so the runs below mount none of it.
+# v12: and with `--build-arg OS_UPGRADE_DATE=<today's UTC date>`, the image block's (v30): a stage that
+# declares `ARG OS_UPGRADE_DATE` above its `apt-get upgrade` (repo.os_packages_refreshed) is verified
+# on the OS packages the day's release ships, not on a cached layer. Defined by the image block when
+# it is above.
+OS_UPGRADE_DATE ?= $(shell date -u +%Y-%m-%d)
 # db-drift: the dev stack's running app container (set it in Makefile.local when it differs per
 # host), and the import root its models load from.
 DB_DRIFT_CONTAINER   ?=
@@ -489,23 +704,33 @@ DB_DRIFT_IMPORT_ROOT ?= /app
 # fails on correct code and passes on broken code (repo.db_verify_image_is_current). PYTHONPATH=/app,
 # not just -w: python puts the SCRIPT's directory on sys.path, not the working dir, so a mounted
 # verifier cannot import the models it exists to diff against.
+#
+# Every container it runs is capped from the guard-run block (v14), so a gate whose leg this is stays
+# within its slot's memory: postgres runs beside the migration and then the verifier, so it takes a
+# quarter of the job's cap, at most 512 MiB, and each of those two the rest. Outside a gate the cap is
+# HEAVY_MEMORY. A makefile without the guard-run block has no caps to read, and its containers run
+# uncapped.
+override dbv_pg_mib = $(if $(value guard_cap_mib),$(shell awk -v m='$(guard_cap_mib)' 'BEGIN { p = int(m / 4); if (p > 512) p = 512; if (p < 6) p = 6; print p }'))
+override dbv_pg_caps = $(if $(dbv_pg_mib),$(call guard_caps_at,$(dbv_pg_mib)))
+override dbv_caps = $(if $(dbv_pg_mib),$(call guard_caps_at,$(shell awk -v m='$(guard_cap_mib)' -v p='$(dbv_pg_mib)' 'BEGIN { w = m - p; if (w < 6) w = 6; print w }')))
+unexport dbv_pg_mib dbv_pg_caps dbv_caps
 db-verify: ## PROVE the chain builds the schema from EMPTY, no drift vs models
 	@set -e; \
 	cleanup() { ( trap - HUP INT QUIT PIPE TERM; exec docker rm -fv $(DBV_DB) ) >/dev/null 2>&1 || true; ( trap - HUP INT QUIT PIPE TERM; exec docker network rm $(DBV_NET) ) >/dev/null 2>&1 || true; ( trap - HUP INT QUIT PIPE TERM; exec docker image rm $(DBV_IMAGE) ) >/dev/null 2>&1 || true; }; \
 	trap 'trap "" HUP INT QUIT PIPE TERM; cleanup' EXIT; trap 'trap "" HUP INT QUIT PIPE TERM; exit 129' HUP; trap 'trap "" HUP INT QUIT PIPE TERM; exit 130' INT; trap 'trap "" HUP INT QUIT PIPE TERM; exit 131' QUIT; trap 'trap "" HUP INT QUIT PIPE TERM; exit 141' PIPE; trap 'trap "" HUP INT QUIT PIPE TERM; exit 143' TERM; cleanup; \
 	docker network create $(DBV_NET) >/dev/null; \
-	docker run -d --name $(DBV_DB) --network $(DBV_NET) --tmpfs /var/lib/postgresql/data \
+	docker run -d $(dbv_pg_caps) --name $(DBV_DB) --network $(DBV_NET) --tmpfs /var/lib/postgresql/data \
 	  -e POSTGRES_USER=$(DBV_DB) -e POSTGRES_PASSWORD=$(DBV_DB) -e POSTGRES_DB=$(DBV_DB) \
 	  $(DBV_PG_IMAGE) >/dev/null; \
 	until docker exec -e PGPASSWORD=$(DBV_DB) $(DBV_DB) \
 	  psql -h 127.0.0.1 -U $(DBV_DB) -d $(DBV_DB) -tAc 'select 1' >/dev/null 2>&1; do sleep 1; done; \
-	docker build --load -q $(BUILD_ARGS) -f $(DOCKERFILE) -t $(DBV_IMAGE) $(BUILD_CONTEXT) >/dev/null; \
+	docker build --load -q $(BUILD_ARGS) --build-arg OS_UPGRADE_DATE=$(OS_UPGRADE_DATE) -f $(DOCKERFILE) -t $(DBV_IMAGE) $(BUILD_CONTEXT) >/dev/null; \
 	echo "db-verify: alembic upgrade head (empty -> head)"; \
-	docker run --rm --network $(DBV_NET) $(DBV_EXTRA_ENV) \
+	docker run --rm $(dbv_caps) --network $(DBV_NET) $(DBV_EXTRA_ENV) \
 	  -e $(DBV_URL_ENV)="postgresql+asyncpg://$(DBV_DB):$(DBV_DB)@$(DBV_DB):5432/$(DBV_DB)" \
 	  $(DBV_IMAGE) alembic upgrade head; \
 	echo "db-verify: diff the migrated schema against the models"; \
-	docker run --rm --network $(DBV_NET) -w /app -v "$(DBV_SCRIPTS)":/scripts:ro \
+	docker run --rm $(dbv_caps) --network $(DBV_NET) -w /app -v "$(DBV_SCRIPTS)":/scripts:ro \
 	  -e PYTHONPATH=/app $(DBV_EXTRA_ENV) \
 	  -e $(DBV_URL_ENV)="postgresql+asyncpg://$(DBV_DB):$(DBV_DB)@$(DBV_DB):5432/$(DBV_DB)" \
 	  $(DBV_IMAGE) python /scripts/verify_migration_chain.py
@@ -540,7 +765,7 @@ onboard-check: guard-registry ## Prove the repo is onboarded: all three guards o
 	$(MAKE) -s gitleaks >/dev/null 2>&1 || { echo "gitleaks found secrets in FULL history — scrub before onboarding is complete"; fail=1; }; \
 	[ $$fail -eq 0 ] && echo "onboard-check: all three guards on + honest + privacy wired + history clean ✓" || { echo "onboard-check FAILED"; exit 1; }
 
-# luxarch:gitleaks asset v26 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gitleaks`.
+# luxarch:gitleaks asset v28 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gitleaks`.
 # ── The privacy gate: EVERY surface a commit publishes ──────────────────────────────────────────
 # Emitted by `luxarch --emit gitleaks`. Drop in verbatim.
 #
@@ -586,6 +811,9 @@ $(if $(filter 3.%,$(MAKE_VERSION)),$(error REFUSING: GNU make $(MAKE_VERSION) is
 # The identity pass refuses one from the environment or the command line, where a value left in
 # the shell (`GIT_IDENTITY_OK=.`) would match every author and pass any identity. It is never
 # exported, so a bare `export` in the makefile does not hand it to a sub-make as such a value.
+# v27: an allowance other than this default is honoured only while every makefile make reads is a
+# file this repository commits, unchanged from HEAD (its content compared): an untracked, edited,
+# other-repository or space-named makefile refuses it, whatever that makefile holds.
 GIT_IDENTITY_OK ?= <214140984\+luxardolabs@users\.noreply\.github\.com>$$|<noreply@github\.com>$$
 unexport GIT_IDENTITY_OK
 
@@ -635,15 +863,22 @@ override GITLEAKS_IMAGE = $(if $(findstring /,$(LUXLINT)),$(dir $(LUXLINT)),zric
 # lower one makes git treat every file as binary and print no patch. `diff.relative=false`: a relative
 # diff drops every path outside the directory git runs in. `log.follow=false`: the binary pass reads
 # one path per `git log`, which `log.follow` turns into following a rename to another file.
-override GITLEAKS_GIT_CONFIG := GIT_CONFIG_COUNT=5 GIT_CONFIG_KEY_0=core.useReplaceRefs GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=i18n.logOutputEncoding GIT_CONFIG_VALUE_1=UTF-8 GIT_CONFIG_KEY_2=core.bigFileThreshold GIT_CONFIG_VALUE_2=512m GIT_CONFIG_KEY_3=diff.relative GIT_CONFIG_VALUE_3=false GIT_CONFIG_KEY_4=log.follow GIT_CONFIG_VALUE_4=false
+# `core.fsmonitor=false`: a repository's `true` (or a hook) has the passes' `git ls-files` and
+# `git status` start an fsmonitor daemon, which inherits a gate's open slot and leg locks and holds
+# them for as long as it lives.
+override GITLEAKS_GIT_CONFIG := GIT_CONFIG_COUNT=6 GIT_CONFIG_KEY_0=core.useReplaceRefs GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=i18n.logOutputEncoding GIT_CONFIG_VALUE_1=UTF-8 GIT_CONFIG_KEY_2=core.bigFileThreshold GIT_CONFIG_VALUE_2=512m GIT_CONFIG_KEY_3=diff.relative GIT_CONFIG_VALUE_3=false GIT_CONFIG_KEY_4=log.follow GIT_CONFIG_VALUE_4=false GIT_CONFIG_KEY_5=core.fsmonitor GIT_CONFIG_VALUE_5=false
 override GITLEAKS_HISTORY_ENV := unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_GRAFT_FILE GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CEILING_DIRECTORIES GIT_DISCOVERY_ACROSS_FILESYSTEM; export $(GITLEAKS_GIT_CONFIG);
-.PHONY: gitleaks gitleaks-staged gitleaks-commit-msg
+.PHONY: gitleaks gitleaks-push gitleaks-staged gitleaks-commit-msg
 # make's own flags are what MAKEFLAGS holds before ` -- `: a variable's value after it can read like a flag.
+# Every container a scan runs is capped from the guard-run block (v14): at a gate leg's share of the
+# gate's slot inside `make check`, else at HEAVY_MEMORY. The scan runs one container at a time.
+# A makefile without the guard-run block has no caps to read, and its containers run uncapped.
+override gitleaks_caps = $(if $(value guard_caps),$(guard_caps))
 override gitleaks_space := $(subst x,,x x)
 override gitleaks_flags = $(subst :SP:, ,$(firstword $(subst :CUT:, ,$(subst $(gitleaks_space),:SP:,$(subst $(gitleaks_space)--$(gitleaks_space),:CUT:,x $(MAKEFLAGS))))))
 override gitleaks_refusals = $(foreach v,MAKEFLAGS GNUMAKEFLAGS,$(if $(filter command,$(origin $(v))),$(error REFUSING: $(v) is given as a command-line variable, so the scan would run under flags it never saw: pass make's flags as flags)))$(if $(or $(findstring i,$(filter-out -%,$(firstword $(MAKEFLAGS)))),$(findstring t,$(filter-out -%,$(firstword $(MAKEFLAGS))))),$(error REFUSING: make -i or -t would let a finding pass: run the scan without it))$(if $(filter --eval=% -I% --include-dir%,$(gitleaks_flags)),$(error REFUSING: --eval or -I adds makefile text from outside, which could set the identity allowance: run the scan without it))$(if $(strip $(MAKEFILES)),$(error REFUSING: MAKEFILES ($(MAKEFILES)) reads other makefiles before this one: unset it))$(foreach v,SHELL .SHELLFLAGS,$(if $(filter environment% command,$(origin $(v))),$(error REFUSING: $(v) comes from the $(origin $(v)), so the scan would run in another shell)))$(if $(filter environment% command,$(origin MAKEFILE_LIST)),$(error REFUSING: MAKEFILE_LIST comes from the $(origin MAKEFILE_LIST), so the identity pass would read other makefiles: unset it))$(if $(findstring n,$(filter-out -% %=%,$(firstword $(MAKEFLAGS)))),,$(if $(filter command,$(origin CURDIR)),$(error REFUSING: CURDIR is on the command line, so the scan would read another repository's history and report it as this one's: use make -C <dir>)))$(if $(filter 0,$(MAKELEVEL)),$(foreach v,LUXLINT LUXLINT_IMAGE,$(if $(filter environment% command,$(origin $(v))),$(error REFUSING: $(v) comes from the $(origin $(v)), so the caller chose the image that decides this scan: set it in the makefile or Makefile.local))))
 override gitleaks_no_waiver = if [ -e "$$D/t/.gitleaksignore" ]; then mv "$$D/t/.gitleaksignore" "$$(mktemp -d "$$D/t/gitleaksignore.XXXXXXXX")/"; fi;
-unexport gitleaks_refusals gitleaks_no_waiver gitleaks_flags gitleaks_space
+unexport gitleaks_refusals gitleaks_no_waiver gitleaks_flags gitleaks_space gitleaks_caps
 # The builds this makefile's image block declares, one `<context><TAB><Dockerfile>` line each, for
 # the working-tree pass: each image of IMAGES (or the one image) by the build core's `img_context` and
 # `img_dockerfile`, the mirror when MIRROR_VERSION is set, and each `--build-context <name>=<dir>` in
@@ -1033,14 +1268,29 @@ unexport gitleaks_stage_py
 # tag object, the tags a tag points at included (a tag of a tag shows `for-each-ref` only its outer
 # tagger and message). The identity and message passes both read this list. `$$X` names the list file
 # and `$$N` the run's nonce; each git call writes a file, so a failing one stops the pass (`set -e`).
-override gitleaks_objects = git rev-list --branches --tags HEAD > "$$X"; \
-  git for-each-ref refs/heads refs/tags --format='%(objecttype) %(objectname)' > "$$X.r"; \
+override gitleaks_objects = git rev-list --branches --tags --glob='refs/notes/*' HEAD > "$$X"; \
+  git for-each-ref refs/heads refs/tags refs/notes --format='%(objecttype) %(objectname)' > "$$X.r"; \
   LC_ALL=C sed -n 's/^tag //p' "$$X.r" > "$$X.n"; LC_ALL=C sort -u "$$X.n" > "$$X.t"; \
   while [ -s "$$X.t" ]; do cat "$$X.t" >> "$$X"; \
     git cat-file --batch="$$N %(objectname) %(objecttype)" < "$$X.t" > "$$X.r"; LC_ALL=C tr -d '\000' < "$$X.r" > "$$X.c"; \
     LC_ALL=C awk -v n="$$N" -v mode=nested "$$GITLEAKS_OBJECTS_AWK" "$$X.c" > "$$X.n"; LC_ALL=C sort -u "$$X.n" > "$$X.t"; \
   done; \
   git cat-file --batch="$$N %(objectname) %(objecttype)" < "$$X" > "$$X.r"; LC_ALL=C tr -d '\000' < "$$X.r" > "$$X.c";
+# v28: `gitleaks-push` reads the range its first recipe line wrote, in a directory of the git dir
+# named for the make process that runs the recipe (each line's shell has it as its parent), so every
+# pass of one run reads the same range and two runs never share one.
+override gitleaks_push_dir = P="$$(git rev-parse --absolute-git-dir)/luxarch-gitleaks-push.$$PPID";
+override gitleaks_push_load = $(gitleaks_push_dir) [ -f "$$P/tips" ] || { echo "REFUSING: no pushed range was read (the first step of gitleaks-push writes it), so nothing says what this push publishes."; exit 1; }; T=$$(cat "$$P/tips"); [ -n "$$T" ] || exit 0; RV=$$(echo $$T --not $$(cat "$$P/not"));
+# The objects one push publishes, read raw: each pushed commit and each pushed tag object (the tags a
+# tag points at included), walked as `gitleaks_objects` walks the whole history's.
+override gitleaks_push_objects = git rev-list $$RV > "$$X"; cat "$$P/tags" > "$$X.r"; \
+  LC_ALL=C sed -n 's/^tag //p' "$$X.r" > "$$X.n"; LC_ALL=C sort -u "$$X.n" > "$$X.t"; \
+  while [ -s "$$X.t" ]; do cat "$$X.t" >> "$$X"; \
+    git cat-file --batch="$$N %(objectname) %(objecttype)" < "$$X.t" > "$$X.r"; LC_ALL=C tr -d '\000' < "$$X.r" > "$$X.c"; \
+    LC_ALL=C awk -v n="$$N" -v mode=nested "$$GITLEAKS_OBJECTS_AWK" "$$X.c" > "$$X.n"; LC_ALL=C sort -u "$$X.n" > "$$X.t"; \
+  done; \
+  git cat-file --batch="$$N %(objectname) %(objecttype)" < "$$X" > "$$X.r"; LC_ALL=C tr -d '\000' < "$$X.r" > "$$X.c";
+unexport gitleaks_push_dir gitleaks_push_load gitleaks_push_objects
 
 # Reads the raw objects `git cat-file --batch` prints, each after a `<nonce> <sha> <type>` line, and
 # reads every header line a commit or tag carries, continuation lines included:
@@ -1092,7 +1342,18 @@ function num(p, w,   v, k) {
   for (k = 0; k < w; k++) v = v * 256 + BY[p + k]
   return v
 }
+# v27: a header git writes is skipped only when its value has the shape git writes there (an object
+# id, a type word, an encoding name, a tag name with no `@`); any other header is judged, its name
+# and value together, so `encoding <an address>` and a header named by an address are identities.
+function shaped(hn, hv) {
+  if (hn == "tree" || hn == "parent" || hn == "object") return hv ~ /^[0-9a-f]+$/ && (length(hv) == 40 || length(hv) == 64)
+  if (hn == "type") return hv ~ /^(commit|tree|blob|tag)$/
+  if (hn == "encoding") return hv ~ /^[A-Za-z0-9._:+-]+$/
+  if (hn == "tag") return hv !~ /@/
+  return 0
+}
 function out(s, where) {
+  if (QUIET) return
   gsub(/[\t\n\r]/, " ", s)
   print s "\t" where
 }
@@ -1103,15 +1364,42 @@ function emit(s, where) {
 function unreadable(where) {
   out("a signature this pass cannot read <?>", where)
 }
-function runs(p, e, where,   i, r) {
-  r = ""
-  for (i = p; i <= e + 1; i++) {
-    if (i <= e && BY[i] >= 32 && BY[i] <= 126) { r = r sprintf("%c", BY[i]); continue }
-    while (match(r, /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+([.][A-Za-z0-9-]+)*[.][A-Za-z][A-Za-z]+/)) {
-      out("signer <" substr(r, RSTART, RLENGTH) ">", where); r = (RSTART + RLENGTH <= length(r)) ? substr(r, RSTART + RLENGTH) : ""
+# v27: an X.509 signature (CMS) is read as DER, by tag and length (indefinite lengths too): every
+# IA5, UTF8, Printable, Teletex, Visible and BMP string, and every email and URI name, holding an `@`
+# is an identity; an OCTET STRING that is itself DER is read too. DER it cannot read is unreadable.
+# Read as printable runs, the length byte before an emailAddress joined the address.
+function bmp(p, e,   s, i) {
+  if ((e - p + 1) % 2) return "?"
+  s = ""
+  for (i = p; i < e; i += 2) s = s ((BY[i] == 0 && BY[i + 1] >= 32 && BY[i + 1] <= 126) ? sprintf("%c", BY[i + 1]) : "?")
+  return s
+}
+function der(p, e, where, indef,   t, l1, n, len, k, s, q) {
+  while (p <= e) {
+    if (indef && p + 1 <= e && BY[p] == 0 && BY[p + 1] == 0) return p + 2
+    t = BY[p++]
+    if (t % 32 == 31 || p > e) return -1
+    l1 = BY[p++]
+    if (l1 < 128) len = l1
+    else if (l1 == 128) len = -1
+    else { n = l1 - 128; if (n > 4 || p + n - 1 > e) return -1; len = 0; for (k = 0; k < n; k++) len = len * 256 + BY[p + k]; p += n }
+    if (len < 0) {
+      if (int(t / 32) % 2 == 0) return -1
+      p = der(p, e, where, 1)
+      if (p < 0) return -1
+      continue
     }
-    r = ""
+    if (p + len - 1 > e) return -1
+    if (int(t / 32) % 2 == 1) { if (len > 0 && der(p, p + len - 1, where, 0) < 0) return -1 }
+    else if (t == 30) { s = bmp(p, p + len - 1); if (s ~ /@/) emit(s, where) }
+    else if (t == 12 || t == 19 || t == 20 || t == 22 || t == 26 || t == 129 || t == 134) { s = str(p, p + len - 1); if (s ~ /@/) emit(s, where) }
+    else if (t == 4 && len > 1 && BY[p] == 48) {
+      q = QUIET; QUIET = 1; k = der(p, p + len - 1, where, 0); QUIET = q
+      if (k == p + len) der(p, p + len - 1, where, 0)
+    }
+    p += len
   }
+  return indef ? -1 : p
 }
 function subs(p, e, where,   l1, len, t, nl, vl) {
   while (p <= e) {
@@ -1186,6 +1474,79 @@ function sshstrings(p, e, where,   len, s) {
   }
   return 1
 }
+# v27: an SSH certificate (PROTOCOL.certkeys), field by field: its key id and principals are judged as
+# identities, and its key type and extension names (`…@openssh.com`) are not. Read as printable runs,
+# the key type `ssh-ed25519-cert-v01@openssh.com` was an address, so every certificate was refused.
+function sshfield(p, e,   len) {
+  if (p + 3 > e) return -1
+  len = num(p, 4)
+  return (p + 3 + len > e) ? -1 : p + 4 + len
+}
+function sshprincipals(p, e, where,   len, s) {
+  while (p <= e) {
+    if (p + 3 > e) return 0
+    len = num(p, 4); p += 4
+    if (p + len - 1 > e) return 0
+    s = str(p, p + len - 1)
+    if (s ~ /@/) emit(s, where)
+    p += len
+  }
+  return 1
+}
+# (name, data) pairs; data is empty or a string holding the value. A name is a name, never an
+# identity (GitHub's SSH CA names an extension `login@github.com`); a value holding an `@` is judged.
+function sshopts(p, e, where,   len, s) {
+  while (p <= e) {
+    if (p + 3 > e) return 0
+    len = num(p, 4); p += 4; if (p + len - 1 > e) return 0
+    p += len
+    if (p + 3 > e) return 0
+    len = num(p, 4); p += 4; if (p + len - 1 > e) return 0
+    if (len >= 4 && num(p, 4) == len - 4) s = str(p + 4, p + len - 1)
+    else s = str(p, p + len - 1)
+    if (s ~ /@/) emit(s, where)
+    p += len
+  }
+  return 1
+}
+function sshkey(p, e, where,   len, t, q0, q1, s) {
+  if (!sshstrings(p, e, where)) return 0
+  len = num(p, 4); t = str(p + 4, p + 3 + len)
+  if (t !~ /^sk-/) return 1
+  while (p <= e) { len = num(p, 4); q0 = p + 4; q1 = p + 3 + len; p = q1 + 1 }
+  s = str(q0, q1); if (s ~ /@/) emit(s, where)
+  return 1
+}
+function sshcert(p, e, where,   len, t, n, k, q, q0) {
+  if (p + 3 > e) return 0
+  len = num(p, 4); if (p + 3 + len > e) return 0
+  t = str(p + 4, p + 3 + len); p += 4 + len
+  if (t ~ /^ssh-ed25519-cert/) n = 2
+  else if (t ~ /^sk-ssh-ed25519-cert/) n = 3
+  else if (t ~ /^ecdsa-sha2-[a-z0-9]+-cert/ || t ~ /^ssh-rsa-cert/) n = 3
+  else if (t ~ /^sk-ecdsa-sha2-[a-z0-9]+-cert/) n = 4
+  else if (t ~ /^ssh-dss-cert/) n = 5
+  else return 0
+  for (k = 1; k <= n; k++) {
+    q0 = p; p = sshfield(p, e); if (p < 0) return 0
+    if (k == n && t ~ /^sk-/) { q = str(q0 + 4, p - 1); if (q ~ /@/) emit(q, where) }
+  }
+  p += 12
+  if (p + 3 > e) return 0
+  len = num(p, 4); p += 4; if (p + len - 1 > e) return 0
+  if (len > 0) { q = str(p, p + len - 1); if (q ~ /@/) emit(q, where) }
+  p += len
+  if (p + 3 > e) return 0
+  len = num(p, 4); p += 4; if (p + len - 1 > e || !sshprincipals(p, p + len - 1, where)) return 0
+  p += len + 16
+  for (k = 1; k <= 2; k++) {
+    if (p + 3 > e) return 0
+    len = num(p, 4); p += 4; if (p + len - 1 > e || !sshopts(p, p + len - 1, where)) return 0
+    p += len
+  }
+  for (k = 1; k <= 3; k++) { p = sshfield(p, e); if (p < 0) return 0 }
+  return p == e + 1
+}
 function ssh(e, where,   p, i, len) {
   if (e < 10 || str(1, 6) != "SSHSIG") return 0
   p = 11
@@ -1194,28 +1555,39 @@ function ssh(e, where,   p, i, len) {
     len = num(p, 4); p += 4
     if (p + len - 1 > e) return 0
     if (i == 1) {
-      if (len >= 4 && num(p, 4) <= len - 4 && str(p + 4, p + 3 + num(p, 4)) ~ /-cert-/) runs(p, p + len - 1, where)
-      else if (!sshstrings(p, p + len - 1, where)) return 0
+      if (len >= 4 && num(p, 4) <= len - 4 && str(p + 4, p + 3 + num(p, 4)) ~ /-cert-/) { if (!sshcert(p, p + len - 1, where)) return 0 }
+      else if (!sshkey(p, p + len - 1, where)) return 0
     } else if (i < 5 && str(p, p + len - 1) ~ /@/) emit(str(p, p + len - 1), where)
     p += len
   }
   return p == e + 1
 }
-function armor(text, where, required,   L, nl, i, ty, body, found, ok, nb, hv) {
+# v27: each line is read as git reads it, a trailing `\r` and spaces dropped and a BEGIN line matched by
+# its prefix; a line after the checksum (`=…`) or after base64 padding makes it unreadable; in a `gpgsig` value (`required`) a line outside an armor block is judged too, and one
+# with no `@` makes the signature unreadable: the value is armor blocks and nothing else. Before a
+# tag's signature is its message, which the message pass reads.
+function armor(text, where, required,   L, nl, i, k, ty, body, found, ok, nb, hv, tail, bad) {
   nl = split(text, L, "\n"); found = 0
+  for (k = 1; k <= nl; k++) sub(/[ \t\r]+$/, "", L[k])
   for (i = 1; i <= nl; i++) {
-    if (L[i] !~ /^-----BEGIN (PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----$/) continue
-    ty = substr(L[i], 12, length(L[i]) - 16); body = ""; ok = 0; found++
+    if (!match(L[i], /^-----BEGIN (PGP SIGNATURE|PGP MESSAGE|SSH SIGNATURE|SIGNED MESSAGE)-----/)) {
+      if (required && L[i] ~ /@/) emit(L[i], where)
+      else if (required && L[i] != "") unreadable(where)
+      continue
+    }
+    ty = substr(L[i], 12, RLENGTH - 16); body = ""; ok = 0; found++; tail = 0; bad = 0
     for (i++; i <= nl; i++) {
-      if (L[i] == "-----END " ty "-----") { ok = 1; break }
-      if (L[i] ~ "^[A-Za-z0-9+/=]+$") body = body L[i] "\n"
+      if (index(L[i], "-----END " ty "-----") == 1) { ok = 1; break }
+      if (L[i] ~ /^=/) { if (tail == 2) bad = 1; tail = 2 }
+      else if (tail && L[i] != "") bad = 1
+      else if (L[i] ~ "^[A-Za-z0-9+/=]+$") { body = body L[i] "\n"; if (L[i] ~ /=/) tail = 1 }
       else if (L[i] ~ /@/) { hv = L[i]; sub(/^[^:]*:[ ]*/, "", hv); emit(hv, where) }
     }
-    nb = ok ? decode(body) : -1
+    nb = (ok && !bad) ? decode(body) : -1
     if (nb <= 0) { unreadable(where); continue }
     if (ty ~ /^PGP/) ok = pgp(1, nb, where)
     else if (ty == "SSH SIGNATURE") ok = ssh(nb, where)
-    else runs(1, nb, where)
+    else ok = (der(1, nb, where, 0) == nb + 1)
     if (!ok) unreadable(where)
   }
   if (required && !found) unreadable(where)
@@ -1236,7 +1608,7 @@ function object(text, otyp, osha, where, name, top,   L, nl, i, hn, hv, sp, body
       sub(/ [0-9]+ [-+][0-9][0-9][0-9][0-9]$/, "", hv); out(hv, where)
     } else if (hn == "gpgsig" || hn == "gpgsig-sha256") {
       armor(hv, "the signature of " where, 1)
-    } else if (hn !~ /^(tree|parent|object|type|tag|encoding)$/ && hv ~ /@/) {
+    } else if ((hn " " hv) ~ /@/ && !shaped(hn, hv)) {
       out(hn " <" hv ">", where)
     }
   }
@@ -1294,8 +1666,8 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	G=$$(git -C '$(subst ','\'',$(CURDIR))' rev-parse --path-format=absolute --git-common-dir); \
 	A=$$(git -C '$(subst ','\'',$(CURDIR))' rev-parse --absolute-git-dir); \
 	n=$$(git -C '$(subst ','\'',$(CURDIR))' rev-list --count --all); \
-	docker run --rm -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
-	rc=0; docker run --rm -e GIT_NO_REPLACE_OBJECTS=1 $(foreach kv,$(GITLEAKS_GIT_CONFIG),-e $(kv)) -e GIT_DIR="$$A" -e GIT_WORK_TREE=/scan -v "$$G":"$$G":ro -v "$$C":/gl.toml:ro -v "$$E":/scan:ro -w /scan \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	rc=0; docker run --rm $(gitleaks_caps) -e GIT_NO_REPLACE_OBJECTS=1 $(foreach kv,$(GITLEAKS_GIT_CONFIG),-e $(kv)) -e GIT_DIR="$$A" -e GIT_WORK_TREE=/scan -v "$$G":"$$G":ro -v "$$C":/gl.toml:ro -v "$$E":/scan:ro -w /scan \
 	  $(GITLEAKS_IMAGE) git /scan -c /gl.toml --redact -v --ignore-gitleaks-allow --gitleaks-ignore-path /scan \
 	  --log-opts='--all --full-history --root --diff-merges=first-parent --no-textconv --no-ext-diff --no-color --pretty=medium --date=default --no-abbrev-commit' > "$$O" 2>&1 || rc=$$?; \
 	cat "$$O"; [ "$$rc" -eq 0 ] || exit "$$rc"; \
@@ -1313,7 +1685,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	@# them, so a `.gitattributes` in the checkout (committed or not) calls no file text here that the
 	@# scan saw no patch for.
 	@set -e; $(GITLEAKS_HISTORY_ENV) C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-	docker run --rm -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
 	mkdir "$$D/t" "$$D/none"; \
 	git log --branches --tags HEAD --format= --name-only -z --root --diff-merges=first-parent > "$$D/names"; \
 	nl=$$(LC_ALL=C tr -cd '\n' < "$$D/names" | wc -c); \
@@ -1332,7 +1704,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	    LC_ALL=C grep -a '^+' "$$D/p" | LC_ALL=C tr -d '\000' > "$$D/t/$$f"; \
 	  done < "$$D/binary"; \
 	  $(gitleaks_no_waiver) \
-	  docker run --rm -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	  docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
 	    $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
 	    --gitleaks-ignore-path /none; \
 	fi
@@ -1340,7 +1712,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	@# rules and the denylist). One `git log` and one `for-each-ref`, split on a header line carrying a
 	@# per-run nonce, so a message cannot forge a header and steer its own lines out of the scan.
 	@set -e; $(GITLEAKS_HISTORY_ENV) C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-	docker run --rm -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
 	N=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); [ $${#N} -eq 32 ]; \
 	mkdir -p "$$D/t/commit-message" "$$D/t/tag-message" "$$D/t/mergetag-message" "$$D/none"; \
 	git log --branches --tags HEAD --format="$$N commit-message/%H%n%B" > "$$D/raw"; \
@@ -1349,7 +1721,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	LC_ALL=C awk -v n="$$N" -v d="$$D/t" \
 	  '$$1 == n && NF == 2 { if (f != "") close(f); f = d "/" $$2; printf "" > f; next } \
 	   f != "" { print > f }' "$$D/msgs"; \
-	docker run --rm -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
 	  $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
 	  --gitleaks-ignore-path /none || { \
 	  echo "REFUSING: a commit or tag MESSAGE carries a finding (the File above names it:"; \
@@ -1362,12 +1734,12 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	@# branch and tag NAME. A path is not a patch line, so `gitleaks git` never read one, and a file or
 	@# a branch named for an internal host passed every gate into a public remote.
 	@set -e; $(GITLEAKS_HISTORY_ENV) C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-	docker run --rm -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
 	mkdir -p "$$D/t" "$$D/none"; \
 	git -c core.quotePath=false -c color.ui=never log --branches --tags HEAD --format= --name-only \
 	  --root --diff-merges=first-parent > "$$D/names"; LC_ALL=C sort -u < "$$D/names" > "$$D/t/paths"; \
 	git for-each-ref --format='%(refname:short)' refs/heads refs/tags > "$$D/t/ref-names"; \
-	docker run --rm -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
 	  $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
 	  --gitleaks-ignore-path /none || { \
 	  echo "REFUSING: a file PATH or a branch/tag NAME carries a finding (File: paths or ref-names above)."; \
@@ -1405,7 +1777,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	@# wherever there is a Dockerfile. The host tools it runs (`cut`, `sort -u`, `dirname --`, `find
 	@# -print0`, `tr`, `sed`) are POSIX (`-print0` since POSIX.1-2024), and macOS ships each of them.
 	@set -e; $(GITLEAKS_HISTORY_ENV) unset GIT_INDEX_FILE; C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-	docker run --rm -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
 	mkdir "$$D/t" "$$D/s" "$$D/none" "$$D/df"; : > "$$D/seen"; : > "$$D/sent"; T=$$(printf '\t'); \
 	W='$(subst ','\'',$(CURDIR))'; A=$$(git -C "$$W" rev-parse --absolute-git-dir); \
 	g() { git -C "$$W" --git-dir="$$A" --work-tree="$$W" -c core.quotePath=false "$$@"; }; \
@@ -1422,13 +1794,13 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	LC_ALL=C tr '\000' '\n' < "$$D/names" \
 	  | { LC_ALL=C grep -E '(^|/)(Dockerfile([._-][^/]+)?|dockerfile|[^/]+[._-][Dd]ockerfile|Containerfile([._-][^/]+)?|[^/]+[.]Containerfile)$$' || true; } \
 	  | { LC_ALL=C grep -v '[.]dockerignore$$' || true; } > "$$D/dockerfiles"; \
-	stage() { docker run --rm --network none -u "$$(id -u):$$(id -g)" -v "$$W":/w:ro -v "$$D":/d --entrypoint python3 $(LUXLINT) -c "$$GITLEAKS_STAGE_PY" "$$1" /w /d; }; \
+	stage() { docker run --rm $(gitleaks_caps) --network none -u "$$(id -u):$$(id -g)" -v "$$W":/w:ro -v "$$D":/d --entrypoint python3 $(LUXLINT) -c "$$GITLEAKS_STAGE_PY" "$$1" /w /d; }; \
 	{ $(gitleaks_declared) :; } > "$$D/builds"; \
 	if [ -s "$$D/dockerfiles" ] || [ -s "$$D/builds" ]; then \
 	  docker buildx version > /dev/null 2>&1 || { echo "REFUSING: this repository has a Dockerfile or declares a build, and docker buildx is not installed, so what an image build sends cannot be staged for the scan: install it."; exit 1; }; \
 	  stage farm; printf 'FROM scratch\nCOPY . /\n' > "$$D/df/Dockerfile"; \
 	  LC_ALL=C cut -f 2 "$$D/builds" | LC_ALL=C sed 's|^\(\./\)*||' > "$$D/used"; \
-	  docker run --rm --network none -v "$$W":/w:ro -v "$$D":/d:ro --entrypoint python3 $(LUXLINT) -c "$$GITLEAKS_STAGE_PY" builds /w /d > "$$D/made" \
+	  docker run --rm $(gitleaks_caps) --network none -v "$$W":/w:ro -v "$$D":/d:ro --entrypoint python3 $(LUXLINT) -c "$$GITLEAKS_STAGE_PY" builds /w /d > "$$D/made" \
 	    || { echo "note: make could not be asked which builds the makefiles run, so each Dockerfile the image block does not declare is read at its own directory."; : > "$$D/made"; }; \
 	  while IFS= read -r f; do \
 	    ! LC_ALL=C grep -qxF -- "$$f" "$$D/used" || continue; \
@@ -1463,7 +1835,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	LC_ALL=C sort -u "$$D/sent" > "$$D/n"; mv -f "$$D/n" "$$D/sent"; \
 	[ ! -s "$$D/sent" ] || stage copy; \
 	$(gitleaks_no_waiver) \
-	docker run --rm -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
 	  $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
 	  --gitleaks-ignore-path /none || { \
 	  echo "REFUSING: $$what carries a finding (the File above is its path in the repository)."; \
@@ -1474,20 +1846,39 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	@# included), and every address a header or a signature carries. An address in a name field, and an
 	@# identity line holding more than one `<` or `>`, is refused whatever the allowance says: the
 	@# allowance is anchored on the line's end, and git's formats read only the first `<...>`.
+	@# v27: one name holding an address passes, a name that is exactly its own address (`a@corp <a@corp>`,
+	@# byte for byte), and only when the allowance accepts that address: the shape a hosting platform's
+	@# commit tool writes, which discloses nothing the address does not. Any other address in a name
+	@# stays refused, including another allowed address, or the line's own in another case or with
+	@# anything around it.
+	@# v27: a branch, tag or notes NAME holding an `@` is an identity line too (`a ref named <refs/…>`),
+	@# and notes commits (`refs/notes/*`, which a push carries when the remote is set to) are read like
+	@# branches. Remote-tracking refs stay unread, as above.
+	@# v27: every control byte in an identity (a NUL in a decoded signer UID, a CR in a raw header) is
+	@# written as `?` before anything compares the list, and grep reads it as text (`-a`): one NUL made
+	@# GNU grep call the whole list a binary file, print only that, and find no identity at all.
 	@# Walks what THIS repo publishes (branches, tags, HEAD), NOT `--all`: a remote-tracking ref caches the
 	@# remote's state, which during a scrub is by definition the un-rewritten history you are about to
 	@# force-push over — `--all` refused the verified fix, and any `git fetch` re-armed it.
 	@$(if $(filter environment% command,$(origin GIT_IDENTITY_OK)),$(error REFUSING: GIT_IDENTITY_OK comes from the $(origin GIT_IDENTITY_OK), so the caller chose which authors pass the identity pass: set it in the makefile))set -e; $(GITLEAKS_HISTORY_ENV) unset GIT_INDEX_FILE; I="$$(mktemp)"; Y="$$(mktemp -d)"; trap 'trap "" HUP INT TERM; rm -rf "$$I" "$$Y"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-	for f in $(foreach f,$(MAKEFILE_LIST),'$(subst ','\'',$(f))'); do \
-	  if ! git -C "$$(dirname "$$f")" --work-tree=. ls-files --error-unmatch -- "$$(basename "$$f")" >/dev/null 2>&1 && ! grep -q "luxarch:gitleaks asset" "$$f" && grep -Eq '^[[:space:]]*((override|export)[[:space:]]+)*GIT_IDENTITY_OK[[:space:]]*[:?+!]*=' "$$f"; then \
-	    echo "REFUSING: $$f sets GIT_IDENTITY_OK and git does not track it, so this machine chose which authors pass the identity pass: set it in the committed makefile."; exit 1; \
-	  fi; \
-	done; \
-	git log --branches --tags HEAD --pretty='%an <%ae>%n%cn <%ce>' > "$$I"; \
+	if [ '$(subst ','\'',$(value GIT_IDENTITY_OK))' != '<214140984\+luxardolabs@users\.noreply\.github\.com>$$$$|<noreply@github\.com>$$$$' ]; then \
+	  top=$$(git rev-parse --show-toplevel) && top=$$(CDPATH= cd -P -- "$$top" && pwd -P) || exit 1; \
+	  rp() { readlink -f -- "$$1" 2>/dev/null || { [ ! -L "$$1" ] && d=$$(CDPATH= cd -P -- "$$(dirname -- "$$1")" 2>/dev/null && pwd -P) && printf '%s/%s\n' "$$d" "$$(basename -- "$$1")"; }; }; \
+	  for f in $(foreach f,$(MAKEFILE_LIST),'$(subst ','\'',$(f))'); do \
+	    r=; [ -f "$$f" ] && r=$$(rp "$$f") || r=; rel=$${r#"$$top"/}; \
+	    if [ -z "$$r" ] || [ "$$rel" = "$$r" ] || ! git -c core.fsmonitor=false -C "$$top" ls-files --error-unmatch -- "$$rel" >/dev/null 2>&1 \
+	      || [ "$$(git -C "$$top" hash-object -- "$$rel" 2>/dev/null)" != "$$(git -C "$$top" rev-parse -q --verify "HEAD:$$rel" 2>/dev/null)" ]; then \
+	      echo "REFUSING: GIT_IDENTITY_OK is not the block's own allowance, and make reads $$f, which is not a file this repository commits, unchanged from HEAD (untracked, edited, in another repository, or named with a space): the allowance is honoured only when every makefile make reads is committed here."; exit 1; \
+	    fi; \
+	  done; \
+	fi; \
+	git log --branches --tags --glob='refs/notes/*' HEAD --pretty='%an <%ae>%n%cn <%ce>' > "$$I"; \
 	git for-each-ref refs/tags --format='%(taggername) %(taggeremail)' | LC_ALL=C sed '/^ *$$/d' >> "$$I"; \
+	git for-each-ref refs/heads refs/tags refs/notes --format='%(refname)' > "$$Y/refs"; LC_ALL=C sed -n 's/^\(.*@.*\)$$/a ref named <\1>/p' "$$Y/refs" >> "$$I"; \
 	N=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); [ $${#N} -eq 32 ]; X="$$Y/objs"; $(gitleaks_objects) \
-	LC_ALL=C awk -v n="$$N" -v mode=id "$$GITLEAKS_OBJECTS_AWK" "$$X.c" > "$$Y/where"; LC_ALL=C cut -f1 "$$Y/where" >> "$$I"; \
-	bad=$$({ LC_ALL=C grep -vE '$(GIT_IDENTITY_OK)' "$$I" || true; LC_ALL=C grep -E '^[^<]*@[^<]*<' "$$I" || true; LC_ALL=C grep -vE '^[^<>]* <[^<>]*>$$' "$$I" || true; } | LC_ALL=C sort -u); \
+	LC_ALL=C awk -v n="$$N" -v mode=id "$$GITLEAKS_OBJECTS_AWK" "$$X.c" > "$$Y/w0"; LC_ALL=C tr '\000-\010\013-\037\177' '?' < "$$Y/w0" > "$$Y/where"; LC_ALL=C cut -f1 "$$Y/where" >> "$$I"; \
+	LC_ALL=C tr '\000-\011\013-\037\177' '?' < "$$I" > "$$Y/ids"; cat "$$Y/ids" > "$$I"; \
+	bad=$$({ LC_ALL=C grep -avE '$(GIT_IDENTITY_OK)' "$$I" || true; LC_ALL=C awk '/^[^<]*@[^<]*</ { i = index($$0, " <"); if (i > 1 && substr($$0, length($$0)) == ">" && substr($$0, 1, i - 1) == substr($$0, i + 2, length($$0) - i - 2)) next; print }' "$$I" || true; LC_ALL=C grep -avE '^[^<>]* <[^<>]*>$$' "$$I" || true; } | LC_ALL=C sort -u); \
 	if [ -n "$$bad" ]; then \
 	  echo "REFUSING: a non-fleet identity appears in commit or tag METADATA (author/committer/tagger/signer):"; \
 	  echo "$$bad" | LC_ALL=C sed 's/^/    /'; \
@@ -1498,7 +1889,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	  echo "gitleaks cannot see this — it scans diffs, not commit headers, so it reported no leaks."; \
 	  echo "An address here is attached to every affected commit forever, not to one line of one file."; \
 	  echo "Scrub per FLEET-ONBOARDING-STANDARD §2: mirror backup -> git filter-repo -> re-verify with"; \
-	  echo "  git log --branches --tags HEAD --pretty='%an <%ae>%n%cn <%ce>' | sort -u"; \
+	  echo "  git log --branches --tags --glob='refs/notes/*' HEAD --pretty='%an <%ae>%n%cn <%ce>' | sort -u"; \
 	  echo "-> ask the OWNER to approve the force-push, then do it yourself. Never force-push unapproved."; \
 	  exit 1; \
 	fi
@@ -1526,7 +1917,7 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 gitleaks-staged: ## secret scan of the STAGED changes (run by hooks/pre-commit)
 	+@$(gitleaks_refusals)true
 	@set -e; C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-	docker run --rm -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
 	mkdir "$$D/t" "$$D/none"; \
 	git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMRT -z > "$$D/names"; \
 	nl=$$(LC_ALL=C tr -cd '\n' < "$$D/names" | wc -c); \
@@ -1539,7 +1930,7 @@ gitleaks-staged: ## secret scan of the STAGED changes (run by hooks/pre-commit)
 	  LC_ALL=C grep -a '^+' "$$D/p" | LC_ALL=C tr -d '\000' > "$$D/t/$$f"; \
 	done; \
 	$(gitleaks_no_waiver) \
-	docker run --rm -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
 	  $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
 	  --gitleaks-ignore-path /none
 
@@ -1556,15 +1947,176 @@ gitleaks-commit-msg: ## secret + denylist scan of the commit MESSAGE being writt
 	  exit 1; \
 	fi; \
 	C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-	docker run --rm -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
 	mkdir -p "$$D/t/commit-message" "$$D/none"; \
 	LC_ALL=C tr -d '\000' < "$$M" > "$$D/t/commit-message/COMMIT_EDITMSG"; \
-	docker run --rm -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
 	  $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
 	  --gitleaks-ignore-path /none || { \
 	  echo "REFUSING: this commit's MESSAGE carries a finding. A message is published with the" >&2; \
 	  echo "  commit forever: reword it and commit again. Never --no-verify." >&2; \
 	  exit 1; }
+
+# v28: what ONE push publishes, for the pre-push hook. `gitleaks` reads the whole history (every
+# commit, every tag, every name) and its time grows with the repository: one repository's push spent
+# ten minutes in it, twice per release (the branch and the tag). `gitleaks-push` runs the same passes,
+# content (binary files read as text), messages, paths and names, and identities, over exactly what
+# this push sends: the lines git hands the pre-push hook on stdin (`<local ref> <local sha> <remote
+# ref> <remote sha>`), each commit reachable from a pushed sha and not from a commit the remote holds,
+# and each pushed tag object (the tags it points at included). What the remote holds is read from the
+# URL this push goes to (GITLEAKS_PUSH_URL, the hook's second argument): each ref `git ls-remote` of it
+# lists whose commit is here, and each line's remote sha. Remote-tracking refs are never read: they
+# describe the fetch URL as of the last fetch, so after `git remote set-url`, with a distinct pushurl,
+# or after another clone rewrote the remote, they name commits this remote does not hold. ls-remote
+# never asks for anything: no terminal prompt (GIT_TERMINAL_PROMPT=0), ssh in BatchMode (added to
+# your GIT_SSH_COMMAND or core.sshCommand, which it keeps), and it is given 60 seconds. With no URL,
+# or one ls-remote cannot read in that time without a prompt, nothing says what the remote holds:
+# every pushed ref is scanned with its whole history, and the scan says why.
+# A tag whose commit the remote holds is its tag object alone. A deleted ref publishes nothing. A line
+# that is not git's is refused, never skipped. The working tree is not read: a push sends history.
+# `make check` keeps the full-history `gitleaks`, so a gate still reads everything.
+gitleaks-push: override export GITLEAKS_OBJECTS_AWK = $(value gitleaks_objects_awk)
+gitleaks-push: override export GIT_NO_REPLACE_OBJECTS := 1
+gitleaks-push: ## secret + identity scan of what THIS push publishes (run by hooks/pre-push, with the refs git hands it on stdin)
+	+@$(gitleaks_refusals)true
+	@set -e; $(GITLEAKS_HISTORY_ENV) $(gitleaks_push_dir) \
+	[ "$$(git rev-parse --is-shallow-repository)" = false ] || { echo "REFUSING: this clone is shallow, so a pushed commit's history may not be here to scan: run git fetch --unshallow first."; exit 1; }; \
+	gf=$$(git rev-parse --path-format=absolute --git-path info/grafts); [ ! -e "$$gf" ] || { echo "REFUSING: $$gf rewrites history's parents, so the scan would skip the commits it hides: remove it (git replace --convert-graft-file) first."; exit 1; }; \
+	find "$${P%/*}" -maxdepth 1 -name 'luxarch-gitleaks-push.*' -mmin +60 -exec rm -rf -- {} + 2>/dev/null || :; \
+	rm -rf -- "$$P"; mkdir -m 700 -- "$$P"; : > "$$P/tags"; : > "$$P/refs"; tips=; nots=; \
+	while IFS=' ' read -r lr ls rr rs more; do \
+	  [ -n "$$lr$$ls$$rr$$rs$$more" ] || continue; \
+	  if [ -z "$$rr" ] || [ -n "$$more" ] || ! printf '%s\n%s\n' "$$ls" "$$rs" | LC_ALL=C grep -Eqx '[0-9a-f]{40}|[0-9a-f]{64}' \
+	    || printf '%s\n%s\n' "$$ls" "$$rs" | LC_ALL=C grep -Eqvx '[0-9a-f]{40}|[0-9a-f]{64}'; then \
+	    echo "REFUSING: '$$lr $$ls $$rr $$rs$${more:+ $$more}' is not a line git hands hooks/pre-push (<local ref> <local sha> <remote ref> <remote sha>), so what this push publishes is unknown: make gitleaks-push runs from that hook."; exit 1; \
+	  fi; \
+	  printf '%s\n%s\n' "$$lr" "$$rr" >> "$$P/refs"; \
+	  case "$$rs" in *[!0]*) if git cat-file -e "$$rs^{commit}" 2>/dev/null < /dev/null; then nots="$$nots $$rs"; fi;; esac; \
+	  case "$$ls" in *[!0]*) ;; *) continue;; esac; \
+	  git cat-file -e "$$ls" < /dev/null || { echo "REFUSING: the pushed object $$ls is not in this repository, so it cannot be scanned."; exit 1; }; \
+	  tips="$$tips $$ls"; [ "$$(git cat-file -t "$$ls" < /dev/null)" != tag ] || printf 'tag %s\n' "$$ls" >> "$$P/tags"; \
+	done; \
+	U="$${GITLEAKS_PUSH_URL:-}"; rc=0; \
+	lsr() { if command -v timeout >/dev/null 2>&1; then timeout 60 "$$@"; elif command -v gtimeout >/dev/null 2>&1; then gtimeout 60 "$$@"; elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV or exit 127' 60 "$$@"; else "$$@"; fi; }; \
+	if [ -n "$$U" ]; then sshc=$${GIT_SSH_COMMAND:-$$(git config --get core.sshCommand 2>/dev/null || :)}; \
+	  ( export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never SSH_ASKPASS_REQUIRE=never; if [ -n "$$sshc" ] || [ -z "$${GIT_SSH:-}" ]; then GIT_SSH_COMMAND="$${sshc:-ssh} -o BatchMode=yes -o ConnectTimeout=20"; export GIT_SSH_COMMAND; fi; lsr git ls-remote -- "$$U" ) > "$$P/held" 2> "$$P/held.err" < /dev/null || rc=$$?; fi; \
+	if [ -n "$$U" ] && [ "$$rc" = 0 ]; then \
+	  LC_ALL=C cut -f1 "$$P/held" | LC_ALL=C sed 's/$$/^{commit}/' | git cat-file --batch-check='%(objectname)' > "$$P/held.c"; \
+	  nots="$$nots $$(LC_ALL=C grep -Ex '[0-9a-f]{40}|[0-9a-f]{64}' "$$P/held.c" | tr '\n' ' ')"; \
+	else \
+	  case "$$rc" in 124|142) why="git ls-remote did not answer within 60s";; *) why="git ls-remote failed (exit $$rc)";; esac; [ -n "$$U" ] || why="the hook passed no GITLEAKS_PUSH_URL"; \
+	  nots=; echo "gitleaks-push: what the push URL holds could not be read ($$why), so every pushed ref is scanned with its whole history"; \
+	  [ -z "$$U" ] || LC_ALL=C sed 's/^/  /' "$$P/held.err"; fi; \
+	printf '%s\n' "$$tips" > "$$P/tips"; printf '%s\n' "$$nots" > "$$P/not"; \
+	n=0; [ -z "$$tips" ] || n=$$(git rev-list --count $$tips --not $$nots); t=$$(LC_ALL=C grep -c . "$$P/tags" || :); \
+	echo "gitleaks-push: this push publishes $$n commit(s) and $$t tag object(s); only they are scanned"
+	@set -e; $(GITLEAKS_HISTORY_ENV) $(gitleaks_push_load) C=$$(mktemp); O=$$(mktemp); E=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$O" "$$E"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	[ "$$(git rev-parse --is-shallow-repository)" = false ] || { echo "REFUSING: this clone is shallow, so the scan would read only part of the published history: run git fetch --unshallow first."; exit 1; }; \
+	if [ -n "$$(git config --get extensions.partialClone)" ] || git config --type=bool --get-regexp '^remote\..*\.promisor$$' | grep -q ' true$$'; then \
+	  echo "REFUSING: this is a partial clone, so the scan cannot read the blobs it lacks: clone the repository in full first."; exit 1; fi; \
+	gf=$$(git rev-parse --path-format=absolute --git-path info/grafts); [ ! -e "$$gf" ] || { echo "REFUSING: $$gf rewrites history's parents, so the scan would skip the commits it hides: remove it (git replace --convert-graft-file) first."; exit 1; }; \
+	G=$$(git -C '$(subst ','\'',$(CURDIR))' rev-parse --path-format=absolute --git-common-dir); \
+	A=$$(git -C '$(subst ','\'',$(CURDIR))' rev-parse --absolute-git-dir); \
+	n=$$(git -C '$(subst ','\'',$(CURDIR))' rev-list --count $$RV); \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	rc=0; docker run --rm $(gitleaks_caps) -e GIT_NO_REPLACE_OBJECTS=1 $(foreach kv,$(GITLEAKS_GIT_CONFIG),-e $(kv)) -e GIT_DIR="$$A" -e GIT_WORK_TREE=/scan -v "$$G":"$$G":ro -v "$$C":/gl.toml:ro -v "$$E":/scan:ro -w /scan \
+	  $(GITLEAKS_IMAGE) git /scan -c /gl.toml --redact -v --ignore-gitleaks-allow --gitleaks-ignore-path /scan \
+	  --log-opts="$$RV --full-history --root --diff-merges=first-parent --no-textconv --no-ext-diff --no-color --pretty=medium --date=default --no-abbrev-commit" > "$$O" 2>&1 || rc=$$?; \
+	cat "$$O"; [ "$$rc" -eq 0 ] || exit "$$rc"; \
+	if LC_ALL=C grep -Eq 'stderr is not empty|ERR[^A-Za-z]*\[git\]' "$$O"; then \
+	  echo "REFUSING: git failed partway through the history scan (ERR above), so what it had not read yet was never scanned."; exit 1; \
+	fi; \
+	if [ "$$n" -gt 0 ] && ! grep -Eq '(^|[^0-9])[1-9][0-9]* commits scanned' "$$O"; then \
+	  echo "REFUSING: gitleaks scanned no commit of a history holding $$n: the scan of this push read nothing (above)."; exit 1; \
+	fi
+	@set -e; $(GITLEAKS_HISTORY_ENV) $(gitleaks_push_load) C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	mkdir "$$D/t" "$$D/none"; \
+	git log $$RV --format= --name-only -z --root --diff-merges=first-parent > "$$D/names"; \
+	nl=$$(LC_ALL=C tr -cd '\n' < "$$D/names" | wc -c); \
+	[ "$$nl" -eq 0 ] || { echo "REFUSING: a path in history holds a newline, which this scan cannot name: rename it."; exit 1; }; \
+	A=$$(git -C '$(subst ','\'',$(CURDIR))' rev-parse --absolute-git-dir); \
+	git -C "$$D/none" --git-dir="$$A" --work-tree="$$D/none" -c color.ui=never log $$RV --format= --numstat -z --no-renames --root \
+	  --diff-merges=first-parent --no-ext-diff --no-textconv > "$$D/numstat"; \
+	T=$$(printf '\t'); LC_ALL=C tr '\000' '\n' < "$$D/numstat" | LC_ALL=C sed -n "s/^-$$T-$$T//p" \
+	  | LC_ALL=C sort -u > "$$D/binary"; \
+	if [ -s "$$D/binary" ]; then \
+	  while IFS= read -r f; do \
+	    mkdir -p "$$D/t/$$(dirname "$$f")"; \
+	    git -c color.ui=never -c diff.noprefix=false --literal-pathspecs log $$RV \
+	      --format= -p --text --no-color --src-prefix=a/ --dst-prefix=b/ --root --diff-merges=first-parent \
+	      --no-ext-diff --no-textconv -- "$$f" > "$$D/p"; \
+	    LC_ALL=C grep -a '^+' "$$D/p" | LC_ALL=C tr -d '\000' > "$$D/t/$$f"; \
+	  done < "$$D/binary"; \
+	  $(gitleaks_no_waiver) \
+	  docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	    $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
+	    --gitleaks-ignore-path /none; \
+	fi
+	@set -e; $(GITLEAKS_HISTORY_ENV) $(gitleaks_push_load) C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	N=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); [ $${#N} -eq 32 ]; \
+	mkdir -p "$$D/t/commit-message" "$$D/t/tag-message" "$$D/t/mergetag-message" "$$D/none"; \
+	git log $$RV --format="$$N commit-message/%H%n%B" > "$$D/raw"; \
+	X="$$D/objs"; $(gitleaks_push_objects) LC_ALL=C awk -v n="$$N" -v mode=msg "$$GITLEAKS_OBJECTS_AWK" "$$X.c" >> "$$D/raw"; \
+	LC_ALL=C tr -d '\000' < "$$D/raw" > "$$D/msgs"; \
+	LC_ALL=C awk -v n="$$N" -v d="$$D/t" \
+	  '$$1 == n && NF == 2 { if (f != "") close(f); f = d "/" $$2; printf "" > f; next } \
+	   f != "" { print > f }' "$$D/msgs"; \
+	docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	  $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
+	  --gitleaks-ignore-path /none || { \
+	  echo "REFUSING: a commit or tag MESSAGE carries a finding (the File above names it:"; \
+	  echo "  commit-message/<sha>, tag-message/<object> or mergetag-message/<commit>-<n>). A message is"; \
+	  echo "  published with its commit"; \
+	  echo "  forever. Reword it (git rebase -i, or git filter-repo --message-callback for older"; \
+	  echo "  history), re-run, and ask the OWNER to approve the force-push. Never force-push unapproved."; \
+	  exit 1; }
+	@set -e; $(GITLEAKS_HISTORY_ENV) $(gitleaks_push_load) C=$$(mktemp); D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$C" "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	docker run --rm $(gitleaks_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(LUXLINT) --emit-config gitleaks > "$$C"; \
+	mkdir -p "$$D/t" "$$D/none"; \
+	git -c core.quotePath=false -c color.ui=never log $$RV --format= --name-only \
+	  --root --diff-merges=first-parent > "$$D/names"; LC_ALL=C sort -u < "$$D/names" > "$$D/t/paths"; \
+	LC_ALL=C sed -e 's|^refs/heads/||' -e 's|^refs/tags/||' "$$P/refs" > "$$D/t/ref-names"; \
+	docker run --rm $(gitleaks_caps) -v "$$D/t":/scan:ro -w /scan -v "$$D/none":/none:ro -v "$$C":/gl.toml:ro \
+	  $(GITLEAKS_IMAGE) dir . -c /gl.toml --redact -v --ignore-gitleaks-allow \
+	  --gitleaks-ignore-path /none || { \
+	  echo "REFUSING: a file PATH or a branch/tag NAME carries a finding (File: paths or ref-names above)."; \
+	  echo "  A name is published with the history it is in. Rename it (git mv; git branch -m; for older"; \
+	  echo "  history git filter-repo --path-rename), re-run, and ask the OWNER to approve the force-push."; \
+	  exit 1; }
+	@$(if $(filter environment% command,$(origin GIT_IDENTITY_OK)),$(error REFUSING: GIT_IDENTITY_OK comes from the $(origin GIT_IDENTITY_OK), so the caller chose which authors pass the identity pass: set it in the makefile))set -e; $(GITLEAKS_HISTORY_ENV) unset GIT_INDEX_FILE; $(gitleaks_push_dir) I="$$(mktemp)"; Y="$$(mktemp -d)"; trap 'trap "" HUP INT TERM; rm -rf "$$I" "$$Y" "$$P"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	if [ '$(subst ','\'',$(value GIT_IDENTITY_OK))' != '<214140984\+luxardolabs@users\.noreply\.github\.com>$$$$|<noreply@github\.com>$$$$' ]; then \
+	  top=$$(git rev-parse --show-toplevel) && top=$$(CDPATH= cd -P -- "$$top" && pwd -P) || exit 1; \
+	  rp() { readlink -f -- "$$1" 2>/dev/null || { [ ! -L "$$1" ] && d=$$(CDPATH= cd -P -- "$$(dirname -- "$$1")" 2>/dev/null && pwd -P) && printf '%s/%s\n' "$$d" "$$(basename -- "$$1")"; }; }; \
+	  for f in $(foreach f,$(MAKEFILE_LIST),'$(subst ','\'',$(f))'); do \
+	    r=; [ -f "$$f" ] && r=$$(rp "$$f") || r=; rel=$${r#"$$top"/}; \
+	    if [ -z "$$r" ] || [ "$$rel" = "$$r" ] || ! git -c core.fsmonitor=false -C "$$top" ls-files --error-unmatch -- "$$rel" >/dev/null 2>&1 \
+	      || [ "$$(git -C "$$top" hash-object -- "$$rel" 2>/dev/null)" != "$$(git -C "$$top" rev-parse -q --verify "HEAD:$$rel" 2>/dev/null)" ]; then \
+	      echo "REFUSING: GIT_IDENTITY_OK is not the block's own allowance, and make reads $$f, which is not a file this repository commits, unchanged from HEAD (untracked, edited, in another repository, or named with a space): the allowance is honoured only when every makefile make reads is committed here."; exit 1; \
+	    fi; \
+	  done; \
+	fi; \
+	$(gitleaks_push_load) git log $$RV --pretty='%an <%ae>%n%cn <%ce>' > "$$I"; \
+	cp "$$P/refs" "$$Y/refs"; LC_ALL=C sed -n 's/^\(.*@.*\)$$/a ref named <\1>/p' "$$Y/refs" >> "$$I"; \
+	N=$$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n'); [ $${#N} -eq 32 ]; X="$$Y/objs"; $(gitleaks_push_objects) \
+	LC_ALL=C awk -v n="$$N" -v mode=id "$$GITLEAKS_OBJECTS_AWK" "$$X.c" > "$$Y/w0"; LC_ALL=C tr '\000-\010\013-\037\177' '?' < "$$Y/w0" > "$$Y/where"; LC_ALL=C cut -f1 "$$Y/where" >> "$$I"; \
+	LC_ALL=C tr '\000-\011\013-\037\177' '?' < "$$I" > "$$Y/ids"; cat "$$Y/ids" > "$$I"; \
+	bad=$$({ LC_ALL=C grep -avE '$(GIT_IDENTITY_OK)' "$$I" || true; LC_ALL=C awk '/^[^<]*@[^<]*</ { i = index($$0, " <"); if (i > 1 && substr($$0, length($$0)) == ">" && substr($$0, 1, i - 1) == substr($$0, i + 2, length($$0) - i - 2)) next; print }' "$$I" || true; LC_ALL=C grep -avE '^[^<>]* <[^<>]*>$$' "$$I" || true; } | LC_ALL=C sort -u); \
+	if [ -n "$$bad" ]; then \
+	  echo "REFUSING: a non-fleet identity appears in commit or tag METADATA (author/committer/tagger/signer):"; \
+	  echo "$$bad" | LC_ALL=C sed 's/^/    /'; \
+	  echo "$$bad" > "$$Y/bad"; w=$$(LC_ALL=C awk -F '\t' 'NR == FNR { b[$$0]; next } ($$1 in b) { print "    " $$2 ": " $$1 }' "$$Y/bad" "$$Y/where" | LC_ALL=C sort -u); \
+	  if [ -n "$$w" ]; then echo "  read from the raw objects:"; echo "$$w"; \
+	    echo "  A signature carries its signer's user ID when the key is named by address: name it by"; \
+	    echo "  fingerprint (git config user.signingKey <fingerprint>) or sign as the fleet identity, then rewrite."; fi; \
+	  echo "gitleaks cannot see this — it scans diffs, not commit headers, so it reported no leaks."; \
+	  echo "An address here is attached to every affected commit forever, not to one line of one file."; \
+	  echo "Scrub per FLEET-ONBOARDING-STANDARD §2: mirror backup -> git filter-repo -> re-verify with"; \
+	  echo "  git log --branches --tags --glob='refs/notes/*' HEAD --pretty='%an <%ae>%n%cn <%ce>' | sort -u"; \
+	  echo "-> ask the OWNER to approve the force-push, then do it yourself. Never force-push unapproved."; \
+	  exit 1; \
+	fi
 
 # =============================================================================
 # Help
@@ -1720,7 +2272,7 @@ override sqw = $(foreach w,$(1),$(call sq,$(w)))
 # =============================================================================
 # Images, deploy tags and the release (emitted asset — never hand-edit)
 # =============================================================================
-# luxarch:image-block asset v29 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
+# luxarch:image-block asset v30 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
 # ── Images: ONE naming scheme, and the NAME declares what the image IS ──────────────────────────
 # Emitted by `luxarch --emit image-block`. Two axes, both readable from the name alone:
 #
@@ -1751,6 +2303,11 @@ PRIVATE_REGISTRY ?=
 # v13: the registry the RELEASE goes to, the one prod pulls from. Set it above the block when prod
 # pulls elsewhere (`RELEASE_REGISTRY := registry.example.com`); one registry for both needs nothing.
 RELEASE_REGISTRY ?= $(REGISTRY)
+# v30: every build passes `--build-arg OS_UPGRADE_DATE=<today's UTC date>`. A cached `apt-get upgrade`
+# layer is keyed on its parent and its text only, so its packages never update; a stage that declares
+# `ARG OS_UPGRADE_DATE` above that RUN rebuilds it daily (repo.os_packages_refreshed). Again the same
+# day: `make publish-sha OS_UPGRADE_DATE=<today>T<hhmm>`.
+OS_UPGRADE_DATE ?= $(shell date -u +%Y-%m-%d)
 # One image's tags, `$(call img_<x>,<name>)`. With an EMPTY name each is the single-image VARIABLE
 # itself, so the ref checked is the ref pushed. None may be set from outside the makefile.
 override img_base       = $(if $(1),$(REGISTRY)/$(call img_name,$(1)),$(IMAGE))
@@ -1921,13 +2478,10 @@ endef
 # it works, commit after. That is the routine order, and this recipe invited it. Untracked
 # files count, because they are in the build context. No escape hatch: every fleet repo builds and PUSHES,
 # and a stack runs what was pushed, so commit first. `make test-build` is for the TEST suite, not the stack.
-# v14: a FAILED `git status` refuses. v13 tested `[ -n "$$(git status --porcelain 2>/dev/null)" ]`,
-# and in a checkout git does not trust (owned by another user, no `safe.directory`) git exits 128 and
-# prints nothing, which read as a clean tree: the dirty tree was built, labelled HEAD and pushed.
+# v14: a FAILED `git status` refuses: in a checkout git does not trust it exits 128 and prints nothing.
 # v17: a tracked file git was told to stop checking refuses too. `git status` does not report a file
 # whose index entry is marked skip-worktree or assume-unchanged (`git update-index --skip-worktree`),
-# even after it is edited, and the edit is still in the build context: v16 read that tree as clean and
-# pushed `sha-<commit>` with bytes the commit does not have. `git ls-files -v` tags those entries (`S`
+# even after it is edited, and the edit is still in the build context. `git ls-files -v` tags those (`S`
 # skip-worktree, a lowercase tag assume-unchanged), and any one of them refuses, because nothing then
 # proves its bytes are the commit's. A sparse checkout marks every file it leaves out, and those are
 # missing from the build context, so it refuses as well. Clear the mark, commit what it hid, publish.
@@ -2000,12 +2554,8 @@ for p in $(call sqw,$(PLATFORM_LIST)); do printf '%s\n' "$$p" | grep -Eq '^[a-z0
 endef
 
 # v17: every image `release` and `publish-sha` push is BUILT FROM THE COMMIT, not from this working
-# tree. v16 refused a dirty tree and then built `.`, so whatever `git status` could not see shipped
-# under `sha-<commit>`: an edit hidden by a clean filter or an fsmonitor hook, a skip-worktree or
-# assume-unchanged file (in a submodule too), a submodule set to `ignore=all`, untracked files under
-# `status.showUntrackedFiles=no`, and every gitignored file `.dockerignore` does not exclude (docker
-# sends them all). A status check can only enumerate what it was told to look for; the export IS the
-# commit. HEAD is cloned (`--shared`, so no object is copied) into a temporary directory and checked
+# tree: a status check sees only what it was told to look for (a filter, an fsmonitor hook, a skip-worktree
+# file, `ignore=all`, a gitignored file docker still sends); the export IS the commit. HEAD is cloned (`--shared`, so no object is copied) into a temporary directory and checked
 # out there, with none of this checkout's local config, attributes or hooks, and with git's own
 # environment cleared first (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the object-store variables,
 # and config injected by a parent `git -c …`: GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT/KEY_n/VALUE_n,
@@ -2081,10 +2631,7 @@ $(call image_block_each,export_contained,;); \
 $(export_build_args)
 endef
 
-# v17: BUILD_ARGS is an ALLOWLIST, because what it hands docker is part of the build. Three rounds of
-# a denylist leaked a new spelling each (`--push=true`, a combined `-qo`, a `type=env` secret with no
-# variable name that buildx then read as a FILE, a `file://` context buildx stats as a local path).
-# Allowed, and nothing else (any other word refuses, named):
+# v17: BUILD_ARGS is an ALLOWLIST, because what it hands docker is part of the build. Allowed, and nothing else (any other word refuses, named):
 #   --build-arg K=V (a K=V pair: a bare `--build-arg VAR` reads the environment; K not BUILDKIT_*,
 #     which reconfigures the builder, e.g. BUILDKIT_SYNTAX swaps the frontend)
 #   --label K=V   --target T   --progress P   (each also as `--opt=value`)   --pull   --no-cache
@@ -2204,19 +2751,16 @@ endef
 # `docker-container`) a build with no output writes only to the build cache: it warns, exits 0, and
 # the tag the next line scans, pushes or runs does not exist. `--load` is a no-op on the `docker` driver.
 # Every commit's deployable: build, scan, push `:sha-<commit>` (what a dev/demo stack pins) and move the
-# `:dev` alias. NEVER the version tag. v6: v5's `dev-deploy` ran `release`, which pushed `:$(VERSION)`
-# on every run, so the first dev deploy after a version shipped overwrote that RELEASED tag with
-# unreleased code (in one repo, prod's `:2026.09.0` silently became another
-# commit's bits, caught by hand before the next prod pull).
+# `:dev` alias. NEVER the version tag (v6): a dev deploy that pushed `:$(VERSION)` would overwrite the
+# RELEASED tag prod pins with unreleased code.
 # v14, PLATFORMS set: the candidate is pushed, its digest pinned, every platform scanned by that digest,
 # then `:sha-<commit>` and the alias both point at that one scanned digest.
-# v14: `:sha-<commit>` is published ONCE. v13 rebuilt and re-pushed it on every run, and no two builds
-# are the same bytes (BUILD_TIMESTAMP, the runtime's package upgrade), so a second `dev-deploy` of one
-# commit replaced the image a running stack pins, and one after a multi-arch publish replaced its
-# scanned index with a single-arch rebuild. Already in the registry, it is deployed as it is.
+# v14: `:sha-<commit>` is published ONCE: no two builds are the same bytes (BUILD_TIMESTAMP, the package
+# upgrade), so a rebuild would replace the image a running stack pins. Already in the registry, it is
+# deployed as it is.
 # One image ($(1) its name, empty for the one image of IMAGES empty): build + scan, then push.
 override define publish_sha_build
-docker build --load --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_sha,$(1))) $(call sq,$(call img_context,$(1))); \
+docker build --load --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_sha,$(1))) $(call sq,$(call img_context,$(1))); \
 $(call scan_candidate,$(call img_sha,$(1)))$(if $(1),; rm -f "$$T")
 endef
 
@@ -2226,7 +2770,7 @@ docker tag $(call sq,$(call img_sha,$(1))) $(call sq,$(call img_alias,$(1))); do
 endef
 
 override define publish_sha_multi_build
-docker buildx build --platform $(call sq,$(PLATFORMS)) --push --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_candidate,$(1))) $(call sq,$(call img_context,$(1))); \
+docker buildx build --platform $(call sq,$(PLATFORMS)) --push --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_candidate,$(1))) $(call sq,$(call img_context,$(1))); \
 $(call promote_pin_scan,$(call img_candidate,$(1)),$(call img_base,$(1)),$(if $(1),h_$(1)))
 endef
 
@@ -2332,10 +2876,8 @@ publish-sha: $(if $(PLATFORM_LIST),buildx-setup) ## Build + scan + PUSH this com
 	$(if $(IMAGE_LIST),$(publish_sha_images),$(publish_sha_one)); \
 	echo "deploy it with:  make dev-deploy   (or: make dev-pin TAG=sha-"$(call sq,$(COMMIT))")"$(ib_unchanged)
 
-# v17: the tag on origin is compared, peeled, with the commit tagged here. v16 checked only that origin
-# HAD the tag: a local tag force-moved to HEAD and not pushed passed every check, the image was built
-# from HEAD, and `gh release create --verify-tag` hung the Release off origin's tag, another commit.
-# Now `git ls-remote origin refs/tags/v<VERSION>^{}` (an annotated tag's commit; a lightweight tag is
+# v17: the tag on origin is compared, peeled, with the commit tagged here, so a local tag force-moved to
+# HEAD and not pushed cannot hang the Release off origin's tag, another commit. `git ls-remote origin refs/tags/v<VERSION>^{}` (an annotated tag's commit; a lightweight tag is
 # its own) must equal `v<VERSION>^{commit}` here, which `release` has already required to be HEAD. A
 # standalone `make gh-release` after HEAD moved on compares with the local tag, the released commit.
 
@@ -2366,7 +2908,7 @@ endef
 # scanned, and pushed only after the last scan passed (one `set -e` shell): a failing scan of any
 # image pushes none, so a release is refused whole.
 override define release_build
-docker build --load --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_version,$(1))) $(call sq,$(call img_context,$(1))); \
+docker build --load --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_version,$(1))) $(call sq,$(call img_context,$(1))); \
 $(call scan_candidate,$(call img_version,$(1)))$(if $(1),; rm -f "$$T")
 endef
 
@@ -2375,7 +2917,7 @@ docker push $(call sq,$(call img_version,$(1)))
 endef
 
 override define release_multi_build
-docker buildx build --platform $(call sq,$(PLATFORMS)) --push --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_candidate,$(1))) $(call sq,$(call img_context,$(1))); \
+docker buildx build --platform $(call sq,$(PLATFORMS)) --push --target $(call sq,$(call img_target,$(1))) $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,$(1))) -t $(call sq,$(call img_candidate,$(1))) $(call sq,$(call img_context,$(1))); \
 $(call promote_pin_scan,$(call img_candidate,$(1)),$(call img_base,$(1)),$(if $(1),h_$(1)))
 endef
 
@@ -2451,9 +2993,8 @@ release: $(if $(PLATFORM_LIST),buildx-setup) ## Cut VERSION: build + scan + PUSH
 # published since the release stops it) and copies it, so the public image is bit-identical to the
 # one prod pins. Like `release` it refuses a version already public there, and only the registry's
 # own not-found answer reads as unpublished.
-# v17: it refuses a dirty tree, as `release` does. The rescan reads this checkout's `.luxaudit.toml`,
-# and v16 ran it over whatever was uncommitted: an `[[ignore]]` added and never committed cleared the
-# rescan, and the image went public.
+# v17: it refuses a dirty tree, as `release` does: the rescan reads this checkout's `.luxaudit.toml`, so
+# an uncommitted `[[ignore]]` would clear it.
 PUBLIC_REGISTRY ?=
 PUBLIC_LATEST ?=
 override PUBLIC_IMAGE := $(PUBLIC_REGISTRY)/$(if $(IMAGE_PRIMARY),$($(IMAGE_PRIMARY)_IMAGE_NAME),$(IMAGE_NAME)):$(VERSION)
@@ -2610,9 +3151,7 @@ endif
 # v17: a repo that runs a third-party tool image (a browser-smoke runner FROM the upstream
 # playwright image, plus the package that drives it) mirrors it into REGISTRY and pins it, so nothing
 # pulls upstream at run time. Its immutable tag is the tool's version, not VERSION (it is rebuilt
-# when the tool is bumped, never per release) and not a commit. v16 had no route for it: `IMAGES`
-# gives every image `:$(VERSION)` and `:sha-<commit>`, and a hand-written publisher is red under
-# repo.image_block_wired. A DECLARED mode, set above the block:
+# when the tool is bumped, never per release) and not a commit. A DECLARED mode, set above the block:
 #   MIRROR_VERSION    := 1.48.0                 one literal, digits and dots: the tag, and the one
 #                                               canonical home of the tool's version
 #   MIRROR_IMAGE_NAME := luxardolabs/playwright
@@ -2677,51 +3216,50 @@ publish-mirror: ## Build + scan + PUSH the pinned tool mirror :$(MIRROR_VERSION)
 	$(export_tree); \
 	$(call export_contained,MIRROR); \
 	$(export_build_args); \
-	docker build --load --target $(call sq,$(call img_target,MIRROR)) $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,MIRROR_VERSION=$(MIRROR_VERSION)) -f $(call sq,$(call img_dockerfile,MIRROR)) -t $(call sq,$(MIRROR_IMAGE)) $(call sq,$(call img_context,MIRROR)); \
+	docker build --load --target $(call sq,$(call img_target,MIRROR)) $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,MIRROR_VERSION=$(MIRROR_VERSION)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,MIRROR)) -t $(call sq,$(MIRROR_IMAGE)) $(call sq,$(call img_context,MIRROR)); \
 	$(call scan_candidate,$(MIRROR_IMAGE)); \
 	docker push $(call sq,$(MIRROR_IMAGE)); \
 	$(export_leave); \
 	echo "mirrored "$(call sq,$(MIRROR_IMAGE))": pin it as MIRROR_IMAGE"$(ib_unchanged)
 
 # ── Point an environment at a build ─────────────────────────────────────────────────────────────
-# Immutable tags move a burden: a NEW tag per build has to actually reach the stack. This block used
-# to end by telling a human to go hand-edit a gitignored file — advice beside a working button, and
-# it is how a dev node ends up still serving last week's sha while everyone believes otherwise.
-#
-# The tag is PERSISTED into .env.<env>, not passed in the deploying shell, because the stack has to
-# come back after a reboot: compose reads `${TAG:?}`, so a tag that lived only in one shell leaves a
-# plain `docker compose up` on that node unable to start the stack at all. Exactly ONE line of that
-# file is rewritten in place; nothing else is read, printed or reordered, because it holds secrets.
-#
-# `.env.prod` takes the same call from whatever `prod-deploy` does over SSH — the pinning is shared,
-# the transport is node-specific and stays in the repo.
+# A NEW tag per build has to reach the stack, so the block pins it: PERSISTED into .env.<env>, because
+# the stack comes back after a reboot from that file (`${TAG:?}`), not from the deploying shell.
+# Exactly ONE line of it is rewritten in place; nothing else is read, printed or reordered (secrets).
+# `prod-deploy` takes the same call for `.env.prod`; its transport is its own.
 
 TAG ?= sha-$(COMMIT)
 
-# Which compose profiles the dev stack runs. v8: v7 restarted with a bare `up -d`, and in a compose.yml
-# where every service carries `profiles:` (the fleet's one-file model) that selects NO service unless
-# something declares the stack: compose exits 0 and `dev-deploy` reported success over a stack it never
-# restarted. Declare it ONE of two ways (`repo.compose_up_selects_services` checks either):
+# Which compose profiles the dev stack runs. Where every service carries `profiles:`, a bare `up -d`
+# selects NO service and exits 0, so declare it ONE of two ways (`repo.compose_up_selects_services`):
 #   - COMPOSE_PROFILES=<profiles> in .env.dev, declared in the committed .env.example (leave this empty);
 #   - or set the profiles above this block: `DEV_PROFILES := dev`. A `--profile` REPLACES the
 #     env file's COMPOSE_PROFILES, so list every profile the dev stack needs.
 # A service with no `profiles:` starts either way.
 DEV_PROFILES ?=
 
-# v17: the env file the dev stack runs with, and the one `dev-pin` writes `TAG=` into. v16 hardcoded
-# `.env.dev`, so a repo running a second dev stack (its own profile, env file and credentials) could
-# not deploy or roll it back through the block. One stack needs nothing; another deploys with
+# v17: the env file the dev stack runs with, and the one `dev-pin` writes `TAG=` into. One stack needs
+# nothing; a second (its own profile, env file and credentials) deploys with
 #   make dev-deploy DEV_ENV_FILE=.env.dev-b DEV_PROFILES=dev-b SMOKE_CONTAINERS=<its containers>
 # (`dev-deploy`'s sub-makes inherit the command line, and smoke reads the same file by default).
 DEV_ENV_FILE ?= .env.dev
 
-# v12: `dev-pin` waits for the stack: running, and healthy where a service has a healthcheck. v11 returned when the
-# containers STARTED, so `smoke` hit the proxy before the app listened: every first probe was a 502, and
-# the forged-Host probe "passed" because nothing answered at all. Seconds to wait before failing the deploy:
+# v12: `dev-pin` waits for the stack: running, and healthy where a service has a healthcheck, so `smoke`
+# never probes a proxy whose app is not listening yet. Seconds to wait before failing the deploy:
 DEV_WAIT_TIMEOUT ?= 120
 
 # v23: the compose services recreated when their bind-mounted config changed (dev_recreate below).
 DEV_RECREATE ?=
+
+# v30: after dev-pin's checks and before `TAG=` is written, `dev-deploy` (dev-pin with DEV_PIN_MIGRATE=1)
+# runs DEV_MIGRATE once in a throwaway container of DEV_MIGRATE_SERVICE at the new TAG (`compose run
+# --rm --no-deps`, its fixed addresses dropped, after `up -d --no-recreate --wait` of what it needs);
+# a failure writes and restarts nothing. Default: `alembic upgrade head` when the first image's
+# context holds alembic.ini, in the first service running that image; a rollback does not migrate.
+# Why and how: --doc FLEET-BUILD-DEPLOY-STANDARD, "A dev deploy: every check first, the schema before the code".
+DEV_MIGRATE ?= $(if $(wildcard $(call img_context,$(IMAGE_PRIMARY))/alembic.ini),alembic upgrade head)
+DEV_MIGRATE_SERVICE ?=
+DEV_PIN_MIGRATE ?=
 
 # v19: where the dev stack runs. `compose` (the default) is the stack above: `dev-pin` writes `TAG=` into
 # DEV_ENV_FILE and restarts compose. `kustomize` is a Kubernetes dev cluster (FLEET-BUILD-DEPLOY-STANDARD,
@@ -2730,8 +3268,7 @@ DEV_RECREATE ?=
 # HEAD`, then `kubectl kustomize`), requires every `image:` naming one of those images to be exactly
 # `:__TAG__`, substitutes TAG into the rendered copy (the tracked overlay is never written, so the
 # next build's tree stays clean), refuses any `__X__` placeholder still left, applies it, and waits on
-# each workload it applied, in its namespace (rollout, a Job's completion, a Pod's readiness). v18 had no such lane, so a k3s-deployed repo could not adopt the
-# block at all.
+# each workload it applied, in its namespace (rollout, a Job's completion, a Pod's readiness).
 # v20: DEV_PRE_OVERLAYS are committed kustomizations applied, in order, before DEV_OVERLAY: what must
 # exist or finish before the app rolls out (a Secret, the migration Job, cluster-scoped config). Each
 # is rendered from HEAD with the same checks (an image the block publishes runs only at `:__TAG__`; no
@@ -2770,21 +3307,14 @@ override IB_DEV_HOST = $(if $(filter file override,$(origin DEV_HOST)),$(strip $
 override IB_AMBIENT_DOCKER_HOST := $(DOCKER_HOST)
 dev-pin smoke: private export DOCKER_HOST = $(if $(filter-out local,$(IB_DEV_HOST)),ssh://$(IB_DEV_HOST),$(IB_AMBIENT_DOCKER_HOST))
 
-# v15: a file with more than one `TAG=` line refuses. v14 rewrote the first, and compose reads the
-# LAST, so the stack stayed on the old version under a pin that reported success.
-# v14: one awk pass writes the file, and the rewrite is refused unless every line but `TAG=` is
-# byte-for-byte what it was. v13 appended with `printf >>` after a `cp`, so a file whose last line had
-# no newline came out as `SECRET_KEY=abcTAG=sha-…`: a corrupted secret and no TAG, past a line-count
-# check the extra newline satisfied. awk ends every line it prints.
-# v17: the pin is judged by what COMPOSE resolves from the rewritten file, before it is written. v16
-# checked only that the text `TAG=<t>` landed, and compose reads the file another way: an
-# `export TAG=` line (compose ignores the `export`) was not seen, so a second `TAG=` was appended
-# below it; a `TAG=` BELOW a line that builds the image from `${TAG}` (`APP_IMAGE=…:${TAG}`) leaves
-# that line empty; and with no `TAG=` line the appended one lands below every use. Each reported
-# success while a reboot, or a plain `docker compose up`, ran the old tag or an invalid `…:` ref (the
-# deploy itself looked fine: the deploying shell had TAG exported). Now `export TAG=` and `TAG = …`
-# are TAG lines, rewritten in place as `TAG=<t>`, and the rewritten copy is handed to `config
-# --images` in an EMPTY environment (PATH, HOME and docker's own DOCKER_HOST / DOCKER_CONFIG /
+# v15: a file with more than one `TAG=` line refuses (compose reads the LAST). v14: one awk pass writes
+# the file (awk ends every line it prints, so a last line with no newline is never joined to `TAG=`),
+# and the rewrite is refused unless every line but `TAG=` is byte-for-byte what it was.
+# v17: the pin is judged by what COMPOSE resolves from the rewritten file, before it is written, as a
+# reboot or `docker compose up` reads it: an `export TAG=` line, a `TAG=` below a line that uses
+# `${TAG}`, or none at all would run the old tag or an invalid `…:` ref. `export TAG=`, `TAG = …` and
+# `TAG: …` (after a BOM too) are TAG lines, rewritten in place as `TAG=<t>` (`TAG: <t>`, a BOM kept),
+# and `config --images` reads the copy in an EMPTY environment (PATH, HOME, DOCKER_HOST / DOCKER_CONFIG /
 # DOCKER_CONTEXT only), because a reboot has no shell: make exports every command-line variable, so
 # `make dev-pin TAG=… REGISTRY=…` would otherwise resolve a `${REGISTRY}` the file does not hold.
 # Nothing is written unless, of the images resolved, every one in a checked repository runs `:<t>`
@@ -2816,17 +3346,18 @@ dev-pin smoke: private export DOCKER_HOST = $(if $(filter-out local,$(IB_DEV_HOS
 #   `docker compose`)  $(4) the image REPOSITORIES the pin checked, no tag (default: any image at `:<t>`)
 #   $(5) optional: the directory standing in for the node, where the rewritten file is also written as
 #   `.env`, because that is where the node holds it (a service's `env_file: .env` reads it there)
+#   $(6) optional (v30): the NAME of a macro run after every check, before the write ("$$tmp" is the copy)
 override define pin_env_tag
-umask 077; f=$(call sq,$(1)); t=$(call sq,$(2)); \
+umask 077; f=$(call sq,$(1)); t=$(call sq,$(2)); b=$$(printf '\357\273\277'); \
 [ -f "$$f" ] || { echo "$$f is missing — copy .env.example and fill it in first"; exit 1; }; \
-n=$$(grep -cE '^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*=' "$$f" || true); \
+n=$$(grep -cE "^($$b)?[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*[=:]" "$$f" || true); \
 [ "$$n" -le 1 ] || { echo "refusing: $$f has more than one TAG= line ($$n; a line of a multi-line quoted value that starts with TAG= counts too), and compose reads the last: keep one (nothing written)"; exit 1; }; \
 tmp=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$tmp" "$$tmp.err" "$$tmp.now" "$$tmp.boot" "$$tmp.a" "$$tmp.b" "$$tmp.probe.yml" "$$tmp.pb" "$$tmp.pn" "$$tmp.vb" "$$tmp.vn"; [ -z "$${pindir:-}" ] || rm -rf "$$pindir"; [ -z "$${rf:-}" ] || rm -f "$$rf"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
-awk -v t="$$t" '/^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*=/ && !d {print "TAG=" t; d=1; next} {print} END {if (!d) print "TAG=" t}' "$$f" > "$$tmp"; \
+awk -v t="$$t" -v b="$$b" '{ p = ""; l = $$0; if (index(l, b) == 1) { p = b; l = substr(l, length(b) + 1) } } l ~ /^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*[=:]/ && !d { sub(/^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*/, "", l); print p (substr(l, 1, 1) == ":" ? "TAG: " : "TAG=") t; d=1; next} {print} END {if (!d) print "TAG=" t}' "$$f" > "$$tmp"; \
 [ -s "$$tmp" ] || { echo "refusing to write an empty $$f"; exit 1; }; \
-[ "$$(grep -vE '^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*=' "$$f")" = "$$(grep -vE '^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*=' "$$tmp")" ] || \
+[ "$$(grep -vE "^($$b)?[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*[=:]" "$$f")" = "$$(grep -vE "^($$b)?[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*[=:]" "$$tmp")" ] || \
   { echo "refusing: rewriting $$f would change a line other than TAG= (nothing written)"; exit 1; }; \
-grep -qxF "TAG=$$t" "$$tmp" || { echo "refusing: TAG=$$t did not land on a line of its own in $$f"; exit 1; }; \
+grep -qxF -e "TAG=$$t" -e "TAG: $$t" -e "$$b""TAG=$$t" -e "$$b""TAG: $$t" "$$tmp" || { echo "refusing: TAG=$$t did not land on a line of its own in $$f"; exit 1; }; \
 pin_resolve() { env -i PATH="$$PATH" HOME="$$HOME" $${DOCKER_HOST:+DOCKER_HOST="$$DOCKER_HOST"} $${DOCKER_CONFIG:+DOCKER_CONFIG="$$DOCKER_CONFIG"} $${DOCKER_CONTEXT:+DOCKER_CONTEXT="$$DOCKER_CONTEXT"} \
   docker compose $${nd:+-f "$$nd/compose.yml"} $(call sqw,$(3)) --env-file "$$tmp" config "$$@"; }; \
 $(if $(strip $(5)),nd=$$pindir; cat "$$tmp" > "$$nd/.env",nd=); \
@@ -2902,7 +3433,7 @@ if [ -z "$$nd" ]; then \
   fi; \
 fi; \
 rm -f "$$tmp.now" "$$tmp.boot" "$$tmp.a" "$$tmp.b" "$$tmp.probe.yml" "$$tmp.pb" "$$tmp.pn" "$$tmp.vb" "$$tmp.vn"; \
-rm -f "$$tmp.err"; cat "$$tmp" > "$$f"; \
+rm -f "$$tmp.err"; $(if $(strip $(6)),$($(strip $(6))); )cat "$$tmp" > "$$f"; \
 echo "$$f: TAG=$$t"
 endef
 
@@ -2943,12 +3474,13 @@ endef
 # deploy that restarted the stack is not one that works: the suite runs in-process and cannot see the
 # proxy, the server, the production image or a standalone entry point.
 # Before it builds or pushes anything, dev-deploy makes dev-pin's dev-host checks in its own recipe, in a
-# subshell: what they export never reaches the build, even under .ONESHELL.
+# subshell: what they export never reaches the build, even under .ONESHELL. v30: every check of the pin
+# too (ib_pin_dry), so a deploy dev-pin would refuse pushes nothing.
 dev-deploy: ## Build+push THIS commit (:sha-…, never the version), pin $(DEV_ENV_FILE) to it, restart the dev stack, smoke it
 	@$(if $(filter none,$(DEV_DEPLOY)),:,$(require_main_checkout))
-	@$(if $(filter compose,$(DEV_DEPLOY)),( set -e; set -f; $(if $(filter-out local,$(IB_DEV_HOST)),DOCKER_HOST=ssh://$(call sq,$(IB_DEV_HOST)); export DOCKER_HOST; )ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; [ -n "$$ib_dm" ] || { echo "REFUSING: this directory has no default makefile"; exit 1; }; $(require_dev_env_file); $(require_dev_host); $(dev_host_same_files) ) || exit 1,:)
+	@$(if $(filter compose,$(DEV_DEPLOY)),( set -e; set -f; $(if $(filter-out local,$(IB_DEV_HOST)),DOCKER_HOST=ssh://$(call sq,$(IB_DEV_HOST)); export DOCKER_HOST; )ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; [ -n "$$ib_dm" ] || { echo "REFUSING: this directory has no default makefile"; exit 1; }; $(require_dev_env_file); $(require_dev_host); $(dev_host_same_files); TAG=sha-$(call sq,$(COMMIT)); export TAG; $(call pin_env_tag,$(DEV_ENV_FILE),sha-$(COMMIT),$(foreach p,$(DEV_PROFILES),--profile $(p)),$(call image_block_each,img_base,),,ib_pin_dry) ) || exit 1,:)
 	@$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(filter none,$(DEV_DEPLOY)),echo "REFUSING: "$(call sq,$(IB_NO_STACK)); exit 1,$(MAKE) --no-print-directory publish-sha)
-	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory dev-pin TAG=sha-$(call sq,$(COMMIT)))
+	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory dev-pin TAG=sha-$(call sq,$(COMMIT)) DEV_PIN_MIGRATE=1)
 	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory smoke)
 
 # The rollback path, and the only one that does not build: name a tag you already published.
@@ -3073,14 +3605,12 @@ if [ -n $(call sq,$(IB_DEV_HOST)) ] && [ $(call sq,$(IB_DEV_HOST)) != local ]; t
 fi
 endef
 
-# v17: `--wait` waits for the LONG-RUNNING services only, and a ONE-SHOT service is judged by exiting
-# 0. v16 waited on every service, and a run-once init (it creates a bucket or seeds a schema and exits
-# 0) failed `up --wait` ("container … exited (0)"): a healthy deploy failed and its smoke never ran.
-# What is one-shot is read from compose's own model of this stack (`config`), never from a name: a
+# v17: `--wait` waits for the LONG-RUNNING services only, and a ONE-SHOT service (a run-once init that
+# exits 0, which `up --wait` fails as "exited (0)") is judged by exiting 0. What is one-shot is read from compose's own model of this stack (`config`), never from a name: a
 # service whose `restart` is `no` (or unset, compose's default) and that the stack DECLARES one-shot,
 # as the target of a `depends_on: <it>: condition: service_completed_successfully` (compose itself then
 # starts its dependent only after it exits 0). Every other service of the stack is waited for, by name;
-# each one-shot must then be `exited 0`. A stack with no one-shot runs v16's command unchanged. A
+# each one-shot must then be `exited 0`. A stack with no one-shot runs one plain `up --wait`. A
 # service that exits 0 and is NOT declared is still waited for, and fails the deploy: declare it.
 override define dev_compose
 docker compose --env-file $(call sq,$(DEV_ENV_FILE)) $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p)))
@@ -3157,11 +3687,34 @@ else \
 fi
 endef
 
+# v30: the migration's compose over pin_env_tag's rewritten "$$tmp"; its service (ib_ms) and model (ib_mm).
+override define dev_migrate_compose
+docker compose --env-file "$$tmp" $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p)))
+endef
+override define dev_migrate_service
+ib_mm=$$($(dev_migrate_compose) config 2>/dev/null) || { echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" at TAG=$$t to run its migration (run its config to see why; not printed here: it carries values); nothing written"; exit 1; }; \
+ib_ms=$(call sq,$(strip $(DEV_MIGRATE_SERVICE))); case "$$ib_ms" in -*|*[!A-Za-z0-9._-]*) echo "REFUSING: DEV_MIGRATE_SERVICE '$$ib_ms' is not a compose service name"; exit 1 ;; esac; \
+if [ -z "$$ib_ms" ]; then ib_ms=$$(printf '%s\n' "$$ib_mm" | awk -v img=$(call sq,$(call img_base,$(IMAGE_PRIMARY))):"$$t" '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); next } /^    image: / { v = substr($$0, 12); gsub(/^["\047]|["\047]$$/, "", v); if (v == img) { print s; exit } }'); \
+  [ -n "$$ib_ms" ] || { echo "REFUSING: DEV_MIGRATE is set ("$(call sq,$(strip $(DEV_MIGRATE)))"), and no service of the dev stack runs "$(call sq,$(call img_base,$(IMAGE_PRIMARY)))":$$t to run it in: set DEV_MIGRATE_SERVICE to the service whose image holds the migrations; nothing written"; exit 1; }; \
+else printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" '/^[^ ]/ { top = $$0; next } top == "services:" && $$0 == "  " s ":" { f = 1 } END { exit !f }' || { echo "REFUSING: DEV_MIGRATE_SERVICE is $$ib_ms, which the dev stack does not run; nothing written"; exit 1; }; fi; ib_dn=$$(printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" 'function flush() { if (n != "" && req) print n; n = "" } /^[^ ]/ { flush(); top = $$0; next } top != "services:" { next } /^  [^ ]/ { flush(); in_s = ($$1 == s ":"); d = 0; next } in_s && /^    [^ ]/ { flush(); d = ($$0 == "    depends_on:"); next } in_s && d && /^      [^ ]/ { flush(); n = $$1; sub(/:$$/,"", n); req = 1; next } in_s && d && $$0 == "        required: false" { req = 0 } END { flush() }')
+endef
+# v30: pin_env_tag's `$(6)` hooks: the migration (dev-pin), and the check before the build (dev-deploy).
+override define dev_migrate
+if [ -n $(call sq,$(strip $(DEV_MIGRATE))) ]; then $(dev_migrate_service); \
+  ib_fx=$$(printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" '/^[^ ]/ { top = $$0; in_s = 0; print; next } top == "services:" && /^  [^ ]/ { in_s = ($$1 == s ":"); print; next } in_s && /^ +(ipv4_address|ipv6_address|mac_address):/ { next } { print }'); \
+  if [ -n "$$ib_dn" ]; then echo "starting what the migration in $$ib_ms needs, recreating nothing: $$(echo $$ib_dn)"; $(dev_migrate_compose) up -d --no-recreate --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) $$ib_dn < /dev/null || { ib_bad=$$($(dev_migrate_compose) ps -a --format '{{.Service}} {{.State}} {{.Health}}' < /dev/null | awk -v need=" $$(echo $$ib_dn) " 'index(need, " " $$1 " ") && !($$2 == "running" && ($$3 == "" || $$3 == "healthy")) { printf "%s ", $$1 }'); echo "REFUSING: what the migration in $$ib_ms needs is not healthy in the dev stack after starting it: $${ib_bad:-$$(echo $$ib_dn)}(see above); nothing written"; exit 1; }; fi; echo "migrating: "$(call sq,$(strip $(DEV_MIGRATE)))" in $$ib_ms at TAG=$$t, before the stack restarts on it"; \
+  if [ "$$ib_fx" = "$$ib_mm" ]; then $(dev_migrate_compose) run --rm --no-deps -T "$$ib_ms" $(call sqw,$(DEV_MIGRATE)); else printf '%s\n' "$$ib_fx" | $(dev_migrate_compose) -f - run --rm --no-deps -T "$$ib_ms" $(call sqw,$(DEV_MIGRATE)); fi || { \
+    echo "FAIL  the migration ("$(call sq,$(strip $(DEV_MIGRATE)))" in $$ib_ms at TAG=$$t) failed: nothing is written to $$f and the stack is not restarted, so it keeps running the build it ran. Fix the migration, then deploy again"; exit 1; }; \
+else echo "migrations: none run (DEV_MIGRATE is empty: no alembic.ini at the first image's build context; set DEV_MIGRATE to the command that applies this image's migrations)"; fi
+endef
+override define ib_pin_dry
+$(if $(strip $(DEV_MIGRATE)),$(dev_migrate_service); )exit 0
+endef
+
 # v17: `dev-pin` pins only an IMMUTABLE tag the block publishes: `sha-<commit>` (publish-sha's, the
 # commit abbreviated as COMMIT is, 12 hex digits, up to the full 40) or a released version (digits and
-# dots, tagged `v<version>` in this checkout). v16 checked only that the registry held the tag, so
-# the tags `dev` and `latest` (moving: the stack changes at the next push) and `candidate-<commit>`
-# (pushed BEFORE its scan, so possibly the very image the scan rejected) were pinned like any other.
+# dots, tagged `v<version>` in this checkout), never `dev` or `latest` (they move at the next push) or
+# `candidate-<commit>` (pushed BEFORE its scan, so possibly the very image the scan rejected).
 override define require_pin_tag
 t=$(call sq,$(TAG)); \
 if printf '%s\n' "$$t" | grep -Eqx 'sha-[0-9a-f]{12,40}'; then :; \
@@ -3203,7 +3756,7 @@ dev-pin: ## Point the dev stack (compose, or the kustomize dev overlay) at an AL
 	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
 	$(require_main_checkout); $(require_registry); $(require_images)$(require_dev_deploy); $(require_dev_env_file); $(require_dev_host); $(require_pin_tag); \
 	$(call image_block_each,dev_pin_check,;); \
-	$(if $(filter none,$(DEV_DEPLOY)),:,$(if $(filter kustomize,$(DEV_DEPLOY)),$(dev_kustomize),$(dev_host_same_files); $(call pin_env_tag,$(DEV_ENV_FILE),$(TAG),$(foreach p,$(DEV_PROFILES),--profile $(p)),$(call image_block_each,img_base,)); $(dev_up)))$(ib_unchanged)
+	$(if $(filter none,$(DEV_DEPLOY)),:,$(if $(filter kustomize,$(DEV_DEPLOY)),$(dev_kustomize),$(dev_host_same_files); $(call pin_env_tag,$(DEV_ENV_FILE),$(TAG),$(foreach p,$(DEV_PROFILES),--profile $(p)),$(call image_block_each,img_base,),,$(if $(filter 1,$(DEV_PIN_MIGRATE)),dev_migrate)); $(dev_up)))$(ib_unchanged)
 
 # ── Verify: build from source, locally, every run ───────────────────────────────────────────────
 # The test image must carry the SAME app layers production ships, plus the dev group. Two Dockerfile
@@ -3211,14 +3764,13 @@ dev-pin: ## Point the dev stack (compose, or the kustomize dev overlay) at an AL
 #   - `FROM production AS test`, putting back what production stripped (`python -m ensurepip`)
 #     before `poetry install --with dev`;
 #   - one shared `app` stage that both `test` and `production` build FROM, when production also
-#     strips poetry. v3 said only "FROM production", which a production stage hardened per
-#     FLEET-BUILD-DEPLOY-STANDARD (no pip/poetry in the runtime) cannot satisfy literally.
+#     strips poetry (FLEET-BUILD-DEPLOY-STANDARD: no pip/poetry in the runtime).
 # Either way the Dockerfile needs a stage named `test`: this target builds it. v16, IMAGES set: the
 # first image's, the one the suite runs in (TEST_IMAGE). v23: under `DEV_DEPLOY := none` (a tool mirror
 # only) it refuses and builds nothing, as `dev-deploy` and `dev-pin` do.
 
 test-build: ## Build the LOCAL test image from source (never pushed, never a deploy tag)
-	@$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(filter none,$(DEV_DEPLOY)),echo "REFUSING: "$(call sq,$(IB_NO_STACK))"; it has no app image to build a test stage of"; exit 1,set -f; docker build --load --target test $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(IMAGE_PRIMARY))) -t $(call sq,$(TEST_IMAGE)) $(call sq,$(call img_context,$(IMAGE_PRIMARY))) >/dev/null)
+	@$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(filter none,$(DEV_DEPLOY)),echo "REFUSING: "$(call sq,$(IB_NO_STACK))"; it has no app image to build a test stage of"; exit 1,set -f; docker build --load --target test $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,$(IMAGE_PRIMARY))) -t $(call sq,$(TEST_IMAGE)) $(call sq,$(call img_context,$(IMAGE_PRIMARY))) >/dev/null)
 # luxarch:image-block end - DO NOT edit this marker line: the block's runtime guard reads its range.
 
 # luxarch:gh-release asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gh-release`.
@@ -3382,7 +3934,7 @@ version: ## Show the version and the image refs this commit builds
 DEV_HOST := devhost
 SMOKE_URL := https://dev-analytics.luxardolabs.com
 SMOKE_HEALTH_PATH ?= /login
-# luxarch:smoke asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit smoke`.
+# luxarch:smoke asset v17 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit smoke`.
 # ── Smoke: probe the DEPLOYED stack from outside, after every dev deploy ──────────────────────────
 # Emitted by `luxarch --emit smoke`; paste below the image block. `make test` runs the app in-process
 # against its test stack, so it cannot see the proxy, the server, the production image or an entry
@@ -3395,8 +3947,15 @@ SMOKE_HEALTH_PATH ?= /login
 #
 # Settings are `?=` defaults: override them above this block, committed (SMOKE_URL is the dev name).
 
+# Setting: the dev stack's dev name, its first label only (e.g. dev-app), for a repo that must not
+# commit the dev host's domain (a public repo whose dev names are on an internal domain the org
+# denylist refuses). SMOKE_URL is then https://<SMOKE_DEV_NAME>.<DEV_DOMAIN>, and DEV_DOMAIN comes
+# from each coding machine's environment (or its gitignored Makefile.local), as `DEV_HOST := devhost`
+# comes from its ssh config; `make smoke` refuses while it is empty (v16) -----------------------
+SMOKE_DEV_NAME ?=
+DEV_DOMAIN ?=
 # Setting: where the dev stack is reachable from the build host (e.g. https://dev.example.com) ---
-SMOKE_URL ?=
+SMOKE_URL ?= $(if $(strip $(SMOKE_DEV_NAME)),https://$(strip $(SMOKE_DEV_NAME)).$(strip $(DEV_DOMAIN)))
 # Setting: the deployed containers to probe on the docker host the deploy restarted. Each must run
 # THIS build (its image's org.opencontainers.image.revision label names the commit) and reach
 # `healthy` by its own HEALTHCHECK. For a stack that serves no HTTP (a collector, a poller) this is
@@ -3436,6 +3995,43 @@ SMOKE_RUN_OPTS ?=
 # Setting: extra curl options (e.g. --cacert <file> for a private CA) -------------------------
 SMOKE_CURL_OPTS ?=
 
+# v16: the forged-Host probe credits only the stack's own refusal. v15 read any 4xx as one, and in front
+# of most dev stacks is an edge that picks its server by Host: a Host it does not serve gets the
+# edge's own default-server 400 or 404, so the probe passed with the app's trusted-host check
+# removed. Through SMOKE_URL a refusal counts only when it is the app's (400, `Invalid host header`:
+# Starlette's TrustedHostMiddleware and the trusted-host asset). Any other refusal, or a closed
+# connection, came from a proxy that may stand in front of the stack, so the probe asks again from
+# inside each SMOKE_CONTAINERS container whose HEALTHCHECK requests http://localhost:<port>, or runs
+# the emitted probe (`healthcheck.py http <route> [port]`, `healthcheck.mjs <route> [port]`: its port
+# argument, else the container's PORT, else 8000) (with
+# its python3, else its curl), where nothing stands in front: there a 4xx, or a connection that
+# opened and that the app then closed, is the stack's. A connection that never opened (refused, no
+# route), a timeout or any other error asked nothing, and neither does a HEALTHCHECK whose port is
+# not a number: a variable (`${WEB_PORT:-8080}`) is read from the container's environment as its
+# shell reads it, and one the environment does not settle leaves the container not asked. With no
+# container asked, it FAILs. Where the app's refusal was seen, the same
+# place is sent `Host: localhost` and `Host: 127.0.0.1` (inside a container, on a path that is not
+# its health path, which the trusted-host asset exempts for a loopback caller), and the app must
+# refuse both: a loopback name left in a deployed ALLOWED_HOSTS lets any client send it.
+# v16: the `TAG=` pin is read as the image block's pin_env_tag reads it (`export TAG=`, `TAG = …`, an
+# unquoted value's ` # comment`, quotes): v15 matched `TAG=` only and kept the comment, and fell back
+# to HEAD. The entry-point imports get SMOKE_ENV_FILE as docker reads an env file, one `KEY=value`
+# per line, converted from compose's syntax (`export`, spaces around `=`, quotes, comments,
+# `${VAR}`): docker refuses compose's lines (exit 125), and v15's FAIL then blamed the image. Each
+# value is the one `docker compose config` resolves: a double-quoted value's escapes (`\"`, `\n`,
+# `\t`, `\\`, `\$`), single-quoted and unquoted values literal, `${X-d}` / `${X:-d}` / `${X+a}` /
+# `${X:+a}` with defaults nested, the caller's environment first, then the file's earlier lines. A
+# value holding a line break cannot be a line of docker's env file: it is left out, by name. A
+# UTF-8 BOM before the first line, a `KEY: value` line and a bare `KEY` (the caller's value, as
+# compose and docker both read it) are read as compose reads them, and a line compose would refuse
+# (a space or a `$` in its key, a quote never closed) is named on stderr, never dropped unsaid.
+# v16: SMOKE_DEV_NAME and DEV_DOMAIN (above) declare the dev name without committing its domain.
+# v15: `smoke-browser` runs on THIS machine's docker, the one the shell that ran make names (the image
+# block's IB_AMBIENT_DOCKER_HOST, or none), never the dev host this target's probes reach: its runner
+# mounts this machine's directories (the pages, the suite, the traces), which the dev host does not
+# hold, and it reaches SMOKE_URL over the network like any browser. The probes end with no `exit` when
+# they pass, so under `.ONESHELL` (one shell for the whole recipe) the hand-off still runs: v14's
+# `exit $$fail` ended that one shell with 0 before `smoke-browser`, and `make smoke` passed without it.
 # v14: with the browser-smoke block pasted below this one (luxarch --emit browser-smoke), `make smoke`
 # runs `smoke-browser` last, once every probe above has passed, so a page that breaks in a browser
 # fails the deploy. Without that block (opt-in) the line does nothing.
@@ -3472,11 +4068,12 @@ SMOKE_CURL_OPTS ?=
 # said the same thing; the probe can only pass on an answer from the app itself.
 smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host refused, auth, containers healthy, standalone entry points
 	@set -u; fail=0; \
-	[ -n "$(strip $(SMOKE_URL)$(SMOKE_CONTAINERS))" ] || { echo "REFUSING: commit SMOKE_URL := https://<the dev stack's dev name> in the Makefile, or SMOKE_CONTAINERS := <its containers> when it serves no HTTP"; exit 2; }; \
+	[ -n "$(strip $(SMOKE_URL)$(SMOKE_CONTAINERS))" ] || { echo "REFUSING: commit SMOKE_URL := https://<the dev stack's dev name> in the Makefile (or SMOKE_DEV_NAME := <its first label>, with DEV_DOMAIN from this machine), or SMOKE_CONTAINERS := <its containers> when it serves no HTTP"; exit 2; }; \
+	[ -z "$(strip $(SMOKE_DEV_NAME))" ] || [ -n "$(strip $(DEV_DOMAIN))" ] || { echo "REFUSING: SMOKE_DEV_NAME is $(strip $(SMOKE_DEV_NAME)), and DEV_DOMAIN is empty, so the dev name has no domain: set DEV_DOMAIN (the dev host's domain) in this machine's environment or its gitignored Makefile.local"; exit 2; }; \
 	probe() { curl -sS --max-time 15 $(SMOKE_CURL_OPTS) -o "$$B" -w '%{http_code} %{content_type}' "$$@" 2>/dev/null || echo "000 -"; }; \
-	B=$$(mktemp); trap 'trap "" HUP INT TERM; rm -f "$$B"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
+	B=$$(mktemp); E=; trap 'trap "" HUP INT TERM; rm -f "$$B" $${E:+"$$E"}' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
 	sha=$$(git rev-parse --short=7 HEAD) || sha=; \
-	pin=; if [ -n "$(SMOKE_ENV_FILE)" ] && [ -f "$(SMOKE_ENV_FILE)" ]; then pin=$$(sed -n 's/^[[:space:]]*TAG=//p' "$(SMOKE_ENV_FILE)" | tail -n 1 | tr -d "\"' \r"); fi; \
+	pin=; if [ -n "$(SMOKE_ENV_FILE)" ] && [ -f "$(SMOKE_ENV_FILE)" ]; then pin=$$(awk 'NR == 1 && index($$0, "\357\273\277") == 1 { $$0 = substr($$0, length("\357\273\277") + 1) } /^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*[=:]/ { v = $$0; sub(/^[[:space:]]*(export[[:space:]]+)?TAG[[:space:]]*[=:][[:space:]]*/, "", v); sub(/\r$$/, "", v); q = substr(v, 1, 1); if (q == "\"" || q == "\047") { v = substr(v, 2); i = index(v, q); if (i) v = substr(v, 1, i - 1) } else { sub(/[[:space:]]+#.*$$/, "", v); sub(/[[:space:]]+$$/, "", v) } p = v } END { print p }' "$(SMOKE_ENV_FILE)"); fi; \
 	want=$$sha; what="this commit"; img="$(SHA_IMAGE)"; \
 	if [ -n "$$pin" ] && { [ -z "$$sha" ] || case "$$pin" in sha-"$$sha"*) false;; *) true;; esac; }; then \
 	  img="$(IMAGE):$$pin"; what="the pinned TAG=$$pin"; want=; \
@@ -3497,15 +4094,48 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	  if [ "$${r%% *}" = 200 ] && [ -s "$$B" ] && ! grep -qi '<html' "$$B" && { [ -z "$$mime" ] || case "$$ctype" in *"$$mime"*) true;; *) false;; esac; }; then echo "PASS  static asset served ($(SMOKE_STATIC_PATH), $$ctype)"; \
 	  else echo "FAIL  $(SMOKE_STATIC_PATH): $$r: the proxy or image does not serve the built asset as $${mime:-a file} (a browser refuses a stylesheet or script with the wrong type)"; fail=1; fi; \
 	else echo "NOT RUN  static asset: SMOKE_STATIC_PATH is empty (only right for an app that serves no static files)"; fi; \
-	r=$$(probe -H "Host: smoke-forged.invalid" "$(SMOKE_URL)$(SMOKE_HEALTH_PATH)"); \
+	app400() { [ "$$1" = 400 ] && grep -qi 'invalid host header' "$$B"; }; \
+	r=$$(probe -H "Host: smoke-forged.invalid" "$(SMOKE_URL)$(SMOKE_HEALTH_PATH)"); front=; appseen=; \
 	case "$${r%% *}" in 2??|3??) echo "FAIL  a forged Host header was answered ($$r): the trusted-host defence is not on in the real stack. The app must refuse it: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\" (luxarch --emit trusted-host)"; fail=1;; \
 	  000) if [ "$$hcode" = 000 ]; then echo "FAIL  the forged-Host probe got no answer, and neither did $(SMOKE_HEALTH_PATH) with the real Host: nothing is answering at $(SMOKE_URL), so whether it refuses a forged Host is unknown"; fail=1; \
-	    else echo "PASS  forged Host refused (connection rejected)"; fi;; \
+	    else front="a closed connection"; fi;; \
 	  502|503|504) if [ "$$hcode" = 200 ]; then echo "FAIL  the forged-Host probe got $${r%% *} while $(SMOKE_HEALTH_PATH) answers 200 through the same URL: a proxy in front of the stack reported a refusal it could not pass on (a closed connection: nginx's 444) as $${r%% *}, or the stack failed this request. Either way no refusal was seen. Behind another proxy, refuse with an answer: the app's trusted-host check answers 400 through any proxy, so let the forged Host reach it, or have the catch-all server return 400, not 444. If it already returns 400, the front proxy likely sends the client's Host as its upstream TLS SNI and the catch-all's ssl_reject_handshake drops the handshake: pin the proxy's upstream SNI to the real name, or drop ssl_reject_handshake behind a front proxy. Keep SMOKE_URL on the public address: FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\""; \
 	    else echo "FAIL  the forged-Host probe got $${r%% *} from the proxy: the app did not answer, so whether it refuses a forged Host is unknown"; fi; fail=1;; \
 	  408|429) echo "FAIL  the forged-Host probe got $${r%% *} ($$r): a timeout or a rate limit answered, not a check of the Host, so whether it is refused is unknown"; fail=1;; \
-	  4??) echo "PASS  forged Host refused ($${r%% *})";; \
+	  4??) if app400 "$${r%% *}"; then echo "PASS  forged Host refused by the app (400 Invalid host header)"; appseen=url; else front="$${r%% *}"; fi;; \
 	  *) echo "FAIL  the forged-Host probe got $${r%% *} ($$r): a refusal is a 4xx, and an app that fails on a forged Host does not refuse it. The app must refuse it: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\""; fail=1;; esac; \
+	if [ -n "$$front" ]; then \
+	  portof() { pf_e=$$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$1" 2>/dev/null) || return 1; pf_x=$$2; \
+	    case "$$pf_x" in '$${'*'}') pf_x=$${pf_x#??}; pf_x=$${pf_x%?}; pf_n=$${pf_x%%[:-]*};; '$$'*) pf_x=$${pf_x#?}; pf_n=$$pf_x;; *) return 1;; esac; \
+	    case "$$pf_n" in ''|[0-9]*|*[!A-Za-z0-9_]*) return 1;; esac; \
+	    case "$$pf_x" in "$$pf_n") pf_m=; pf_d=;; "$$pf_n:-"*) pf_m=colon; pf_d=$${pf_x#"$$pf_n:-"};; "$$pf_n-"*) pf_m=dash; pf_d=$${pf_x#"$$pf_n-"};; *) return 1;; esac; \
+	    pf_s=; pf_v=; pf_l=$$(printf '%s\n' "$$pf_e" | grep -m 1 "^$$pf_n=") && { pf_s=1; pf_v=$${pf_l#*=}; }; \
+	    case "$$pf_m" in colon) [ -n "$$pf_v" ] || pf_v=$$pf_d;; dash) [ -n "$$pf_s" ] || pf_v=$$pf_d;; esac; \
+	    case "$$pf_v" in ''|*[!0-9]*) return 1;; esac; printf '%s\n' "$$pf_v"; }; \
+	  inprobe() { ht=$$(docker inspect -f '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Test}}{{end}}' "$$1" 2>/dev/null); u=$$(printf '%s\n' "$$ht" | grep -oE 'https?://(localhost|127\.0\.0\.1)(:[^/[:space:]\\"'"'"']*)?' | head -n 1); \
+	    if [ -z "$$u" ]; then cw=$$(printf '%s\n' "$$ht" | sed 's/","/ /g' | grep -oE 'healthcheck\.(py http|mjs) /[^[:space:]"\\]*( [0-9]+)?' | head -n 1); [ -n "$$cw" ] || return 2; \
+	      hp=$$(printf '%s\n' "$$cw" | awk '{ n = ($$1 ~ /py$$/) ? 4 : 3; if (NF >= n) print $$n }'); if [ -n "$$hp" ]; then u="http://127.0.0.1:$$hp"; else u='http://127.0.0.1:$${PORT:-8000}'; fi; fi; \
+	    pv=$${u#*://}; case "$$pv" in *:*) pv=$${pv#*:};; *) pv=;; esac; \
+	    case "$$pv" in '') case "$$u" in https*) port=443;; *) port=80;; esac;; *[!0-9]*) port=$$(portof "$$1" "$$pv") || return 5;; *) port=$$pv;; esac; \
+	    o=$$(docker exec "$$1" python3 -c 'import http.client as h,sys;P=[0];sys.excepthook=lambda t,e,b:sys.stdout.write(chr(10)+("000" if P[0] and issubclass(t,(h.RemoteDisconnected,ConnectionResetError,BrokenPipeError)) else "no answer, "+t.__name__)+chr(10));a=sys.argv;c=(h.HTTPSConnection(a[1],int(a[2]),timeout=10,context=__import__("ssl")._create_unverified_context()) if a[5]=="https" else h.HTTPConnection(a[1],int(a[2]),timeout=10));c.connect();P[0]=1;c.request("GET",a[3],headers={"Host":a[4]});r=c.getresponse();sys.stdout.write(r.read(300).decode("latin-1")+"\n"+str(r.status)+"\n")' 127.0.0.1 "$$port" "$$2" "$$3" "$${u%%:*}" 2>/dev/null); rc=$$?; \
+	    case "$$rc" in 126|127) o=$$(docker exec "$$1" curl -sk --max-time 10 -o - -w '\n%{http_code}\n' -H "Host: $$3" "$${u%%:*}://127.0.0.1:$$port$$2" 2>/dev/null); rc=$$?; case "$$rc" in 126|127) return 3;; 0) ;; 52|56) o=$$(printf '\n000');; *) o=$$(printf '\nno answer, curl exit %s' "$$rc");; esac;; esac; \
+	    printf '%s\n' "$$o" | sed '$$d' > "$$B"; code=$$(printf '%s\n' "$$o" | tail -n 1); case "$$code" in [0-9][0-9][0-9]) ;; *) return 4;; esac; }; \
+	  asked=0; for c in $(SMOKE_CONTAINERS); do \
+	    irc=0; inprobe "$$c" "$(SMOKE_HEALTH_PATH)" smoke-forged.invalid || irc=$$?; [ "$$irc" = 0 ] || { case "$$irc" in 3) echo "NOTE  $$c has neither python3 nor curl, so the forged Host cannot be sent from inside it";; 4) echo "NOTE  inside $$c the forged Host got no answer from the app ($${code:-nothing to read}: no connection, a timeout or an error), so the app was not asked there";; 5) echo "NOTE  $$c's HEALTHCHECK names its port as $$pv, which is not a number and not resolvable from the container's environment, so the forged Host was not sent from inside it";; esac; continue; }; asked=$$((asked + 1)); \
+	    case "$$code" in 000|4??) if [ "$$code" = 408 ] || [ "$$code" = 429 ]; then echo "FAIL  inside $$c the forged-Host probe got $$code: a timeout or a rate limit, not a check of the Host"; fail=1; \
+	        elif app400 "$$code"; then echo "PASS  forged Host refused by the app inside $$c (400 Invalid host header); through SMOKE_URL a proxy in front of the stack answered first ($$front)"; appseen="$$appseen $$c"; \
+	        else echo "PASS  forged Host refused inside $$c ($$code, the stack's own refusal: a 4xx, or 000 for a connection it opened and then closed); through SMOKE_URL a proxy in front of the stack answered first ($$front)"; fi;; \
+	      *) echo "FAIL  inside $$c a forged Host header was answered ($$code): the trusted-host defence is not on in the real stack; through SMOKE_URL only a proxy in front of it refused ($$front). The app must refuse it: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\" (luxarch --emit trusted-host)"; fail=1;; esac; \
+	  done; \
+	  [ "$$asked" -gt 0 ] || { echo "FAIL  the forged-Host probe got $$front through SMOKE_URL, which is not the app's refusal (400 Invalid host header): an edge or proxy in front of the stack that picks its server by Host answers a Host it does not serve itself, so the probe never reached the stack. List the stack's containers in SMOKE_CONTAINERS: the probe then asks from inside each whose HEALTHCHECK requests http://localhost:<port> or runs the emitted probe (luxarch --emit healthcheck), with its python3 or curl"; fail=1; }; \
+	fi; \
+	uh=$$(printf '%s\n' "$(SMOKE_URL)" | sed -e 's|^[A-Za-z][A-Za-z0-9+.-]*://||' -e 's|[/:?].*||'); \
+	for lh in localhost 127.0.0.1; do \
+	  if [ "$$appseen" = url ]; then [ "$$lh" != "$$uh" ] || continue; r=$$(probe -H "Host: $$lh" "$(SMOKE_URL)$(SMOKE_HEALTH_PATH)"); \
+	    if app400 "$${r%% *}"; then echo "PASS  Host: $$lh refused by the app"; else echo "FAIL  Host: $$lh was not refused by the app ($$r): a loopback name in the deployed ALLOWED_HOSTS lets any client send it (the container's own HEALTHCHECK needs none: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\")"; fail=1; fi; \
+	  else for c in $$appseen; do inprobe "$$c" /smoke-loopback-host "$$lh" || continue; \
+	    if app400 "$$code"; then echo "PASS  Host: $$lh refused by the app inside $$c"; else echo "FAIL  inside $$c, Host: $$lh was not refused by the app ($$code): a loopback name in the deployed ALLOWED_HOSTS lets any client send it (the container's own HEALTHCHECK needs none: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\")"; fail=1; fi; done; fi; \
+	done; \
 	if [ -n "$(SMOKE_AUTH_PATH)" ]; then \
 	  r=$$(probe "$(SMOKE_URL)$(SMOKE_AUTH_PATH)"); \
 	  case "$${r%% *}" in 401|403) echo "PASS  $(SMOKE_AUTH_PATH) refuses a request with no credentials ($${r%% *})";; \
@@ -3565,7 +4195,14 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	  mods="$$mods $$(printf '%s' "$${rel%.py}" | tr / .)"; done; fi; \
 	mods=$$(printf '%s\n' $$mods $(SMOKE_ENTRY_MODULES) | sort -u); \
 	if [ -n "$$mods" ]; then \
-	  envf=; [ -n "$(SMOKE_ENV_FILE)" ] && [ -f "$(SMOKE_ENV_FILE)" ] && envf="--env-file=$(SMOKE_ENV_FILE)"; \
+	  envf=; if [ -n "$(SMOKE_ENV_FILE)" ] && [ -f "$(SMOKE_ENV_FILE)" ]; then E=$$(umask 077; mktemp) || exit 1; envf="--env-file=$$E"; \
+	    awk 'function get(m) { return (m in ENVIRON) ? ENVIRON[m] : ((m in V) ? V[m] : "") } \
+	      function ex(v,   o, j, c, b, dep, m, op, d, set, val) { o = ""; while ((j = index(v, "$$")) > 0) { o = o substr(v, 1, j - 1); v = substr(v, j + 1); c = substr(v, 1, 1); if (c == "$$") { o = o "$$"; v = substr(v, 2); continue } if (c != "{") { if (match(v, /^[A-Za-z_][A-Za-z0-9_]*/)) { o = o get(substr(v, 1, RLENGTH)); v = substr(v, RLENGTH + 1) } else o = o "$$"; continue } dep = 0; for (b = 1; b <= length(v); b++) { c = substr(v, b, 1); if (c == "{") dep++; else if (c == "}" && !--dep) break } if (dep || !match(substr(v, 2), /^[A-Za-z_][A-Za-z0-9_]*/)) { o = o "$$"; continue } m = substr(v, 2, RLENGTH); op = substr(v, RLENGTH + 2, b - RLENGTH - 2); v = substr(v, b + 1); set = (m in ENVIRON) || (m in V); val = get(m); d = op; sub(/^:?[-+?]/, "", d); if ((op ~ /^:-/ && val == "") || (op ~ /^-/ && !set)) val = ex(d); else if (op ~ /^:\+/) val = (val != "") ? ex(d) : ""; else if (op ~ /^\+/) val = set ? ex(d) : ""; o = o val } return o v } \
+	      function es(v,   o, j, c) { o = ""; while ((j = index(v, "\\")) > 0) { o = o substr(v, 1, j - 1); c = substr(v, j + 1, 1); v = substr(v, j + 2); if (c == "n") c = "\n"; else if (c == "r") c = "\r"; else if (c == "t") c = "\t"; else if (c == "a") c = "\007"; else if (c == "b") c = "\010"; else if (c == "f") c = "\014"; else if (c == "v") c = "\013"; else if (c == "0") c = "\\"; else if (c == "$$") c = "$$$$"; else if (c != "\\" && c != "\"") c = "\\" c; o = o c } return o v } \
+	      function sq(s, q,   i, c, e) { Q = ""; e = 0; for (i = 1; i <= length(s); i++) { c = substr(s, i, 1); if (c == q && !e) return i; if (c == "\\" && !e) { e = 1; continue } if (e && c != q) Q = Q "\\"; e = 0; Q = Q c } return 0 } \
+	      function put(k, v) { V[k] = v; if (v ~ /[\n\r]/) printf "note  %s in SMOKE_ENV_FILE holds a line break, which a docker env file cannot carry: the entry-point imports run without it\n", k > "/dev/stderr"; else print k "=" v } \
+	      NR == 1 && index($$0, "\357\273\277") == 1 { $$0 = substr($$0, length("\357\273\277") + 1) } { sub(/\r$$/, "") } open != "" { buf = buf "\n" $$0; if (sq(buf, open)) { put(k, open == "\"" ? ex(es(Q)) : Q); open = "" } next } /^[[:space:]]*(#|$$)/ { next } \
+	      { line = $$0; sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line); e = match(line, /[=:]/); k = e ? substr(line, 1, e - 1) : line; sub(/[[:space:]]+$$/, "", k); if (k !~ /^[][A-Za-z0-9_.-]+$$/) { printf "note  line %d of SMOKE_ENV_FILE is no KEY=value, KEY: value or KEY line, so it is not converted: the entry-point imports run without it\n", NR > "/dev/stderr"; next } if (!e) { print k; next } v = substr(line, e + 1); sub(/^[[:space:]]+/, "", v); q = substr(v, 1, 1); if (q == "\047" || q == "\"") { buf = substr(v, 2); if (!sq(buf, q)) { open = q; next } put(k, q == "\"" ? ex(es(Q)) : Q) } else { j = index(v, " #"); if (j) v = substr(v, 1, j - 1); sub(/[[:space:]]+$$/, "", v); put(k, ex(v)) } } END { if (open != "") printf "note  %s in SMOKE_ENV_FILE opens a quote it never closes, so it is not converted, nor any line after it: the entry-point imports run without them\n", k > "/dev/stderr" }' "$(SMOKE_ENV_FILE)" > "$$E" || exit 1; fi; \
 	  if ! docker image inspect "$$img" >/dev/null 2>&1 && ! docker pull -q "$$img" >/dev/null 2>&1; then \
 	    echo "FAIL  entry points: $$img is neither built here nor pullable, so no module could be imported (deploy this commit first)"; fail=1; n=-1; \
 	  else for mod in $$mods; do \
@@ -3577,8 +4214,8 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	  done; fi; \
 	fi; \
 	[ "$$n" -ne 0 ] || echo "NOT RUN  entry points: no module under $(SMOKE_SCRIPTS_DIR) and no SMOKE_ENTRY_MODULES"; \
-	exit $$fail
-	@$(if $(value smoke_browser_block),$(MAKE) --no-print-directory smoke-browser,:)
+	[ "$$fail" = 0 ] || exit "$$fail"
+	@$(if $(value smoke_browser_block),$(if $(filter undefined,$(origin IB_AMBIENT_DOCKER_HOST)),,$(if $(IB_AMBIENT_DOCKER_HOST),DOCKER_HOST=$(call sq,$(IB_AMBIENT_DOCKER_HOST)),env -u DOCKER_HOST) )$(MAKE) --no-print-directory smoke-browser,:)
 
 # ── make test settings (luxarch --emit test-block, below). The suite runs against the compose
 # `test` profile: a throwaway Postgres and Redis (the services prod runs; repo.test_stack_parity),
@@ -3591,8 +4228,11 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
             -e ENVIRONMENT=test -e ALLOWED_HOSTS=test,localhost \
             -e DASHBOARD_SESSION_SECRET=test-only-test-only-test-only-test-only -e DASHBOARD_PASSWORD=test-only-dashboard-password \
             --env-file test-suite.env
+# One process: the rate-limit and HMAC-replay tests share one Redis and its keys, so the suite is not
+# worker-safe (on 5 xdist workers 32 of them failed, each seeing another worker's counts).
+TEST_WORKERS := 1
 
-# luxarch:test-block asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
+# luxarch:test-block asset v18 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
 # ── Test: THE suite, in the test image, against an isolated stack of real services ───────────────
 # Emitted by `luxarch --emit test-block`; paste below the build core (`luxarch --emit build-core`, v4:
 # it builds with the core's `img_*` helpers and TEST_IMAGE, and the repo's BUILD_ARGS, and quotes every
@@ -3610,6 +4250,21 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     one per run (`-p`), so parallel runs never collide, the suite cannot reach the dev database or
 #     cache at all (it is on another network), and teardown (`down --volumes --remove-orphans`)
 #     removes exactly this run's containers and data, pass or fail, never the dev stack.
+#   - NO INTERNET, NO HOST (v16, v17): the suite runs on a network of the run's own, `<project>-suite`,
+#     created `--internal` (no route out of the docker host) with the bridge's IPv4 address inhibited
+#     (`com.docker.network.bridge.inhibit_ipv4`), so the docker host has no address on it either: v16's
+#     `--internal` alone left the host on the gateway address, and a test reached every port the host
+#     listens on (measured: its sshd). Each container of the run's compose project joins it under its
+#     service name, so the suite reaches its services, and only them: a test that loads a page cannot
+#     call a real third-party API, and its result never depends on one. v15 ran the suite on the
+#     compose project's network, which had egress, and a suite with no services on docker's default
+#     bridge, which had it too. There is no egress opt-in yet: a suite that needs the internet fails.
+#     The FAIL line gives the suite's exit code and notes the network has no internet, as where the
+#     suite ran, never as the cause of every failure. TEST_ENV is the suite's environment and nothing else: `-e NAME=value`,
+#     `--env NAME=value` and `--env-file <file>` (or their `=` forms); any other word is refused,
+#     since a docker option could join another network or reach the host. A bare `-e NAME` (which
+#     copies NAME from the caller's environment) is refused, and so is an `--env-file` holding a
+#     `$`, or outside the checkout: the suite gets only values this repository holds.
 #   - READINESS from each service's own compose healthcheck (`up --wait`), not a sleep or a loop:
 #     the service declares when it is ready. For Postgres, probe over TCP with the real role
 #     (`pg_isready -h 127.0.0.1 -U <user> -d <db>`); over the socket it answers while initdb's
@@ -3649,7 +4304,8 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     docker step runs in the background while the shell waits on it, so the trap runs at once: it
 #     records the signal, sends SIGTERM to the step's whole process tree, and the run exits 130
 #     (INT) or 143 (TERM) with no later suite started; a SIGTERM sent to make alone reaches the suite
-#     the same way. A suite that exits 128+ by itself is a failed suite, not a stopped run. A shell
+#     the same way. A suite that exits 128+ by itself is a failed suite, not a stopped run, and its
+#     FAIL line names the signal that killed it (v17: exit 137 is a SIGKILL, often out of memory). A shell
 #     started with SIGINT ignored (`make test &` from a script, `nohup`) cannot see a Ctrl-C at all:
 #     stop such a run with SIGTERM.
 #   - LEFTOVERS: every image and container a run makes is labelled `luxarch.test-block=1` with its
@@ -3671,13 +4327,40 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     733: the image's non-root user, whatever its uid, can open the config by name and write its
 #     coverage data, and nothing more. Measured: the container reaches a bind mount without the host
 #     path above it, and a narrower out dir (711, 730, 755) fails coverage's write.
-#   - COVERAGE with coverage.py itself, not pytest-cov: `coverage run --branch` under the sysmon
-#     core (fast branch coverage on Python 3.14), then `coverage report --precision=2` and
+#   - COVERAGE with coverage.py itself, not pytest-cov: `coverage run --branch --parallel-mode` under
+#     the sysmon core (fast branch coverage on Python 3.14), the repo's own coverage config read as
+#     coverage reads it. On workers (v17) the block's plugin `luxarch_cov_worker` (written into the
+#     run's cfg/py/, loaded with `-p`) starts coverage.py in each worker as pytest imports it, before any
+#     conftest, with the same settings; each process writes a data file of its own, and `coverage
+#     combine` makes them one figure for the whole run. Then `coverage report --precision=2` and
 #     `coverage json` judged by `luxlint --coverage-ratchet` against the floor, `[test].coverage_min`
 #     (it only ratchets up). v3 reports two decimals and feeds the json's exact totals: at coverage's
 #     default of none, a true 89.5-89.99% printed as `90%` and passed a floor of 90, and any printed
 #     figure can round up onto it. A listed suite's floor file must set `coverage_min` (a ratchet
 #     that runs OFF fails that suite). `coverage` belongs in the dev dependency group.
+#   - WORKERS (v17): the main run is spread over pytest-xdist workers, as many as the suite container's
+#     own caps allow: its CPUs (the cgroup's CPU quota when it has one, `HEAVY_CPUS`; never the host's
+#     core count, which `-n auto` reads), and one worker per 800 MiB of its memory cap (`HEAVY_MEMORY`;
+#     a worker the cap's OOM killer takes fails its test). It prints the count and what set it. The
+#     test-db-bound block gives each worker a database of its own (`<db>_gw0`, ...). The migration
+#     tests' run stays one process. `TEST_WORKERS` (`<suite>_TEST_WORKERS`) is `auto` or the most
+#     workers: `TEST_WORKERS := 1` runs a suite that is not worker-safe in one process. pytest-xdist
+#     belongs in the dev dependency group beside coverage: a run on workers without it fails, saying
+#     so. Worker options in PYTEST_ARGS (`-n auto`, `--numprocesses`,
+#     `--maxprocesses`) are the block's: they are dropped, saying so, and PYTEST_ARGS holding nothing
+#     else is the whole suite (`make test PYTEST_ARGS='-n auto'` judges the floor and runs the
+#     migration tests).
+#   - ONE LEG'S MEMORY (v17): as one leg of a gate (guard-run's FLEET_HEAVY_LEG, v14) every container
+#     the leg runs at once fits in the leg's cap. The test services (TEST_SERVICES and each service
+#     compose starts for them) share half of it, evenly, with no flat ceiling (a suite's database
+#     grows with the suite): they are created first
+#     (`compose create`), each capped with `docker update` (memory and swap) before it starts, and a
+#     service whose own `mem_limit` is smaller keeps it. The suite container and the ratchet's luxlint
+#     run get the rest; the `--emit-config pytest` run, alone, the whole cap. The caps go on the created
+#     containers, not in a compose override file: `-f` switches off compose's own file lookup
+#     (`compose.override.yaml`, a parent directory's file), so the stack would read other files.
+#     Outside a gate (a plain `make test`) the suite and both luxlint runs run at HEAVY_MEMORY and the
+#     services at their own compose settings.
 #   - TEST_ENV is words, each passed to docker as it is (v3, quoted with `sqw`): a word that holds a
 #     quote, a `$`, a backslash or a backtick no longer means what v2's shell made of it (`-e X="quoted"` now sets X to
 #     `"quoted"` with the quotes, `-e H=$$HOME` sets H to `$HOME`, not the host's home, and
@@ -3710,7 +4393,7 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     block's included, is loaded; its own conftest.py builds and drops its databases. The
 #     test-db-bound plugin's identity check still runs there (above). A one-off
 #     PYTEST_ARGS narrows the main run only: a path in it would otherwise run outside the block. Coverage
-#     appends both runs, and `make test` fails when either fails. Layout: `luxarch --playbook
+#     combines both runs, and `make test` fails when either fails. Layout: `luxarch --playbook
 #     test-isolation`, "Migration tests".
 #   - A NARROWED RUN, `make test-fast PYTEST_ARGS='tests/test_orders.py -k refund'` (v6), is `make test`
 #     with the same isolation (its own image tag, compose project, labels and reaping, so concurrent
@@ -3720,9 +4403,19 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     the goals make sets from its own command line (MAKECMDGOALS at origin `default`), inline, with
 #     no variable of its own: a makefile, environment, target- or pattern-specific value, or a
 #     MAKEOVERRIDES word handed to a sub-make keeps the ratchet on, and `make test test-fast` runs it.
+#   - ONE TEST FILE, `make test-one FILES='tests/test_adversarial_x.py [more]'` (v17), is that narrowed
+#     run with exactly those pytest files or node ids (`tests/test_x.py::test_y`) as its arguments,
+#     and any one-off PYTEST_ARGS after them: the suite's test image, the same network, services,
+#     overlay, caps and isolation, a compose project of its own, no coverage verdict and no migration
+#     tests' run. It is how an adversarial attacker runs the test it wrote: the block builds the image
+#     and the stack, so the attacker builds no image, writes no harness and reads no compose file. It
+#     refuses (exit 2), before anything runs, an empty FILES, and a word that is an option, absolute,
+#     holds `..`, a symlink or a character outside `A-Za-z0-9._/:[]-`, or is not a file or directory
+#     of this checkout (read from the suite's TEST_WORKDIR, symlinks resolved). With TEST_SUITES it
+#     runs one suite, `SUITE=<name>` (default the first), and refuses a name the list does not hold.
 #   - A HEAVY-JOB SLOT (v12): `make test` holds one of the machine's HEAVY_SLOTS (the guard-run
 #     block's `guard_slot`, v4) for the whole run, and waits, saying so, while they are all taken. A
-#     narrowed `make test-fast PYTEST_ARGS=<…>` takes none; inside `make check`, which holds one, the
+#     narrowed `make test-fast PYTEST_ARGS=<…>` or `make test-one FILES=<…>` takes none; inside `make check`, which holds one, the
 #     suite runs in the gate's slot. Any PYTEST_ARGS that is not blank counts as
 #     narrowing (`PYTEST_ARGS=tests/` too); a blank one takes a slot.
 #   - THE [shared] OVERLAY (v7). A repo declaring `[shared]` keeps 0-byte placeholders in each app
@@ -3772,8 +4465,8 @@ TEST_FLOOR ?= .luxlint.toml
 # suite, set by the TEST_* settings above. Each name is an image's settings name, as in the image
 # block's IMAGES: its test image is the `test` stage of `<name>_DOCKERFILE` in `<name>_BUILD_CONTEXT`,
 # tagged from `<name>_IMAGE_NAME`. A suite's own settings are `<name>_TEST_SERVICES`, `_TEST_ENV`,
-# `_TEST_WORKDIR`, `_TEST_COV`, `_TEST_FLOOR`, `_TEST_MIGRATIONS`, `_TEST_MOUNTS` and
-# `_TEST_OVERLAY_COV`; one it leaves unset is the TEST_* value. Every
+# `_TEST_WORKDIR`, `_TEST_COV`, `_TEST_FLOOR`, `_TEST_MIGRATIONS`, `_TEST_MOUNTS`,
+# `_TEST_OVERLAY_COV`, `_TEST_WORKERS`; one it leaves unset is the TEST_* value. Every
 # suite has a floor of its own: the run refuses two that name the same file. For example
 #   TEST_SUITES          := backend agent
 #   backend_TEST_WORKDIR := apps/backend
@@ -3791,6 +4484,15 @@ TEST_MOUNTS ?=
 # Setting: 1 on the ONE suite whose ratchet measures the overlay (it holds the shared tests); every
 # other suite leaves its overlay out of its coverage --------------------------------------------
 TEST_OVERLAY_COV ?=
+# Setting: how many pytest-xdist workers the main run may use (v17): `auto`, as many as the suite
+# container's CPU and memory caps allow, or a whole number, the most; 1: one process, for a suite
+# that is not worker-safe ------------------------------------------------------------------------
+TEST_WORKERS ?= auto
+# The date the test image's build passes as `--build-arg OS_UPGRADE_DATE` (v17), the image block's:
+# today's UTC date, so a stage that declares `ARG OS_UPGRADE_DATE` above its `apt-get upgrade`
+# (repo.os_packages_refreshed) is tested on the OS packages the day's release ships, not on a
+# cached layer from the day the layer was first built. Defined by the image block when it is above.
+OS_UPGRADE_DATE ?= $(shell date -u +%Y-%m-%d)
 # Setting: NONE. For a one-off run only, on the command line: `make test-fast PYTEST_ARGS='-k orders'`.
 # A committed value narrows THE suite for everyone (`repo.test_block_wired` reds one). The ratchet
 # judges the whole floor, so a narrowed `make test` measures only what it touched and fails it:
@@ -3808,7 +4510,8 @@ export PYTEST_ARGS
 # (`-`: the first image, or the one image). Every value the recipe splices goes through the image
 # block's `sq`/`sqw` (v17), so a value is one shell word and never runs as a command. A floor is
 # compared as the file it is (`realpath`), so two names of one file are one floor.
-test_suites = $(or $(strip $(TEST_SUITES)),-)
+test_suites = $(or $(if $(filter default,$(origin MAKECMDGOALS)),$(if $(filter test,$(MAKECMDGOALS)),,$(if $(filter test-one,$(MAKECMDGOALS)),$(test_one_suite)))),$(strip $(TEST_SUITES)),-)
+test_one_suite = $(if $(strip $(TEST_SUITES)),$(or $(strip $(SUITE)),$(firstword $(TEST_SUITES))),-)
 test_suite_var = $(if $(filter -,$(1)),TEST_$(2),$(if $(filter undefined,$(origin $(1)_TEST_$(2))),TEST_$(2),$(1)_TEST_$(2)))
 test_suite = $($(call test_suite_var,$(1),$(2)))
 test_suite_image = $(if $(filter -,$(1)),$(IMAGE_PRIMARY),$(1))
@@ -3821,7 +4524,9 @@ test_suite_floors = $(foreach s,$(test_suites),$(or $(realpath $(call test_suite
 test_suite_mount_srcs = $(sort $(foreach w,$(filter-out -v,$(call test_suite,$(1),MOUNTS)),$(foreach h,$(firstword $(subst :, ,$(w))),$(or $(realpath $(h)),$(abspath $(h))))))
 test_overlay_measured = $(foreach s,$(test_suites),$(if $(filter 1,$(call test_suite,$(s),OVERLAY_COV)),$(call test_suite_mount_srcs,$(s))))
 test_overlay_unmeasured = $(filter-out $(test_overlay_measured),$(foreach s,$(test_suites),$(if $(filter 1,$(call test_suite,$(s),OVERLAY_COV)),,$(call test_suite_mount_srcs,$(s)))))
-test_suites_narrowed = $(or $(filter test-fast,$(MAKECMDGOALS)),$(filter command line environment override,$(origin TEST_SUITES)))
+test_suites_narrowed = $(or $(filter test-fast test-one,$(MAKECMDGOALS)),$(filter command line environment override,$(origin TEST_SUITES)))
+# As one leg of a gate (v17), the leg's cap in MiB (guard-run's FLEET_HEAVY_LEG); empty outside a gate.
+test_leg_mib = $(if $(and $(value guard_leg_env),$(value guard_caps_at)),$(guard_leg_env))
 
 # LEFTOVERS. Every image and container a run makes is labelled `luxarch.test-block=1`, with its run
 # token, its shell's PID and PID namespace, this host's machine id (/etc/machine-id; IOPlatformUUID
@@ -3881,7 +4586,19 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	co=$(call sq,$(CURDIR)); ns=$$(readlink /proc/self/ns/pid 2>/dev/null || echo none); host=$$(hostname); \
 	machine=$$(cat /etc/machine-id 2>/dev/null); [ -n "$$machine" ] || machine=$$(ioreg -rd1 -c IOPlatformExpertDevice 2>/dev/null | sed -n 's/.*"IOPlatformUUID" = "\([^"]*\)".*/\1/p'); [ -n "$$machine" ] || machine=$$host; \
 	boot=$$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || sysctl -n kern.bootsessionuuid 2>/dev/null || echo "$$machine"); \
-	$(if $(value guard_slot),,$(error REFUSING: the suite holds a heavy-job slot from the guard-run block (v4), which this makefile does not define: paste luxarch --emit guard-run above it))$(if $(value guard_caps),,$(error REFUSING: the suite runs under the guard-run block's memory and CPU caps (v6), which this makefile does not define: re-emit luxarch --emit guard-run above it))if [ -n $(call sq,$(if $(filter default,$(origin MAKECMDGOALS)),$(if $(filter test,$(MAKECMDGOALS)),,$(if $(filter test-fast,$(MAKECMDGOALS)),1)))) ] && case "$${PYTEST_ARGS:-}" in (*[![:space:]]*) true;; (*) false;; esac; then :; else $(guard_slot); fi; \
+	one=$(call sq,$(if $(filter default,$(origin MAKECMDGOALS)),$(if $(filter test,$(MAKECMDGOALS)),,$(filter test-one,$(MAKECMDGOALS))))); \
+	if [ -n "$$one" ]; then suites=$(call sq,$(strip $(TEST_SUITES))); suite=$(call sq,$(strip $(SUITE))); \
+	  if [ -z "$$suites" ]; then [ -z "$$suite" ] || { printf 'REFUSING: SUITE is %s, and this repo runs one suite (TEST_SUITES is empty): make test-one FILES=<test files>, with no SUITE\n' "$$suite"; exit 2; }; \
+	  else [ -z "$$suite" ] || case " $$suites " in (*" $$suite "*) ;; (*) suite=" ";; esac; case "$$suite" in (*[[:space:]]*) printf 'REFUSING: SUITE is %s: name one suite of TEST_SUITES (%s); empty runs the first\n' $(call sq,$(SUITE)) "$$suites"; exit 2;; esac; fi; \
+	  files=$(call sq,$(strip $(FILES))); top=$$(CDPATH= cd -P -- $(call sq,$(CURDIR)) && pwd -P) || exit 2; wdir=$(call sq,$(CURDIR)/$(call test_suite,$(firstword $(test_suites)),WORKDIR)); \
+	  [ -n "$$files" ] || { echo "REFUSING: make test-one runs only the test files FILES names, and FILES is empty: make test-one FILES='tests/test_x.py [more]'"; exit 2; }; \
+	  for f in $$files; do t=$${f%%::*}; bad=; case "$$f" in (-*|/*|*[!]A-Za-z0-9._/:[-]*) bad=1;; esac; case "/$$t/" in (*/../*|*/./*) bad=1;; esac; \
+	    if [ -z "$$bad" ]; then if [ -e "$$wdir/$$t" ] && [ ! -L "$$wdir/$$t" ]; then d=$$wdir/$$t; [ -d "$$d" ] || d=$$(dirname -- "$$d"); d=$$(CDPATH= cd -P -- "$$d" 2>/dev/null && pwd -P) || d=; case "$$d/" in ("$$top"/*) ;; (*) bad=1;; esac; else bad=1; fi; fi; \
+	    [ -z "$$bad" ] || { printf 'REFUSING: FILES holds %s: each is a test file or directory of this checkout, from the suite'"'"'s directory (%s), or its node id (tests/test_x.py::test_y), with no option, no .. and no symlink\n' "$$f" $(call sq,$(call test_suite,$(firstword $(test_suites)),WORKDIR)); exit 2; }; done; \
+	  PYTEST_ARGS="$$files$${PYTEST_ARGS:+ $$PYTEST_ARGS}"; export PYTEST_ARGS; fi; \
+	ow=; nw=; set -- $${PYTEST_ARGS:-}; while [ $$# -gt 0 ]; do case "$$1" in (-n|--numprocesses|--maxprocesses) ow="$$ow $$1 $${2:-}"; shift; [ $$# -eq 0 ] || shift;; (-n?*|--numprocesses=*|--maxprocesses=*) ow="$$ow $$1"; shift;; (*) nw=1; shift;; esac; done; \
+	[ -z "$$ow" ] || { if [ -n "$$nw" ]; then printf 'PYTEST_ARGS:%s sets workers, which the block sizes itself from the suite container'"'"'s caps (TEST_WORKERS): not used\n' "$$ow"; else printf 'PYTEST_ARGS:%s sets workers only, which the block sizes itself from the suite container'"'"'s caps (TEST_WORKERS): not used, and this is the whole suite\n' "$$ow"; PYTEST_ARGS=; fi; }; \
+	$(if $(value guard_slot),,$(error REFUSING: the suite holds a heavy-job slot from the guard-run block (v4), which this makefile does not define: paste luxarch --emit guard-run above it))$(if $(value guard_caps),,$(error REFUSING: the suite runs under the guard-run block's memory and CPU caps (v6), which this makefile does not define: re-emit luxarch --emit guard-run above it))if [ -n $(call sq,$(if $(filter default,$(origin MAKECMDGOALS)),$(if $(filter test,$(MAKECMDGOALS)),,$(if $(filter test-fast test-one,$(MAKECMDGOALS)),1)))) ] && case "$${PYTEST_ARGS:-}" in (*[![:space:]]*) true;; (*) false;; esac; then :; else $(guard_slot); fi; \
 	D=$$(mktemp -d "$${TMPDIR:-/tmp}/luxarch-test.XXXXXXXXXXXX") || { echo "REFUSING: could not make this run's directory"; exit 2; }; \
 	tok=$$(basename "$$D" | sed 's/^luxarch-test\.//' | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9'); \
 	[ $${#tok} -ge 8 ] || { echo "REFUSING: could not make a unique name for this run"; rm -rf "$$D"; exit 2; }; \
@@ -3892,7 +4609,7 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	[ -n $(call sq,$(strip $(test_suites_narrowed))) ] || [ -z $(call sq,$(strip $(test_overlay_unmeasured))) ] || { printf 'REFUSING: no suite measures the overlay %s, and every suite mounting it leaves it out of its coverage: set <suite>_TEST_OVERLAY_COV := 1 on the suite holding its tests\n' $(call sq,$(strip $(test_overlay_unmeasured))); rm -rf "$$D"; exit 2; }; \
 	[ $(words $(test_overlay_measured)) = $(words $(sort $(test_overlay_measured))) ] || { printf 'REFUSING: two suites measure one overlay (%s): it counts in one ratchet, so set <suite>_TEST_OVERLAY_COV := 1 on one suite only\n' $(call sq,$(strip $(test_overlay_measured))); rm -rf "$$D"; exit 2; }; \
 	case "$${PYTEST_ARGS:-}" in (*noconftest*|*confcutdir*|*luxarch_test_db*|@*|*[[:space:]=]@*) printf 'REFUSING: PYTEST_ARGS is %s: --noconftest, --confcutdir, a @file of arguments or a luxarch_test_db plugin name runs the suite without the test-db-bound block'"'"'s conftest or plugin, which judge where it connects\n' "$$PYTEST_ARGS"; rm -rf "$$D"; exit 2;; esac; \
-	stop="$$D/stop"; kid=; insuite=; fast=$(if $(filter default,$(origin MAKECMDGOALS)),$(if $(filter test,$(MAKECMDGOALS)),,$(if $(filter test-fast,$(MAKECMDGOALS)),1))); \
+	stop="$$D/stop"; kid=; insuite=; fast=$(if $(filter default,$(origin MAKECMDGOALS)),$(if $(filter test,$(MAKECMDGOALS)),,$(if $(filter test-fast test-one,$(MAKECMDGOALS)),1))); \
 	kids() { p=$$1; if command -v pgrep >/dev/null 2>&1; then pgrep -P "$$p"; else set +f; for f in /proc/[0-9]*/stat; do read -r l < "$$f" 2>/dev/null || continue; set -- $${l##*)}; [ "$${2:-}" = "$$p" ] && { c=$${f#/proc/}; echo "$${c%/stat}"; }; done; set -f; fi; }; \
 	tree() { for c in $$(kids "$$1"); do tree "$$c"; done; kill -TERM "$$1" 2>/dev/null; }; \
 	trap 'trap "" HUP INT TERM; rm -rf "$$D"' EXIT; \
@@ -3904,15 +4621,18 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	lab="--label luxarch.test-block=1 --label luxarch.test-block.run=$$tok --label luxarch.test-block.pid=$$$$ --label luxarch.test-block.pidns=$$ns --label luxarch.test-block.boot=$$boot --label luxarch.test-block.machine=$$machine --label luxarch.test-block.host=$$host"; \
 	run=t$$(printf '%s' $(call sq,$(notdir $(CURDIR))) | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')-test-$$tok; \
 	mkdir "$$D/cfg" && chmod 711 "$$D/cfg" || exit 2; \
-	bg docker run --rm --init $$lab --label "luxarch.test-block.checkout=$$co" -v $(call sq,$(CURDIR)):/repo $(call sq,$(LUXLINT)) --emit-config pytest > "$$D/cfg/pytest.ini" || exit 2; \
-	chmod 644 "$$D/cfg/pytest.ini"; failed=; \
+	bg docker run --rm --init $(guard_caps) $$lab --label "luxarch.test-block.checkout=$$co" -v $(call sq,$(CURDIR)):/repo $(call sq,$(LUXLINT)) --emit-config pytest > "$$D/cfg/pytest.ini" || exit 2; \
+	chmod 644 "$$D/cfg/pytest.ini"; mkdir "$$D/cfg/py" && chmod 755 "$$D/cfg/py" || exit 2; failed=; \
+	printf '%s\n' '"""The test block (v17): how many pytest-xdist workers the caps of this container allow, as pytest words."""' 'import os' 'import sys' 'from importlib.util import find_spec' '' '' 'def _words(path):' '    try:' '        with open(path, encoding="ascii") as f:' '            return f.read().split()' '    except OSError:' '        return []' '' '' 'def _workers(want):' '    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1' '    why = [f"{n} CPUs"]' '    q = _words("/sys/fs/cgroup/cpu.max") or _words("/sys/fs/cgroup/cpu/cpu.cfs_quota_us") + _words("/sys/fs/cgroup/cpu/cpu.cfs_period_us")' '    if len(q) == 2 and q[0].isdigit() and q[1].isdigit() and int(q[1]) > 0:' '        c = max(-(-int(q[0]) // int(q[1])), 1)' '        why.append(f"a CPU quota of {c}")' '        n = min(n, c)' '    m = _words("/sys/fs/cgroup/memory.max") or _words("/sys/fs/cgroup/memory/memory.limit_in_bytes")' '    if m and m[0].isdigit() and int(m[0]) < 1 << 60:' '        k = max(int(m[0]) // 838860800, 1)' '        why.append(f"a memory cap for {k} at 800 MiB each")' '        n = min(n, k)' '    if want != "auto":' '        why.append(f"TEST_WORKERS {want}")' '        n = min(n, int(want))' '    return max(n, 1), ", ".join(why)' '' '' 'def main():' '    n, why = _workers(os.environ.get("LUXARCH_TEST_WORKERS", "auto"))' '    xdist = find_spec("xdist") is not None' '    if n > 1 and not xdist:' '        print(f"FAIL  the suite runs on {n} pytest-xdist workers ({why}), and the test image has no pytest-xdist: add it to the dev dependency group, or set TEST_WORKERS := 1 for a suite that is not worker-safe", file=sys.stderr)' '        return 4' '    many = "s" if n > 1 else ""' '    print(f"suite: {n} worker{many} ({why})", file=sys.stderr)' '    print(f"-n {n} -p luxarch_cov_worker" if n > 1 else "-n 0" if xdist else "")' '    return 0' '' '' 'if __name__ == "__main__":' '    sys.exit(main())' > "$$D/cfg/luxarch_workers.py" && chmod 644 "$$D/cfg/luxarch_workers.py" || exit 2; \
+	printf '%s\n' '"""The test block (v17): coverage.py in each pytest-xdist worker, from its first import, as coverage run measures the controller."""' 'import os' '' 'import coverage' 'import pytest' '' '_cov = None' 'if os.environ.get("PYTEST_XDIST_WORKER") and coverage.Coverage.current() is None:' '    _omit = [w for w in os.environ.get("LUXARCH_TEST_OMIT", "").split(",") if w]' '    _cov = coverage.Coverage(branch=True, source=os.environ["LUXARCH_TEST_COV"].split(","), omit=_omit or None, data_suffix=True)' '    _cov.start()' '' '' '@pytest.hookimpl(trylast=True)' 'def pytest_unconfigure(config):' '    if _cov is not None:' '        _cov.stop()' '        _cov.save()' > "$$D/cfg/py/luxarch_cov_worker.py" && chmod 644 "$$D/cfg/py/luxarch_cov_worker.py" || exit 2; \
 	$(foreach s,$(test_suites),insuite=1; ( \
 	  p="$$run"$(if $(filter -,$(s)),,-$$(printf '%s' $(call sq,$(s)) | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')); out="$$D/$$p"; \
 	  img=$(call sq,$(call img_test,$(call test_suite_image,$(s))))-"$$tok"; \
 	  dc() { $(call sqw,$(TEST_COMPOSE)) -p "$$p" --env-file $(call sq,$(or $(TEST_ENV_FILE),/dev/null)) --profile $(call sq,$(TEST_PROFILE)) "$$@"; }; \
-	  trap 'trap "" HUP INT TERM; ok=; for t in 1 2 3; do ( trap - HUP INT TERM; dc down --volumes --remove-orphans ) >/dev/null 2>&1; [ -z "$$(trap - HUP INT TERM; docker network ls -q --filter "label=com.docker.compose.project=$$p"; docker volume ls -q --filter "label=com.docker.compose.project=$$p")" ] && { ok=1; break; }; done; if [ -n "$$ok" ]; then ( trap - HUP INT TERM; exec docker rmi -f "$$img" ) >/dev/null 2>&1; else printf "FAIL  the test stack %s did not come down (its networks or volumes remain): make test-reap removes it once they are free\n" "$$p"; exit 1; fi' EXIT; \
+	  trap 'trap "" HUP INT TERM; ok=; for t in 1 2 3; do ( trap - HUP INT TERM; dc down --volumes --remove-orphans ) >/dev/null 2>&1; ( trap - HUP INT TERM; exec docker network rm "$$p-suite" ) >/dev/null 2>&1; [ -z "$$(trap - HUP INT TERM; docker network ls -q --filter "label=com.docker.compose.project=$$p"; docker volume ls -q --filter "label=com.docker.compose.project=$$p")" ] && { ok=1; break; }; done; if [ -n "$$ok" ]; then ( trap - HUP INT TERM; exec docker rmi -f "$$img" ) >/dev/null 2>&1; else printf "FAIL  the test stack %s did not come down (its networks or volumes remain): make test-reap removes it once they are free\n" "$$p"; exit 1; fi' EXIT; \
 	  trap '[ -z "$$kid" ] || tree "$$kid"' TERM; \
 	  mkdir "$$out" && chmod 733 "$$out" || exit 2; \
+	  wk=$(call sq,$(strip $(call test_suite,$(s),WORKERS))); case "$$wk" in (auto) ;; (''|0*|*[!0-9]*) printf 'REFUSING: %s is %s: auto (as many pytest-xdist workers as the suite container'"'"'s CPU and memory caps allow) or the most workers, a whole number from 1 (1: one process, for a suite that is not worker-safe)\n' $(call sq,$(call test_suite_var,$(s),WORKERS)) "$$wk"; exit 2;; esac; \
 	  mig=$(call sq,$(call test_suite,$(s),MIGRATIONS)); mig=$${mig%/}; \
 	  if [ -n "$$mig" ]; then case "/$$mig/" in (//*|*/../*|*/./*) mig=;; esac; case "$$mig" in (migrations|*/migrations) ;; (*) mig=;; esac; \
 	    [ -n "$$mig" ] && [ -d $(call sq,$(CURDIR)/$(call test_suite,$(s),WORKDIR))/"$$mig" ] \
@@ -3939,9 +4659,28 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	    [ -z "$$nopkg" ] || { printf 'REFUSING: %s measures its overlay, and coverage walks a package only through directories holding an __init__.py, so it would never report the code under%s: give each one an __init__.py\n' $(call sq,$(call test_suite_var,$(s),OVERLAY_COV)) "$$nopkg"; exit 2; }; fi; \
 	    mnt="$$mnt -v $$src:$$dst$${opt:+:$$opt}"; [ -n "$$own" ] || omit="$$omit,$$dst,$$dst/*"; shift 2; done; omit=$${omit#,}; \
 	  $(if $(filter -,$(s)),,printf '── suite %s (%s)\n' $(call sq,$(s)) $(call sq,$(call test_suite,$(s),WORKDIR));) \
-	  bg docker build --load --target test $$lab --label "luxarch.test-block.checkout=$$co" --label "luxarch.test-block.project=$$p" $(call sqw,$(BUILD_ARGS)) -f $(call sq,$(call img_dockerfile,$(call test_suite_image,$(s)))) -t "$$img" $(call sq,$(call img_context,$(call test_suite_image,$(s)))) >/dev/null \
+	  bg docker build --load --target test $$lab --label "luxarch.test-block.checkout=$$co" --label "luxarch.test-block.project=$$p" $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,$(call test_suite_image,$(s)))) -t "$$img" $(call sq,$(call img_context,$(call test_suite_image,$(s)))) >/dev/null \
 	    || { printf 'FAIL  the test image did not build: the test stage of %s\n' $(call sq,$(call img_dockerfile,$(call test_suite_image,$(s)))); exit 1; }; \
-	  net=; if [ -n $(call sq,$(strip $(call test_suite,$(s),SERVICES))) ]; then \
+	  nx=; for w in $(call sqw,$(call test_suite,$(s),ENV)); do v=; if [ -n "$$nx" ]; then v=$$w; else case "$$w" in (-e|--env|--env-file) nx=$$w; continue;; (--env-file=*) nx=--env-file; v=$${w#*=};; (--env=*) nx=--env; v=$${w#*=};; (-e?*) nx=-e; v=$${w#-e};; \
+	    (*) printf 'REFUSING: %s holds %s: TEST_ENV is the suite'"'"'s environment and nothing else: -e NAME=value and --env-file <file> (or their = forms). Any other docker option could join another network or reach the host and undo the suite'"'"'s isolation\n' $(call sq,$(call test_suite_var,$(s),ENV)) "$$w"; exit 2;; esac; fi; \
+	    if [ "$$nx" = --env-file ]; then case "$$v" in (/*|..|../*|*/..|*/../*|*'$$'*) bad=1;; (*) bad=; d=$$(CDPATH= cd -P -- "$$(dirname -- "$$v")" 2>/dev/null && pwd -P) || d=; case "$$d/" in ("$$(pwd -P)"/*) ;; (*) bad=1;; esac; [ ! -L "$$v" ] || bad=1;; esac; \
+	      [ -z "$$bad" ] || { printf 'REFUSING: %s hands the suite --env-file %s: the file must be in this checkout, named without a $$: the suite gets only values this repository holds\n' $(call sq,$(call test_suite_var,$(s),ENV)) "$$v"; exit 2; }; \
+	    else case "$$v" in (*=*) ;; (*) printf 'REFUSING: %s holds %s %s with no =: a bare name copies that variable from the caller'"'"'s environment into the suite; write -e NAME=value\n' $(call sq,$(call test_suite_var,$(s),ENV)) "$$nx" "$$v"; exit 2;; esac; fi; nx=; done; \
+	  [ -z "$$nx" ] || { printf 'REFUSING: %s ends with an option and no value\n' $(call sq,$(call test_suite_var,$(s),ENV)); exit 2; }; \
+	  bg docker network create --internal -o com.docker.network.bridge.inhibit_ipv4=true $$lab --label "luxarch.test-block.checkout=$$co" --label "com.docker.compose.project=$$p" "$$p-suite" >/dev/null \
+	    || { printf 'FAIL  could not create the suite network %s\n' "$$p-suite"; exit 1; }; \
+	  leg=$(call sq,$(test_leg_mib)); smib=$$leg; \
+	  if [ -n $(call sq,$(strip $(call test_suite,$(s),SERVICES))) ]; then \
+	    if [ -n "$$leg" ]; then \
+	      bg dc create $(call sqw,$(call test_suite,$(s),SERVICES)) >/dev/null \
+	        || { printf 'FAIL  the test services could not be created: %s\n' $(call sq,$(call test_suite,$(s),SERVICES)); exit 1; }; \
+	      ids=$$(dc ps -a -q); k=$$(printf '%s\n' $$ids | grep -c .); [ "$$k" -ge 1 ] || k=1; \
+	      per=$$(awk -v m="$$leg" -v k="$$k" 'BEGIN { p = int(m / 2 / k); if (p < 6) p = 6; printf "%d\n", p * 1048576 }'); used=0; \
+	      for cid in $$ids; do have=$$(docker inspect -f '{{.HostConfig.Memory}}' "$$cid" 2>/dev/null); case "$$have" in (''|0|*[!0-9]*) have=$$per;; esac; [ "$$have" -le "$$per" ] || have=$$per; \
+	        docker update --memory "$$have" --memory-swap "$$have" "$$cid" >/dev/null \
+	          || { printf 'FAIL  could not cap the test service container %s at %s MiB of this leg'"'"'s %s MiB, so the leg would run past its cap\n' "$$cid" "$$((have / 1048576))" "$$leg"; exit 1; }; \
+	        used=$$((used + have)); done; \
+	      smib=$$(awk -v m="$$leg" -v u="$$used" 'BEGIN { w = m - int((u + 1048575) / 1048576); if (w < 6) w = 6; print w }'); fi; \
 	    bg dc up -d --wait --wait-timeout 120 $(call sqw,$(call test_suite,$(s),SERVICES)) \
 	      || { printf 'FAIL  the test services did not become healthy: %s\n' $(call sq,$(call test_suite,$(s),SERVICES)); exit 1; }; \
 	    printf '%s\n' 'SELECT 1 / (CASE WHEN pg_catalog.inet_server_addr() IS NULL AND pg_catalog.rtrim(pg_catalog.pg_read_file('"'"'postmaster.pid'"'"'), E'"'"'\n'"'"') = :'"'"'pm'"'"' THEN 1 ELSE 0 END) AS its_own_server;' "CREATE ROLE luxarch_test_server_$$tok NOLOGIN;" > "$$D/mark.sql" || exit 2; \
@@ -3949,22 +4688,20 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	      sid=$$(dc ps -q "$$sv" | head -n 1); full=$$(docker inspect -f '{{.Id}}' "$$sid" 2>/dev/null); why=; pmode=$$(docker inspect -f '{{.HostConfig.PidMode}}' "$$sid" 2>/dev/null); case "$$pmode" in (''|private) ;; (*) why="its pid namespace is shared ($$pmode)";; esac; pgd=$$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$sid" 2>/dev/null | sed -n 's/^PGDATA=//p' | head -n 1); pgd=$${pgd:-/var/lib/postgresql/data}; res=$$(dc exec -T "$$sv" sh -c 'for d in "$${PGDATA:-/var/lib/postgresql/data}" /var/run/postgresql; do (cd "$$d" 2>/dev/null && pwd -P); done' 2>/dev/null </dev/null); [ -n "$$why" ] || why=$$(docker inspect -f '{{range .Mounts}}{{.Type}}|{{.Name}}|{{.Destination}}{{println}}{{end}}' "$$sid" 2>/dev/null | while IFS='|' read -r mt mn md; do [ -n "$$md" ] || continue; hit=; for dd in "$$pgd" /var/run/postgresql $$res; do case "$$dd/" in ("$$md"/*) hit=1;; esac; case "$$md/" in ("$$dd"/*) hit=1;; esac; done; [ -n "$$hit" ] || continue; case "$$mt" in (tmpfs) ;; (volume) vd=$$(docker volume inspect -f '{{.Driver}}|{{json .Options}}' "$$mn" 2>/dev/null); case "$$vd" in ('local|null'|'local|{}') ;; (*) echo "$$md is the volume $$mn, whose driver or options put its data elsewhere ($$vd)"; break;; esac; [ "$$(docker volume inspect -f '{{index .Labels "com.docker.compose.project"}}' "$$mn" 2>/dev/null)" = "$$p" ] && continue; others=$$(docker ps -aq --no-trunc --filter "volume=$$mn" | grep -v -x "$$full"); if printf '%s\n' "$$mn" | grep -qx '[0-9a-f]\{64\}' && [ -z "$$others" ]; then continue; fi; echo "$$md is the volume $$mn, which is not this run's own (it outlives the run, or another container uses it)"; break;; (*) echo "$$md is a $$mt mount, not this run's own"; break;; esac; done | head -n 1); \
 	      bgin "$$D/mark.sql" dc exec -T -e LUXARCH_MARK_REFUSE="$$why" "$$sv" sh -c 'sock=; for f in /var/run/postgresql/.s.PGSQL.*; do case "$$f" in (*.lock) ;; (*) [ -S "$$f" ] && sock=$$f;; esac; done; pid=$${PGDATA:-/var/lib/postgresql/data}/postmaster.pid; pm=$$(cat "$$pid" 2>/dev/null); [ -n "$$sock" ] && [ -n "$$pm" ] && [ "$$(cat /proc/$$(head -n 1 "$$pid")/comm 2>/dev/null)" = postgres ] && command -v psql >/dev/null 2>&1 || exit 0; [ -z "$${LUXARCH_MARK_REFUSE:-}" ] || { printf "REFUSING to mark this Postgres server: %s\n" "$$LUXARCH_MARK_REFUSE" >&2; exit 3; }; unset PGHOST PGHOSTADDR PGPORT PGSERVICE PGSERVICEFILE PGDATABASE PGUSER PGOPTIONS PGSYSCONFDIR PGPASSFILE; [ -z "$${POSTGRES_PASSWORD_FILE:-}" ] || POSTGRES_PASSWORD=$$(cat "$$POSTGRES_PASSWORD_FILE"); PGPASSWORD=$${POSTGRES_PASSWORD:-} exec psql -h /var/run/postgresql -p "$${sock##*.}" -v pm="$$pm" -v ON_ERROR_STOP=1 -X -q -U "$${POSTGRES_USER:-postgres}" -d postgres' >/dev/null \
 	        || { r=$$?; [ "$$r" = 126 ] || [ "$$r" = 127 ] || { printf 'FAIL  could not mark %s as this run'"'"'s test server: the role luxarch_test_server_<run token>, created over the server'"'"'s own socket as $$POSTGRES_USER, which the test-db-bound block asks every Postgres connection for\n' "$$sv"; exit 1; }; }; done; \
-	    cid=$$(dc ps -q $(call sq,$(firstword $(call test_suite,$(s),SERVICES)))); net=; \
-	    for n in $$(docker inspect -f '{{range $$k, $$v := .NetworkSettings.Networks}}{{$$k}} {{end}}' $$cid); do \
-	      [ "$$(docker network inspect -f '{{index .Labels "com.docker.compose.project"}}' $$n)" = "$$p" ] && { net=$$n; break; }; done; \
-	    [ -n "$$net" ] || { printf 'FAIL  %s joined no network of this run'"'"'s own project (%s)\n' $(call sq,$(firstword $(call test_suite,$(s),SERVICES))) "$$p"; exit 1; }; \
-	    net="--network $$net"; fi; \
-	  bg docker run --rm --init $(guard_caps) $$lab --label "luxarch.test-block.checkout=$$co" -e TINI_KILL_PROCESS_GROUP=1 $$net $(call sqw,$(call test_suite,$(s),ENV)) -e PYTEST_ADDOPTS="$${PYTEST_ARGS:-}" -e LUXARCH_TEST_RUN="$$tok" -e LUXARCH_TEST_MIGRATIONS="$$mig" -e LUXARCH_TEST_FAST="$$fast" \
-	    -e LUXARCH_TEST_COV=$(call sq,$(call test_suite,$(s),COV)) -e LUXARCH_TEST_OMIT="$$omit" -e COVERAGE_CORE=sysmon -e COVERAGE_FILE=/out/.coverage -e PYTHONDONTWRITEBYTECODE=1 \
+	    for cid in $$(dc ps -q); do sv=$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$$cid" 2>/dev/null); \
+	      [ -n "$$sv" ] && docker network connect --alias "$$sv" "$$p-suite" "$$cid" >/dev/null \
+	        || { printf 'FAIL  %s (%s) could not join the suite network %s, so the suite cannot reach it\n' "$${sv:-a container}" "$$cid" "$$p-suite"; exit 1; }; done; fi; \
+	  bg docker run --rm --init $(if $(test_leg_mib),$(call guard_caps_at,$${smib}),$(guard_caps)) $$lab --label "luxarch.test-block.checkout=$$co" -e TINI_KILL_PROCESS_GROUP=1 --network "$$p-suite" $(call sqw,$(call test_suite,$(s),ENV)) -e PYTEST_ADDOPTS="$${PYTEST_ARGS:-}" -e LUXARCH_TEST_RUN="$$tok" -e LUXARCH_TEST_MIGRATIONS="$$mig" -e LUXARCH_TEST_FAST="$$fast" -e LUXARCH_TEST_WORKERS="$$wk" \
+	    -e LUXARCH_TEST_COV=$(call sq,$(call test_suite,$(s),COV)) -e LUXARCH_TEST_OMIT="$$omit" -e COVERAGE_CORE=sysmon -e COVERAGE_FILE=/tmp/luxarch-coverage/.coverage -e PYTHONDONTWRITEBYTECODE=1 \
 	    -v $(call sq,$(CURDIR)):/repo:ro $$mnt -v "$$D/cfg":/cfg:ro -v "$$out":/out -w /repo/$(call sq,$(call test_suite,$(s),WORKDIR)) "$$img" \
-	    sh -c 'm=$${LUXARCH_TEST_MIGRATIONS:-}; o=$${LUXARCH_TEST_OMIT:-}; unset LUXARCH_TEST_DB_REFUSALS LUXARCH_TEST_DB_TARGET; p=; if [ -e luxarch_test_db ]; then PYTHONPATH="$$PWD/luxarch_test_db/children$${PYTHONPATH:+:$$PYTHONPATH}"; PYTHONPYCACHEPREFIX=/tmp/luxarch-pycache; export PYTHONPATH PYTHONPYCACHEPREFIX; p=1; fi; LUXARCH_TEST_DB_SCOPE=suite python -m coverage run --branch --source="$$LUXARCH_TEST_COV" $${o:+"--omit=$$o"} -m pytest -c /cfg/pytest.ini --rootdir=. -p no:cacheprovider $${p:+-p luxarch_test_db.identity -p luxarch_test_db.bound} $${m:+"--ignore=$$m"}; s=$$?; if [ -n "$$m" ] && [ -z "$${LUXARCH_TEST_FAST:-}" ]; then PYTEST_ADDOPTS= LUXARCH_TEST_DB_SCOPE=server python -m coverage run --append --branch --source="$$LUXARCH_TEST_COV" $${o:+"--omit=$$o"} -m pytest -c /cfg/pytest.ini --rootdir=. -p no:cacheprovider $${p:+-p luxarch_test_db.identity} --confcutdir="$$m" "$$m"; ms=$$?; [ "$$ms" = 0 ] || echo "FAIL  the migration tests in $$m failed (exit $$ms)"; [ "$$s" != 0 ] || s=$$ms; fi; python -m coverage report --show-missing --precision=2 > /out/coverage.txt; echo $$? > /out/coverage.rc; python -m coverage json -q -o - > /out/coverage.json; cat /out/coverage.txt; exit $$s'; \
+	    sh -c 'm=$${LUXARCH_TEST_MIGRATIONS:-}; o=$${LUXARCH_TEST_OMIT:-}; unset LUXARCH_TEST_DB_REFUSALS LUXARCH_TEST_DB_TARGET; p=; if [ -e luxarch_test_db ]; then PYTHONPATH="$$PWD/luxarch_test_db/children$${PYTHONPATH:+:$$PYTHONPATH}"; PYTHONPYCACHEPREFIX=/tmp/luxarch-pycache; export PYTHONPATH PYTHONPYCACHEPREFIX; p=1; fi; mkdir -p /tmp/luxarch-coverage || exit 2; w=$$(python /cfg/luxarch_workers.py) || exit 2; LUXARCH_TEST_DB_SCOPE=suite PYTHONPATH="$${PYTHONPATH:+$$PYTHONPATH:}/cfg/py" python -m coverage run --branch --parallel-mode --source="$$LUXARCH_TEST_COV" $${o:+"--omit=$$o"} -m pytest -c /cfg/pytest.ini --rootdir=. -p no:cacheprovider $${p:+-p luxarch_test_db.identity -p luxarch_test_db.bound} $${m:+"--ignore=$$m"} $$w; s=$$?; if [ -n "$$m" ] && [ -z "$${LUXARCH_TEST_FAST:-}" ]; then PYTEST_ADDOPTS= LUXARCH_TEST_DB_SCOPE=server python -m coverage run --branch --parallel-mode --source="$$LUXARCH_TEST_COV" $${o:+"--omit=$$o"} -m pytest -c /cfg/pytest.ini --rootdir=. -p no:cacheprovider $${p:+-p luxarch_test_db.identity} --confcutdir="$$m" "$$m"; ms=$$?; [ "$$ms" = 0 ] || echo "FAIL  the migration tests in $$m failed (exit $$ms)"; [ "$$s" != 0 ] || s=$$ms; fi; python -m coverage combine -q; python -m coverage report --show-missing --precision=2 > /out/coverage.txt; echo $$? > /out/coverage.rc; python -m coverage json -q -o - > /out/coverage.json; cat /out/coverage.txt; exit $$s'; \
 	  rc=$$?; \
-	  [ "$$rc" = 0 ] || { echo "FAIL  the suite failed (exit $$rc)"; exit 1; }; \
-	  [ -z "$$fast" ] || { echo "test-fast: passed, with no coverage verdict and no migration tests (make test runs both)"; exit 0; }; \
+	  [ "$$rc" = 0 ] || { if [ "$$rc" -gt 128 ]; then echo "FAIL  the suite was killed by signal $$((rc - 128)) (exit $$rc: exit 137 is often out of memory), so it did not finish."; else echo "FAIL  the suite failed (exit $$rc): the failures are above. (The suite runs on a network with no internet access.)"; fi; exit 1; }; \
+	  [ -z "$$fast" ] || { echo "$${one:-test-fast}: passed, with no coverage verdict and no migration tests (make test runs both)"; exit 0; }; \
 	  [ "$$(cat "$$out/coverage.rc" 2>/dev/null)" = 0 ] || { printf 'FAIL  coverage measured nothing (coverage report: %s): check %s names the package the suite imports\n' "$$(tail -n 1 "$$out/coverage.txt" 2>/dev/null)" $(call sq,$(call test_suite_var,$(s),COV)); exit 1; }; \
 	  [ -f $(call sq,$(abspath $(call test_suite,$(s),FLOOR))) ] || { printf 'FAIL  the coverage floor %s (%s) does not exist: put [test].coverage_min there\n' $(call sq,$(call test_suite,$(s),FLOOR)) $(call sq,$(call test_suite_var,$(s),FLOOR)); exit 1; }; \
 	  cat "$$out/coverage.txt" "$$out/coverage.json" > "$$out/ratchet.in" 2>/dev/null; \
-	  bgin "$$out/ratchet.in" docker run --rm -i --init $$lab --label "luxarch.test-block.checkout=$$co" -v $(call sq,$(CURDIR)):/repo $(call sq,$(LUXLINT)) --coverage-ratchet --config /repo/$(call sq,$(call test_suite,$(s),FLOOR)) > "$$out/ratchet.txt"; crc=$$?; \
+	  bgin "$$out/ratchet.in" docker run --rm -i --init $(if $(test_leg_mib),$(call guard_caps_at,$${smib}),$(guard_caps)) $$lab --label "luxarch.test-block.checkout=$$co" -v $(call sq,$(CURDIR)):/repo $(call sq,$(LUXLINT)) --coverage-ratchet --config /repo/$(call sq,$(call test_suite,$(s),FLOOR)) > "$$out/ratchet.txt"; crc=$$?; \
 	  sed -n '/coverage ratchet/,$$p' "$$out/ratchet.txt"; \
 	  $(if $(filter -,$(s)),,! grep -q 'coverage ratchet OFF' "$$out/ratchet.txt" || { printf 'FAIL  suite %s has no floor: %s (%s) sets no [test].coverage_min\n' $(call sq,$(s)) $(call sq,$(call test_suite,$(s),FLOOR)) $(call sq,$(call test_suite_var,$(s),FLOOR)); exit 1; };) \
 	  [ "$$crc" = 0 ] || { echo "FAIL  the coverage ratchet failed (its verdict is above): add tests, never lower the floor"; exit 1; } \
@@ -3974,6 +4711,10 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 # THE NARROWED RUN (v6): `make test` with the same isolation and no coverage verdict. The recipe is
 # `test`'s own: it reads this goal from make's command line.
 test-fast: test ## One-off narrowed run, isolated like `make test`, no coverage verdict: make test-fast PYTEST_ARGS='tests/test_x.py -k y'
+
+# THE ATTACKER'S RUN (v17): `make test-fast` with exactly the test files (and node ids) FILES names
+# as its pytest arguments. The recipe is `test`'s own: it reads this goal from make's command line.
+test-one: test ## Only the named test files, isolated like `make test`, no coverage verdict: make test-one FILES='tests/test_x.py' [SUITE=<name>]
 
 # =============================================================================
 # Development — the ONE compose.yml with .env.dev (compose never builds: make dev-deploy)

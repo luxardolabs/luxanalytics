@@ -16,8 +16,7 @@
 {% if insights %}
 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 mb-6">
     {% for insight in insights %}
-    {% set variant_map = {'info': 'brand', 'warning': 'amber', 'attention': 'danger'} %}
-    {% call info_box(title=insight.title, variant=variant_map.get(insight.type, 'brand')) %}
+    {% call info_box(title=insight.title, variant=insight.variant) %}
         <p class="text-sm text-slate-300">{{ insight.description }}</p>
     {% endcall %}
     {% endfor %}
