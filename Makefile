@@ -4229,7 +4229,7 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
             -e DASHBOARD_SESSION_SECRET=test-only-test-only-test-only-test-only -e DASHBOARD_PASSWORD=test-only-dashboard-password \
             --env-file test-suite.env
 # One process: the rate-limit and HMAC-replay tests share one Redis and its keys, so the suite is not
-# worker-safe (on 5 xdist workers 32 of them failed, each seeing another worker's counts).
+# worker-safe: on parallel workers each would count another worker's requests.
 TEST_WORKERS := 1
 
 # luxarch:test-block asset v18 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
@@ -4786,14 +4786,14 @@ clean: dev-stack-guard
 	rm -rf __pycache__ .pytest_cache
 	find . -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
-stack-status: ## Container status + health of the dev stack on the dev host
+stack-status: ## Container status + health of the dev stack on the dev host (the image has no curl: its own Python asks /health)
 	@echo "🔍 LuxAnalytics v$(BUILD_VERSION)"
 	@$(DEV_COMPOSE) ps
 	@echo ""
-	@$(DEV_COMPOSE) exec -T luxanalytics_app curl -sf http://localhost:4000/health | python3 -m json.tool 2>/dev/null || echo "❌ API not responding"
+	@$(DEV_COMPOSE) exec -T luxanalytics_app python -I -S -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health', timeout=5).read().decode())" | python3 -m json.tool 2>/dev/null || echo "❌ API not responding"
 
 health:
-	@$(DEV_COMPOSE) exec -T luxanalytics_app curl -sf http://localhost:4000/health | python3 -m json.tool || echo "❌ Service not responding"
+	@$(DEV_COMPOSE) exec -T luxanalytics_app python -I -S -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health', timeout=5).read().decode())" | python3 -m json.tool || echo "❌ Service not responding"
 
 ps:
 	$(DEV_COMPOSE) ps

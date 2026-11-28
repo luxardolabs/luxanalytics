@@ -92,8 +92,8 @@ LABEL org.opencontainers.image.version="$BUILD_VERSION" \
       org.opencontainers.image.source="https://github.com/luxardolabs/luxanalytics" \
       org.opencontainers.image.title="luxanalytics"
 
-# The entrypoint module: configure_logging(), then uvicorn.run in one process (app/main.py main()).
-CMD ["python", "-m", "app.main"]
+# The entrypoint module: configure_logging(), then uvicorn.run in one process (app/__main__.py).
+CMD ["python", "-m", "app"]
 
 # ---- test: the SHIPPED layers + the dev group, from the same lock ----
 # FROM production, putting back what production stripped (FLEET-BUILD-DEPLOY-STANDARD, "Lint &

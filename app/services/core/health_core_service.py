@@ -25,9 +25,41 @@ logger = logging.getLogger(__name__)
 # ready" instead of timing the probe out.
 READY_PING_TIMEOUT_SECONDS = 1.5
 
+# A ping past the bound is cancelled, and cancelling it closes its connection: asyncpg's close runs
+# shielded, with a timeout of its own. That cleanup finishes here, off the answer, so the bound holds
+# for the whole reply; the set keeps each task referenced until it ends.
+_abandoned_pings: set[asyncio.Task[None]] = set()
+
 
 class DatabaseNotReady(Exception):
     """The database did not answer SELECT 1 within READY_PING_TIMEOUT_SECONDS."""
+
+
+def _reap_abandoned_ping(ping: asyncio.Task[None]) -> None:
+    _abandoned_pings.discard(ping)
+    if not ping.cancelled() and ping.exception() is not None:
+        logger.warning(
+            "Readiness: an abandoned database ping ended with an error",
+            extra={"error_type": type(ping.exception()).__name__},
+        )
+
+
+async def _bounded_ping() -> None:
+    """SELECT 1, answered within READY_PING_TIMEOUT_SECONDS: past it, TimeoutError, and the ping's
+    connection cleanup goes on without holding the answer."""
+    ping = asyncio.create_task(ping_database())
+    try:
+        done, _ = await asyncio.wait({ping}, timeout=READY_PING_TIMEOUT_SECONDS)
+    finally:
+        if not ping.done():
+            ping.cancel()
+            _abandoned_pings.add(ping)
+            ping.add_done_callback(_reap_abandoned_ping)
+    if not done:
+        raise TimeoutError(
+            "the database did not answer SELECT 1 within the readiness bound"
+        )
+    await ping  # its result, or its error
 
 
 class HealthCoreService:
@@ -35,8 +67,7 @@ class HealthCoreService:
         """Return when the database answers SELECT 1 within the bound; raise DatabaseNotReady."""
         with create_service_span("HealthCoreService", "ensure_ready"):
             try:
-                async with asyncio.timeout(READY_PING_TIMEOUT_SECONDS):
-                    await ping_database()
+                await _bounded_ping()
             except (SQLAlchemyError, OSError, TimeoutError) as e:
                 record_exception_in_span(e)
                 logger.warning(

@@ -47,10 +47,11 @@ The full client contract (body shapes, field rules, idempotency, compression, re
 - `GET /` - Redirects to the dashboard
 - `GET /dashboard/overview` - Analytics dashboard (session login)
 - `GET /api/v1/stats/overview` - Cross-app stats as JSON (dashboard session required)
-- `GET /health` - Health check: database, Redis, pool counters, version and build commit
+- `GET /health` - Liveness: database, Redis, pool counters, version and build commit
+- `GET /health/ready` - Readiness, the container healthcheck's route: 200 while the database answers `SELECT 1` within 1.5 s, else 503
 - `GET /metrics` - Prometheus scrape (process, GC and `db_pool_*` series)
 
-`/health` and `/metrics` are internal: the production nginx answers 404 for both, so scrape and probe them from inside the network.
+`/health`, `/health/ready` and `/metrics` are internal: the production nginx answers 404 for all three, so scrape and probe them from inside the network.
 
 ### Event Collection API
 

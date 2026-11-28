@@ -6,7 +6,6 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-import uvicorn
 from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -54,7 +53,7 @@ from app.web.routers import router as web_router
 from app.web.templates import error_templates
 
 
-def _configure_logging() -> None:
+def configure_app_logging() -> None:
     """The fleet JSON logging, for every process that imports the app (idempotent)."""
     configure_logging(
         service="luxanalytics",
@@ -67,7 +66,7 @@ def _configure_logging() -> None:
     )
 
 
-_configure_logging()
+configure_app_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -279,17 +278,3 @@ def create_application() -> FastAPI:
 
 
 app = create_application()
-
-
-def main() -> None:
-    """The image's start, `python -m app.main` (repo.logging_canonical, the entrypoint module).
-
-    One process, the app's own logging for uvicorn too (`log_config=None`): uvicorn's CLI would
-    read its settings, worker count included, from the deploy's env file.
-    """
-    _configure_logging()
-    uvicorn.run("app.main:app", host="0.0.0.0", port=4000, workers=1, log_config=None)
-
-
-if __name__ == "__main__":
-    main()
