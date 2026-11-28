@@ -44,18 +44,28 @@ def _reap_abandoned_ping(ping: asyncio.Task[None]) -> None:
         )
 
 
+def _abandon(ping: asyncio.Task[None]) -> None:
+    """Leave a ping to end on its own: cancelled if still running, held until it ends, and its
+    outcome collected by the reaper (a finished task's callback runs on the next loop turn)."""
+    if not ping.done():
+        ping.cancel()
+    _abandoned_pings.add(ping)
+    ping.add_done_callback(_reap_abandoned_ping)
+
+
 async def _bounded_ping() -> None:
     """SELECT 1, answered within READY_PING_TIMEOUT_SECONDS: past it, TimeoutError, and the ping's
     connection cleanup goes on without holding the answer."""
     ping = asyncio.create_task(ping_database())
     try:
         done, _ = await asyncio.wait({ping}, timeout=READY_PING_TIMEOUT_SECONDS)
-    finally:
-        if not ping.done():
-            ping.cancel()
-            _abandoned_pings.add(ping)
-            ping.add_done_callback(_reap_abandoned_ping)
+    except BaseException:
+        # The request was cancelled (a client that went away): the ping is left, finished or not,
+        # and the reaper collects its outcome either way.
+        _abandon(ping)
+        raise
     if not done:
+        _abandon(ping)
         raise TimeoutError(
             "the database did not answer SELECT 1 within the readiness bound"
         )

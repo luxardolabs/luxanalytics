@@ -69,6 +69,9 @@ def configure_app_logging() -> None:
 configure_app_logging()
 logger = logging.getLogger(__name__)
 
+# Shutdown's database close: with Redis's close and the trace flush (5 s), inside the 10 s stop grace.
+ENGINE_DISPOSE_TIMEOUT_SECONDS = 3.0
+
 
 async def run_migrations() -> None:
     """Run database migrations via Alembic."""
@@ -122,10 +125,8 @@ async def wait_for_database() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Startup (wait for the database, migrate to head), then shutdown (close DB + Redis).
-
-    The lifespan handler replaces the deprecated on_event hooks; the bodies are unchanged.
-    """
+    """Startup (wait for the database, migrate to head), then shutdown (close DB + Redis, flush
+    traces), each close bounded so the whole shutdown fits the container's 10 s stop grace."""
     logger.info(
         "🚀 Starting Analytics Collector API with Dashboard",
         extra={
@@ -143,8 +144,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
 
     logger.info("Shutting down Analytics Collector API")
-    await async_engine.dispose()
-    logger.info("Database connections closed")
+    try:
+        # A database that stopped answering holds each connection's close; past the bound the
+        # process exits with them open, and the server drops them.
+        async with asyncio.timeout(ENGINE_DISPOSE_TIMEOUT_SECONDS):
+            await async_engine.dispose()
+        logger.info("Database connections closed")
+    except TimeoutError:
+        logger.warning(
+            "Database connections not closed within the shutdown bound",
+            extra={"timeout_seconds": ENGINE_DISPOSE_TIMEOUT_SECONDS},
+        )
     try:
         await close_redis_client()
         logger.info("Redis connection closed")
