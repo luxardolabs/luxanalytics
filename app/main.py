@@ -74,9 +74,11 @@ logger = logging.getLogger(__name__)
 # flush, after the request drain and inside the container's 10 s stop grace.
 ENGINE_DISPOSE_TIMEOUT_SECONDS = 2.0
 
-# Startup's wait for the database: each try bounded, so a frozen database fails the start.
-DB_WAIT_ATTEMPTS = 30
-DB_CONNECT_ATTEMPT_SECONDS = 5.0
+# Startup's wait for the database: one deadline for the whole wait, each try bounded within it,
+# so a database that is down retries, a slow one gets time to answer, and a frozen one fails the
+# start at the deadline.
+DB_WAIT_DEADLINE_SECONDS = 120.0
+DB_CONNECT_ATTEMPT_SECONDS = 20.0
 DB_WAIT_RETRY_SECONDS = 2.0
 TRACE_FLUSH_TIMEOUT_MILLIS = 3000
 
@@ -104,30 +106,36 @@ async def run_migrations() -> None:
 
 
 async def wait_for_database() -> None:
-    """Wait for the database to answer SELECT 1: DB_WAIT_ATTEMPTS tries, each bounded at
-    DB_CONNECT_ATTEMPT_SECONDS (a database that accepts and never answers fails the try instead of
-    holding the start), DB_WAIT_RETRY_SECONDS apart; then the process exits 1."""
+    """Wait for the database to answer SELECT 1 within DB_WAIT_DEADLINE_SECONDS, trying every
+    DB_WAIT_RETRY_SECONDS; each try gets DB_CONNECT_ATTEMPT_SECONDS or what is left of the
+    deadline. Past the deadline the process exits 1. A database that freezes after this wait
+    (during migrations) is not covered: alembic runs unbounded."""
     logger.info("⏳ Waiting for database to be ready...")
 
-    for attempt in range(1, DB_WAIT_ATTEMPTS + 1):
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + DB_WAIT_DEADLINE_SECONDS
+    attempt = 0
+    while (remaining := deadline - loop.time()) > 0:
+        attempt += 1
         try:
-            async with asyncio.timeout(DB_CONNECT_ATTEMPT_SECONDS):
+            async with asyncio.timeout(min(DB_CONNECT_ATTEMPT_SECONDS, remaining)):
                 async with async_engine.connect() as conn:
                     await conn.execute(text("SELECT 1"))
             logger.info("✅ Database is ready!")
             return
         except (SQLAlchemyError, OSError, TimeoutError) as e:
             logger.info(
-                "Database not ready (attempt %s/%s), waiting...",
+                "Database not ready (attempt %s), waiting...",
                 attempt,
-                DB_WAIT_ATTEMPTS,
                 extra={"error": str(e) or type(e).__name__},
             )
-            await asyncio.sleep(DB_WAIT_RETRY_SECONDS)
+            await asyncio.sleep(
+                min(DB_WAIT_RETRY_SECONDS, max(0.0, deadline - loop.time()))
+            )
 
     logger.error(
         "❌ Database did not become ready",
-        extra={"attempts": DB_WAIT_ATTEMPTS},
+        extra={"attempts": attempt, "deadline_seconds": DB_WAIT_DEADLINE_SECONDS},
     )
     sys.exit(1)
 
