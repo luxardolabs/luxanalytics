@@ -32,7 +32,7 @@ async def test_a_database_close_that_hangs_is_bounded(
     monkeypatch.setattr(main_module, "ensure_session_generation", nothing)
     # The suite keeps its tracer and Redis client: only the database close is under test.
     monkeypatch.setattr(main_module, "close_redis_client", nothing)
-    monkeypatch.setattr(main_module, "shutdown_tracing", lambda: None)
+    monkeypatch.setattr(main_module, "shutdown_tracing", lambda **_: None)
     monkeypatch.setattr(main_module, "async_engine", _Engine(hangs))
     monkeypatch.setattr(
         main_module, "ENGINE_DISPOSE_TIMEOUT_SECONDS", 0.1, raising=False
@@ -60,7 +60,7 @@ async def test_a_database_close_that_answers_is_logged_as_closed(
     monkeypatch.setattr(main_module, "ensure_session_generation", nothing)
     # The suite keeps its tracer and Redis client: only the database close is under test.
     monkeypatch.setattr(main_module, "close_redis_client", nothing)
-    monkeypatch.setattr(main_module, "shutdown_tracing", lambda: None)
+    monkeypatch.setattr(main_module, "shutdown_tracing", lambda **_: None)
     monkeypatch.setattr(main_module, "async_engine", _Engine(nothing))
 
     with caplog.at_level(logging.INFO, logger=main_module.__name__):

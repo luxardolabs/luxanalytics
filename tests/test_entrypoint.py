@@ -49,19 +49,17 @@ def _apps_built(mode: str) -> int:
 
 
 def test_a_stop_fits_the_containers_grace() -> None:
-    """Request drain, database close and trace flush, each bounded, add up to less than the 10 s
-    `docker stop` waits before it kills the process."""
-    import inspect
-
+    """Request drain, database close, Redis close (its replay-mark drain) and trace flush, each
+    bounded, add up to less than the 10 s `docker stop` waits before it kills the process."""
     import app.__main__ as entry
     import app.main as main_module
-    from app.core.telemetry import shutdown_tracing
+    from app.core.redis_client import REPLAY_CLOSE_DRAIN_SECONDS
 
-    flush = (
-        inspect.signature(shutdown_tracing).parameters["timeout_millis"].default / 1000
-    )
     budget = (
-        entry.REQUEST_DRAIN_SECONDS + main_module.ENGINE_DISPOSE_TIMEOUT_SECONDS + flush
+        entry.REQUEST_DRAIN_SECONDS
+        + main_module.ENGINE_DISPOSE_TIMEOUT_SECONDS
+        + REPLAY_CLOSE_DRAIN_SECONDS
+        + main_module.TRACE_FLUSH_TIMEOUT_MILLIS / 1000
     )
 
     assert budget < 10

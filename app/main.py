@@ -69,9 +69,16 @@ def configure_app_logging() -> None:
 configure_app_logging()
 logger = logging.getLogger(__name__)
 
-# Shutdown's database close: one share of the stop budget (app/__main__.py), with the request drain
-# before it and the trace flush (5 s) after, inside the container's 10 s stop grace.
+# The lifespan's shares of the stop budget (app/__main__.py): the database close, then Redis's close
+# (which drains pending HMAC replay marks for up to REPLAY_CLOSE_DRAIN_SECONDS), then the trace
+# flush, after the request drain and inside the container's 10 s stop grace.
 ENGINE_DISPOSE_TIMEOUT_SECONDS = 2.0
+
+# Startup's wait for the database: each try bounded, so a frozen database fails the start.
+DB_WAIT_ATTEMPTS = 30
+DB_CONNECT_ATTEMPT_SECONDS = 5.0
+DB_WAIT_RETRY_SECONDS = 2.0
+TRACE_FLUSH_TIMEOUT_MILLIS = 3000
 
 
 async def run_migrations() -> None:
@@ -97,30 +104,31 @@ async def run_migrations() -> None:
 
 
 async def wait_for_database() -> None:
-    """Wait for database to be ready."""
+    """Wait for the database to answer SELECT 1: DB_WAIT_ATTEMPTS tries, each bounded at
+    DB_CONNECT_ATTEMPT_SECONDS (a database that accepts and never answers fails the try instead of
+    holding the start), DB_WAIT_RETRY_SECONDS apart; then the process exits 1."""
     logger.info("⏳ Waiting for database to be ready...")
 
-    max_retries = 30
-    retry_count = 0
-
-    while retry_count < max_retries:
+    for attempt in range(1, DB_WAIT_ATTEMPTS + 1):
         try:
-            # Use SQLAlchemy to test the connection properly
-            async with async_engine.connect() as conn:
-                await conn.execute(text("SELECT 1"))
+            async with asyncio.timeout(DB_CONNECT_ATTEMPT_SECONDS):
+                async with async_engine.connect() as conn:
+                    await conn.execute(text("SELECT 1"))
             logger.info("✅ Database is ready!")
             return
-        except (SQLAlchemyError, OSError) as e:
-            retry_count += 1
+        except (SQLAlchemyError, OSError, TimeoutError) as e:
             logger.info(
                 "Database not ready (attempt %s/%s), waiting...",
-                retry_count,
-                max_retries,
-                extra={"error": str(e)},
+                attempt,
+                DB_WAIT_ATTEMPTS,
+                extra={"error": str(e) or type(e).__name__},
             )
-            await asyncio.sleep(2)
+            await asyncio.sleep(DB_WAIT_RETRY_SECONDS)
 
-    logger.error("❌ Database failed to become ready after 60 seconds")
+    logger.error(
+        "❌ Database did not become ready",
+        extra={"attempts": DB_WAIT_ATTEMPTS},
+    )
     sys.exit(1)
 
 
@@ -162,9 +170,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except (RedisError, OSError) as e:
         # Shutdown proceeds either way; record that the close failed instead of hiding it.
         logger.warning("Redis close failed during shutdown", extra={"error": str(e)})
-    # Last, after the connections above are closed: it returns within its 5 s timeout however the
-    # collector behaves, inside the container's 10 s stop grace.
-    shutdown_tracing()
+    # Last, after the connections above are closed: it returns within TRACE_FLUSH_TIMEOUT_MILLIS
+    # however the collector behaves.
+    shutdown_tracing(timeout_millis=TRACE_FLUSH_TIMEOUT_MILLIS)
 
 
 def _publish_ingest_schemas(app: FastAPI) -> None:

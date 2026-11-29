@@ -6,8 +6,8 @@ one application is built and instrumented. One process, and the app's own loggin
 deploy's env file.
 
 A stop fits the container's 10 s grace (`docker stop`): in-flight requests get REQUEST_DRAIN_SECONDS,
-then the lifespan closes the database within ENGINE_DISPOSE_TIMEOUT_SECONDS and flushes traces
-within shutdown_tracing's 5 s. A request stuck on a database that stopped answering is cut off at
+then the lifespan closes the database within ENGINE_DISPOSE_TIMEOUT_SECONDS, Redis within
+REPLAY_CLOSE_DRAIN_SECONDS, and flushes traces within TRACE_FLUSH_TIMEOUT_MILLIS (9 s in all). A request stuck on a database that stopped answering is cut off at
 the drain bound instead of holding the stop until the container is killed.
 """
 
