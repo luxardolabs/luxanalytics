@@ -31,6 +31,7 @@ else:
     target, options = served[0]
     assert target is sys.modules["app.main"].app, "the served app is not app.main's"
     assert options["workers"] == 1 and options["log_config"] is None, options
+    assert options["timeout_graceful_shutdown"] == 2, options
 print(len(built))
 """
 
@@ -45,6 +46,25 @@ def _apps_built(mode: str) -> int:
     )
     assert done.returncode == 0, done.stderr[-2000:]
     return int(done.stdout.strip().splitlines()[-1])
+
+
+def test_a_stop_fits_the_containers_grace() -> None:
+    """Request drain, database close and trace flush, each bounded, add up to less than the 10 s
+    `docker stop` waits before it kills the process."""
+    import inspect
+
+    import app.__main__ as entry
+    import app.main as main_module
+    from app.core.telemetry import shutdown_tracing
+
+    flush = (
+        inspect.signature(shutdown_tracing).parameters["timeout_millis"].default / 1000
+    )
+    budget = (
+        entry.REQUEST_DRAIN_SECONDS + main_module.ENGINE_DISPOSE_TIMEOUT_SECONDS + flush
+    )
+
+    assert budget < 10
 
 
 def test_the_start_builds_the_application_once() -> None:

@@ -4,16 +4,30 @@ The app module is imported once, as `app.main`, and uvicorn's import string find
 one application is built and instrumented. One process, and the app's own logging for uvicorn too
 (`log_config=None`): uvicorn's CLI would read its settings, worker count included, from the
 deploy's env file.
+
+A stop fits the container's 10 s grace (`docker stop`): in-flight requests get REQUEST_DRAIN_SECONDS,
+then the lifespan closes the database within ENGINE_DISPOSE_TIMEOUT_SECONDS and flushes traces
+within shutdown_tracing's 5 s. A request stuck on a database that stopped answering is cut off at
+the drain bound instead of holding the stop until the container is killed.
 """
 
 import uvicorn
 
 from app.main import configure_app_logging
 
+REQUEST_DRAIN_SECONDS = 2
+
 
 def main() -> None:
     configure_app_logging()
-    uvicorn.run("app.main:app", host="0.0.0.0", port=4000, workers=1, log_config=None)
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=4000,
+        workers=1,
+        log_config=None,
+        timeout_graceful_shutdown=REQUEST_DRAIN_SECONDS,
+    )
 
 
 if __name__ == "__main__":

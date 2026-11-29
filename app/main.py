@@ -69,8 +69,9 @@ def configure_app_logging() -> None:
 configure_app_logging()
 logger = logging.getLogger(__name__)
 
-# Shutdown's database close: with Redis's close and the trace flush (5 s), inside the 10 s stop grace.
-ENGINE_DISPOSE_TIMEOUT_SECONDS = 3.0
+# Shutdown's database close: one share of the stop budget (app/__main__.py), with the request drain
+# before it and the trace flush (5 s) after, inside the container's 10 s stop grace.
+ENGINE_DISPOSE_TIMEOUT_SECONDS = 2.0
 
 
 async def run_migrations() -> None:
