@@ -105,6 +105,7 @@ class HealthCoreService:
             try:
                 await self.ensure_ready()
             except DatabaseNotReady as e:
+                record_exception_in_span(e)
                 cause = e.__cause__
                 database = DatabaseHealth(
                     status="unhealthy",
@@ -115,7 +116,8 @@ class HealthCoreService:
                     status="unavailable", database=database, redis=await redis_check
                 )
                 raise DatabaseNotReady(report) from e
-            except BaseException:
+            except BaseException as e:
+                record_exception_in_span(e)
                 redis_check.cancel()
                 raise
             return ReadinessResponse(
@@ -136,23 +138,24 @@ class HealthCoreService:
 
     async def _redis_health(self) -> RedisHealth:
         """Redis's answer to PING within READY_PING_TIMEOUT_SECONDS."""
-        try:
-            async with asyncio.timeout(READY_PING_TIMEOUT_SECONDS):
-                redis_client = await asyncio.shield(_shared_redis_client())
-                if redis_client:
-                    await redis_client.ping()
-                    return RedisHealth(status="healthy")
-        except (RedisError, OSError, TimeoutError) as e:
-            record_exception_in_span(e)
-            return RedisHealth(status="unhealthy", error=str(e) or type(e).__name__)
-        if settings.REDIS_URL:
-            # Configured, but the client could not be created: the rate limits are counting per
-            # process, in memory.
-            return RedisHealth(
-                status="unhealthy",
-                error="REDIS_URL is set but the Redis client could not connect",
-            )
-        return RedisHealth(status="not configured")
+        with create_service_span("HealthCoreService", "redis_health"):
+            try:
+                async with asyncio.timeout(READY_PING_TIMEOUT_SECONDS):
+                    redis_client = await asyncio.shield(_shared_redis_client())
+                    if redis_client:
+                        await redis_client.ping()
+                        return RedisHealth(status="healthy")
+            except (RedisError, OSError, TimeoutError) as e:
+                record_exception_in_span(e)
+                return RedisHealth(status="unhealthy", error=str(e) or type(e).__name__)
+            if settings.REDIS_URL:
+                # Configured, but the client could not be created: the rate limits are counting
+                # per process, in memory.
+                return RedisHealth(
+                    status="unhealthy",
+                    error="REDIS_URL is set but the Redis client could not connect",
+                )
+            return RedisHealth(status="not configured")
 
 
 def _shared_redis_client() -> asyncio.Task[Redis | None]:

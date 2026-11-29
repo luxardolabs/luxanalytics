@@ -1,4 +1,4 @@
-"""The image's start, `python -m app` (repo.logging_canonical, the entrypoint module).
+"""The image's start, `python -m app.server_main` (repo.logging_canonical, the entrypoint module).
 
 The app module is imported once, as `app.main`, and uvicorn's import string finds that same module:
 one application is built and instrumented. One process, and the app's own logging for uvicorn too

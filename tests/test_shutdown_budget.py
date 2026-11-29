@@ -9,8 +9,8 @@ import pytest
 from fastapi import FastAPI
 
 import app.main as main_module
-from app.__main__ import REQUEST_DRAIN_SECONDS
 from app.core.redis_client import REPLAY_CLOSE_DRAIN_SECONDS
+from app.server_main import REQUEST_DRAIN_SECONDS
 
 DOCKER_STOP_GRACE_SECONDS = 10.0
 

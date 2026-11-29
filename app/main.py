@@ -69,7 +69,7 @@ def configure_app_logging() -> None:
 configure_app_logging()
 logger = logging.getLogger(__name__)
 
-# The lifespan's shares of the stop budget (app/__main__.py): the database close, then Redis's close
+# The lifespan's shares of the stop budget (app/server_main.py): the database close, then Redis's close
 # (which drains pending HMAC replay marks for up to REPLAY_CLOSE_DRAIN_SECONDS), then the trace
 # flush, after the request drain and inside the container's 10 s stop grace.
 ENGINE_DISPOSE_TIMEOUT_SECONDS = 2.0

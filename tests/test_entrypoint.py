@@ -1,11 +1,11 @@
-"""The image's start (`python -m app`): one process serving the application `app.main` builds, built
+"""The image's start (`python -m app.server_main`): one process serving the application `app.main` builds, built
 once, with uvicorn's own logging config off."""
 
 import subprocess
 import sys
 
 # Counts every FastAPI application constructed, then either imports app.main or runs the start the
-# way `python -m app` does, with uvicorn.run resolving its target instead of serving it.
+# way `python -m app.server_main` does, with uvicorn.run resolving its target instead of serving it.
 _PROBE = """
 import runpy, sys
 import fastapi
@@ -27,7 +27,7 @@ uvicorn.run = run
 if sys.argv[1] == "import":
     import app.main
 else:
-    runpy.run_module("app", run_name="__main__", alter_sys=True)
+    runpy.run_module("app.server_main", run_name="__main__", alter_sys=True)
     target, options = served[0]
     assert target is sys.modules["app.main"].app, "the served app is not app.main's"
     assert options["workers"] == 1 and options["log_config"] is None, options
@@ -51,8 +51,8 @@ def _apps_built(mode: str) -> int:
 def test_a_stop_fits_the_containers_grace() -> None:
     """Request drain, database close, Redis close (its replay-mark drain) and trace flush, each
     bounded, add up to less than the 10 s `docker stop` waits before it kills the process."""
-    import app.__main__ as entry
     import app.main as main_module
+    import app.server_main as entry
     from app.core.redis_client import REPLAY_CLOSE_DRAIN_SECONDS
 
     budget = (

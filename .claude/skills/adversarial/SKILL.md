@@ -3,7 +3,7 @@ name: adversarial
 description: Attack a change before calling it done — an independent agent that did not write the change tries to make it wrong (security, tenant isolation, data integrity, money, the real stack), reproduces each break as a failing test or a probe, and the author fixes every confirmed break and commits the test. Run it from /wrap-up for any change touching auth, tenancy, data writes or migrations, money, secrets or personal data, deploys, or a guard-red fix.
 ---
 
-<!-- luxarch:adversarial-skill asset v10 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit adversarial-skill`. -->
+<!-- luxarch:adversarial-skill asset v11 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit adversarial-skill`. -->
 
 # Adversarial pass
 
@@ -112,15 +112,17 @@ A finding must also be **real**: an input that a real user, repo or environment 
 
 **What the guards emit or prescribe is not the change, and is not attacked** (`luxarch --doc FLEET-ADVERSARIAL-TESTING-STANDARD`, "What is attacked"). List it as NOT THE CHANGE, one line per region, with its source:
 
-- every region carrying an emitted-asset marker: a skill, hook, Makefile block, CLAUDE.md block or file that luxarch, luxlint or luxios emitted or installed (a pin bump's re-emitted assets are all of these). List the changed files that carry one:
+- every region carrying an emitted-asset marker, **anywhere in the repo, whether or not the change touched it**: a skill, hook, Makefile block (the image block, smoke, prod-deploy, test block, guard-run), CLAUDE.md block or file that luxarch, luxlint or luxios emitted or installed (a pin bump's re-emitted assets are all of these). An attacker follows the change into code it calls and runs through, so an emitted block the change only uses is excluded too. List every one:
 
   ```sh
-  git diff --name-only <base>..HEAD | xargs -r git grep -nE '(luxarch|luxios):[a-z0-9-]+ ([a-z]+ )?v[0-9]+ (-|—) (DO NOT edit|emitted asset)|^# luxlint: REQUIRED' HEAD --
+  git grep -nE '(luxarch|luxios):[a-z0-9-]+ ([a-z]+ )?v[0-9]+ (-|—) (DO NOT edit|emitted asset)|^# luxlint: REQUIRED' HEAD --
   ```
 
   The region is the whole file for a file asset, and the block from its marker through the asset's last line (as `luxarch --emit <name>` prints it) for a block. Its `EDIT THIS` regions, and an asset emitted once as "yours", are this repo's code and stay in the change;
 
-- every snippet copied word for word from a playbook remedy or a rule's fix text (a compose `x-logging` block from a playbook, a role-dispatch `ENTRYPOINT` from a rule's fix text), named with its `--playbook <slug>` or rule id.
+- every snippet copied word for word from a playbook remedy or a rule's fix text (a compose `x-logging` block from a playbook, a role-dispatch `ENTRYPOINT` from a rule's fix text), named with its `--playbook <slug>` or rule id;
+
+- the per-app nginx config where it follows `luxarch --doc FLEET-BUILD-DEPLOY-STANDARD` ("Per-app nginx": a pass-through proxy whose `/health`, `/docs`, `/openapi.json` and `/` each `proxy_pass` to the app; "Trusted hosts": the `default_server` catch-all returning 444, or 400 behind another proxy). Name the file and the section it follows. Only a line the standard does not prescribe (an extra `location`, a header, a rate limit the repo added) is the repo's code.
 
 What the change does with that text (where it is wired, what values fill its `EDIT THIS` regions, the code beside it) is still the change, and is attacked.
 
@@ -136,9 +138,11 @@ THE CHANGE: <base>..HEAD (`git diff <base>..HEAD`). Changed behaviours:
 
 NOT THE CHANGE (the guards emit or prescribe this text; do not attack it):
 <the NOT THE CHANGE list from step 1, one region per line with its source>
-Attack how the change uses this text, never the text itself. A real defect you find inside one of
-these regions is a GUARD DEFECT: report it under that heading, with its reproduction, and propose no
-local patch and no replacement mechanism; the author escalates it to the guard's maintainer.
+Attack how the change uses this text, never the text itself. Do not read these regions looking for
+defects, and do not spend a probe on them: they are excluded even where the change calls them or runs
+through them. A real defect you hit inside one while attacking the change is a GUARD DEFECT: report
+it under that heading, with its one reproduction, and go back to the change; propose no local patch
+and no replacement mechanism; the author escalates it to the guard's maintainer.
 
 For each behaviour, ask how a realistic input, state or environment makes it do the wrong thing, and
 REPRODUCE it. The attacker you play has none of the operator's access: a user, another tenant, an API

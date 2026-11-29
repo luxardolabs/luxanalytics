@@ -3,7 +3,7 @@ name: adversarial-audit
 description: Attack the WHOLE platform, not just a change — take the attack surface from `luxarch --sweep attack-surface`, rank it by this repo's committed audit profile, hand each slice to an independent attacker, verify every break with a second agent, and file each confirmed break in LuxPM with its failing test. Direct it in plain words ("what changed since the last release", "just payments, go deep", "quick"); re-runs attack only what changed. Use for a first full review of an app, on the owner's schedule, or when asked to audit or red-team the platform.
 ---
 
-<!-- luxarch:adversarial-audit-skill asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit adversarial-audit-skill`. -->
+<!-- luxarch:adversarial-audit-skill asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit adversarial-audit-skill`. -->
 
 # Adversarial audit: the whole platform
 
@@ -22,6 +22,22 @@ docker run --rm -v <checkout>:/repo:ro -w /repo <luxarch image> --sweep attack-s
 `<checkout>` is the checkout's absolute path, written out: inside a worktree Claude Code refuses a mount computed at run time, such as `"$PWD"`.
 
 Also read the text form (the same command without `--json`). Its header lines say how many routes, jobs and entry points there are, the audit state (`attacked` / `stale` / `never` / `retired` slices), the profile state (`profile: none | current | needs re-check (<reasons>)`), and this run's `surface:` counts. Every route or job under `unresolved` is a target in its own right: a surface the guard cannot see is one nobody has checked. A route whose `auth` is `unknown` is attacked as if it were `anon`. A mounted MCP server is one `TOOL` route per tool (`<mount>#<tool>`), sliced by tool module, with the mount's auth and the handler's writes (a tool's `user` is the guard's static reading of the middleware in front of the mount: attack it first, with no credential and with a forged one); `unresolved mounts: N` counts the mounted applications whose own routes the sweep could not read, and each is a whole application to attack. A `static-web` target's served surface is three slices with no routes: `serving` (the server config, its includes and the compose files running it), `image-build` (the Dockerfiles, `.dockerignore`, the bundler configs and the directory published as-is) and `client-input` (the browser code reading the URL, storage, a message or a response, and the files importing it). Each lists its `sites` (`where`, `what`), and those are its surfaces: what the server answers for any path, Host and scheme (redirects, headers, dotfiles, sourcemaps, files published by mistake), what the image is built from (base images, the build context), and every attacker-chosen value the browser code reads back.
+
+**What the guards emit or prescribe is not attacked** (`luxarch --doc FLEET-ADVERSARIAL-TESTING-STANDARD`, "What is attacked"). The platform is the repo's own code; the text the guards hand it is attacked by its maintainer before it ships. Before planning, write the NOT THE CHANGE list, one line per region with its source:
+
+- every region carrying an emitted-asset marker, anywhere in the repo: a skill, hook, Makefile block (the image block, smoke, prod-deploy, test block, guard-run), CLAUDE.md block or file that luxarch, luxlint or luxios emitted or installed:
+
+  ```sh
+  git grep -nE '(luxarch|luxios):[a-z0-9-]+ ([a-z]+ )?v[0-9]+ (-|—) (DO NOT edit|emitted asset)|^# luxlint: REQUIRED' HEAD --
+  ```
+
+  The region is the whole file for a file asset, and the block from its marker through the asset's last line (as `luxarch --emit <name>` prints it) for a block. Its `EDIT THIS` regions, and an asset emitted once as "yours", are this repo's code;
+
+- every snippet copied word for word from a playbook remedy or a rule's fix text, named with its `--playbook <slug>` or rule id;
+
+- the per-app nginx config where it follows `luxarch --doc FLEET-BUILD-DEPLOY-STANDARD` ("Per-app nginx": a pass-through proxy whose `/health`, `/docs`, `/openapi.json` and `/` each `proxy_pass` to the app; "Trusted hosts": the `default_server` catch-all returning 444, or 400 behind another proxy). Name the file and the section it follows. Only a line the standard does not prescribe (an extra `location`, a header, a rate limit the repo added) is the repo's code.
+
+No slice is planned on these regions, and every attacker gets the list.
 
 ## 2. The profile: set up once, re-checked when the guard says so
 
@@ -109,6 +125,14 @@ The files its call graph reaches: <files>. Read them; follow calls out of the sl
 attack needs it.
 <if a lens was given: ATTACK ONLY THROUGH: <the lens>.>
 
+NOT THE CHANGE (the guards emit or prescribe this text; do not attack it):
+<the NOT THE CHANGE list from step 1, one region per line with its source>
+Attack how this slice uses this text, never the text itself. Do not read these regions looking for
+defects, and do not spend a probe on them: they are excluded even where the slice calls them or runs
+through them. A real defect you hit inside one while attacking the slice is a GUARD DEFECT: report it
+under that heading, with its one reproduction, and go back to the slice; propose no local patch and
+no replacement mechanism.
+
 For each route, job, entry point or site, ask how a realistic request, state or environment makes it do
 the wrong thing, and REPRODUCE it. Attack in this order:
 1. security: another user's or tenant's data, an unauthenticated or under-authorised path (start
@@ -164,7 +188,8 @@ CONSTRAINTS: read-only on the repo except <scratch>/<slice id>/ and your one tes
 changes or tracker writes.
 
 REPORT: CONFIRMED findings, most severe first: the route/job, what goes wrong, the reproducing test
-file or probe output, the one-line fix. Then UNREPRODUCED ones with the reason. Then what you did
+file or probe output, the one-line fix. Then GUARD DEFECTS: findings inside a NOT THE CHANGE region,
+each with its reproduction and the region's source. Then UNREPRODUCED ones with the reason. Then what you did
 not attack and why. Then every host your scripts connected to, read from the scripts and their output.
 ```
 
@@ -216,6 +241,8 @@ Then record the run in two places:
 - **The issue this run works, in LuxPM** (the owner's order to audit, or the audit epic the owner keeps). One activity titled `adversarial-audit run <date>`: the Plan line, the commit, the slices attacked and skipped (with why), and the counts CONFIRMED, REAL, NOT REAL, UNREPRODUCED and fixed. LuxPM holds the findings and their fixes; the file holds what was attacked, when, and what matters.
 
 ## 8. Work every finding in this run
+
+**A finding in what a guard emits or prescribes is a `/escalate`, never a local fix.** That is every GUARD DEFECT, and any finding inside a NOT THE CHANGE region (step 1). Never patch that text, and never replace it with a mechanism of your own: the escalation carries the reproduction, and the text stays as the guard ships it while it is open.
 
 Once every slice is verified, the attackers are done and the session that ran them works the findings, in severity order, every one: the attacker and the fixer are different passes, never different issues. Each finding's reproducing test moves into the suite, is seen to fail, the fix makes it pass, and it lands in this run's change. A finding found while fixing one is fixed in that same change. When a finding is the owner's call (a scope change, money, a delete), ask the owner ONE question listing every such finding with your recommendation for each, park the issue this run works `on_hold` with `waiting_on: "owner: <the question?>"`, and work the rest meanwhile. None is filed, set `backlog`, closed `dropped` or left as a stated limit. Once every finding of a run is fixed, delete that run's directory.
 
