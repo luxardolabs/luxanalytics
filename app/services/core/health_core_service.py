@@ -4,6 +4,7 @@ each bounded), the route the container healthcheck probes."""
 import asyncio
 import logging
 
+from redis.asyncio import Redis
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -29,6 +30,7 @@ READY_PING_TIMEOUT_SECONDS = 1.5
 # shielded, with a timeout of its own. That cleanup finishes here, off the answer, so the bound holds
 # for the whole reply; the set keeps each task referenced until it ends.
 _abandoned_pings: set[asyncio.Task[None]] = set()
+_redis_client_creations: set[asyncio.Task[Redis | None]] = set()
 
 
 class DatabaseNotReady(Exception):
@@ -136,7 +138,7 @@ class HealthCoreService:
         """Redis's answer to PING within READY_PING_TIMEOUT_SECONDS."""
         try:
             async with asyncio.timeout(READY_PING_TIMEOUT_SECONDS):
-                redis_client = await get_redis_client()
+                redis_client = await asyncio.shield(_shared_redis_client())
                 if redis_client:
                     await redis_client.ping()
                     return RedisHealth(status="healthy")
@@ -151,6 +153,16 @@ class HealthCoreService:
                 error="REDIS_URL is set but the Redis client could not connect",
             )
         return RedisHealth(status="not configured")
+
+
+def _shared_redis_client() -> asyncio.Task[Redis | None]:
+    """The shared client's creation as a task of its own, held until it ends: readiness waits on it
+    through a shield, so its bound never cancels a creation every other request shares (a cancelled
+    creation closes the client it was making)."""
+    creation = asyncio.create_task(get_redis_client())
+    _redis_client_creations.add(creation)
+    creation.add_done_callback(_redis_client_creations.discard)
+    return creation
 
 
 def _pool_stats() -> PoolStats | None:

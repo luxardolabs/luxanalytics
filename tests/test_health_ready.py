@@ -86,6 +86,36 @@ async def test_liveness_answers_while_the_database_hangs(
     assert response.json()["status"] == "ok"
 
 
+async def test_a_readiness_timeout_never_cancels_the_shared_redis_clients_creation(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Readiness may be the first caller to create the Redis client every request shares: its
+    bound cuts its own wait, never the creation, which a cancel would close."""
+    created: list[str] = []
+
+    async def answers() -> None:
+        return None
+
+    async def slow_creation() -> None:
+        try:
+            await asyncio.sleep(0.4)
+        except asyncio.CancelledError:
+            created.append("cancelled")
+            raise
+        created.append("created")
+
+    monkeypatch.setattr(health_core_service, "ping_database", answers)
+    monkeypatch.setattr(health_core_service, "get_redis_client", slow_creation)
+    monkeypatch.setattr(health_core_service, "READY_PING_TIMEOUT_SECONDS", 0.1)
+
+    response = await client.get("/health/ready")
+    await asyncio.sleep(0.6)
+
+    assert response.status_code == 200
+    assert response.json()["redis"]["status"] == "unhealthy"
+    assert created == ["created"]
+
+
 class _HangingRedis:
     async def ping(self) -> None:
         await asyncio.sleep(30)
