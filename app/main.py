@@ -108,8 +108,9 @@ async def run_migrations() -> None:
 async def wait_for_database() -> None:
     """Wait for the database to answer SELECT 1 within DB_WAIT_DEADLINE_SECONDS, trying every
     DB_WAIT_RETRY_SECONDS; each try gets DB_CONNECT_ATTEMPT_SECONDS or what is left of the
-    deadline. Past the deadline the process exits 1. A database that freezes after this wait
-    (during migrations) is not covered: alembic runs unbounded."""
+    deadline. Past the deadline startup fails and uvicorn exits 3; a try cut at the deadline first
+    waits for asyncpg's shielded close of its connection (up to 2 s). A database that freezes
+    after this wait (during migrations) is not covered: alembic runs unbounded."""
     logger.info("⏳ Waiting for database to be ready...")
 
     loop = asyncio.get_running_loop()

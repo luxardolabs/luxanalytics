@@ -19,7 +19,8 @@ async def test_ready_answers_200_while_the_database_answers(
     response = await client.get("/health/ready")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ready"}
+    assert response.json()["status"] == "ready"
+    assert response.json()["database"]["status"] == "healthy"
 
 
 async def test_ready_answers_503_when_the_database_refuses(
@@ -38,7 +39,8 @@ async def test_ready_answers_503_when_the_database_refuses(
         response = await client.get("/health/ready")
 
     assert response.status_code == 503
-    assert response.json() == {"status": "unavailable"}
+    assert response.json()["status"] == "unavailable"
+    assert response.json()["database"]["status"] == "unhealthy"
     assert "Readiness: the database did not answer" in caplog.text
 
 
@@ -66,3 +68,45 @@ async def test_ready_is_answered_for_the_probes_own_host(client: AsyncClient) ->
 
     assert response.status_code in {200, 503}
     assert response.text != "Invalid host header"
+
+
+async def test_liveness_answers_while_the_database_hangs(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GET /health does no I/O: it names the build whatever the database does."""
+
+    async def wedged() -> None:
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(health_core_service, "ping_database", wedged)
+
+    response = await asyncio.wait_for(client.get("/health"), 2)
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+
+class _HangingRedis:
+    async def ping(self) -> None:
+        await asyncio.sleep(30)
+
+
+async def test_readiness_reports_a_hanging_redis_within_its_bound(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Redis is reported, not gated on, and its PING is bounded like the database's."""
+
+    async def answers() -> None:
+        return None
+
+    async def hanging_client() -> _HangingRedis:
+        return _HangingRedis()
+
+    monkeypatch.setattr(health_core_service, "ping_database", answers)
+    monkeypatch.setattr(health_core_service, "get_redis_client", hanging_client)
+    monkeypatch.setattr(health_core_service, "READY_PING_TIMEOUT_SECONDS", 0.2)
+
+    response = await asyncio.wait_for(client.get("/health/ready"), 2)
+
+    assert response.status_code == 200
+    assert response.json()["redis"]["status"] == "unhealthy"

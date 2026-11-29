@@ -1,5 +1,5 @@
-"""GET /health (liveness, monitoring and `make smoke`) and GET /health/ready (the container
-healthcheck)."""
+"""GET /health (liveness: the build that is running, for `make smoke` and monitoring) and
+GET /health/ready (readiness: database, pool and Redis, for the container healthcheck)."""
 
 from typing import Literal
 
@@ -29,20 +29,21 @@ class RedisHealth(BaseModel):
     error: str | None = None
 
 
-class ReadinessResponse(BaseModel):
-    """200 with "ready" while the database answers, 503 with "unavailable" otherwise."""
+class LivenessResponse(BaseModel):
+    """The process answers, and which build it is: no I/O, so it answers whatever the stores do."""
 
-    status: Literal["ready", "unavailable"]
-
-
-class HealthResponse(BaseModel):
-    """`status` is "healthy" when the database answers, otherwise "degraded"."""
-
-    status: Literal["healthy", "degraded"]
-    timestamp: float
+    status: Literal["ok"]
     version: str
     # The commit the running image was built from (`make smoke` checks the deploy is this build).
     build_commit: str | None
     build_timestamp: str | None
+
+
+class ReadinessResponse(BaseModel):
+    """200 with "ready" while the database answers SELECT 1 within the bound, 503 with
+    "unavailable" otherwise. Redis is reported, not gated on: without it the rate limits count in
+    memory and the app still serves."""
+
+    status: Literal["ready", "unavailable"]
     database: DatabaseHealth
     redis: RedisHealth

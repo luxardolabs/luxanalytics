@@ -1,4 +1,4 @@
-"""A Redis client that cannot be created: /health says so, a silent server costs a bounded connect,
+"""A Redis client that cannot be created: /health/ready says so, a silent server costs a bounded connect,
 and the failure's traceback is logged once per interval, not once per request."""
 
 import asyncio
@@ -36,7 +36,7 @@ async def test_health_reports_a_configured_redis_whose_client_failed(
     monkeypatch.setattr(settings, "REDIS_URL", "redis://redis-test:6379/0")
     monkeypatch.setattr(health_core_service, "get_redis_client", _no_client)
 
-    body = (await client.get("/health")).json()
+    body = (await client.get("/health/ready")).json()
 
     assert body["redis"]["status"] == "unhealthy"
     assert body["redis"]["error"]
@@ -48,7 +48,7 @@ async def test_health_reports_an_unset_redis_as_not_configured(
     monkeypatch.setattr(settings, "REDIS_URL", None)
     monkeypatch.setattr(health_core_service, "get_redis_client", _no_client)
 
-    body = (await client.get("/health")).json()
+    body = (await client.get("/health/ready")).json()
 
     assert body["redis"] == {"status": "not configured", "error": None}
 

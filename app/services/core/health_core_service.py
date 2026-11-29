@@ -1,9 +1,8 @@
-"""HealthCoreService — the liveness report (database reachability + pool counters, Redis) and the
-readiness check the container healthcheck probes."""
+"""HealthCoreService — liveness (the running build, no I/O) and readiness (database, pool and Redis,
+each bounded), the route the container healthcheck probes."""
 
 import asyncio
 import logging
-import time
 
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
@@ -14,8 +13,9 @@ from app.core.telemetry import create_service_span, record_exception_in_span
 from app.crud.health_crud import ping_database, pool_counters
 from app.schemas.health_schema import (
     DatabaseHealth,
-    HealthResponse,
+    LivenessResponse,
     PoolStats,
+    ReadinessResponse,
     RedisHealth,
 )
 
@@ -32,7 +32,14 @@ _abandoned_pings: set[asyncio.Task[None]] = set()
 
 
 class DatabaseNotReady(Exception):
-    """The database did not answer SELECT 1 within READY_PING_TIMEOUT_SECONDS."""
+    """The database did not answer SELECT 1 within READY_PING_TIMEOUT_SECONDS. From readiness() it
+    carries the whole report, which the route answers with a 503."""
+
+    def __init__(self, report: ReadinessResponse | None = None) -> None:
+        super().__init__(
+            "the database did not answer SELECT 1 within the readiness bound"
+        )
+        self.report = report
 
 
 def _reap_abandoned_ping(ping: asyncio.Task[None]) -> None:
@@ -86,54 +93,77 @@ class HealthCoreService:
                 )
                 raise DatabaseNotReady from e
 
-    async def report(self) -> HealthResponse:
-        """`status` is "healthy" when the database answers, otherwise "degraded"."""
-        with create_service_span("HealthCoreService", "report"):
-            counters = pool_counters()
-            pool = None
-            if counters is not None:
-                size, checked_in, checked_out, overflow = counters
-                pool = PoolStats(
-                    size=size,
-                    checked_in=checked_in,
-                    checked_out=checked_out,
-                    overflow=overflow,
-                    total=checked_in + checked_out,
-                    pool_size_setting=settings.DB_POOL_SIZE,
-                    max_overflow_setting=settings.DB_POOL_MAX_OVERFLOW,
+    async def readiness(self) -> ReadinessResponse:
+        """The database check, with Redis's checked alongside it (each bounded) and the pool
+        counters. Returns the report while the database answers; raises DatabaseNotReady carrying
+        it when the database does not."""
+        with create_service_span("HealthCoreService", "readiness"):
+            redis_check = asyncio.create_task(self._redis_health())
+            pool = _pool_stats()
+            try:
+                await self.ensure_ready()
+            except DatabaseNotReady as e:
+                cause = e.__cause__
+                database = DatabaseHealth(
+                    status="unhealthy",
+                    error=(str(cause) or type(cause).__name__) if cause else str(e),
+                    pool=pool,
                 )
+                report = ReadinessResponse(
+                    status="unavailable", database=database, redis=await redis_check
+                )
+                raise DatabaseNotReady(report) from e
+            except BaseException:
+                redis_check.cancel()
+                raise
+            return ReadinessResponse(
+                status="ready",
+                database=DatabaseHealth(status="healthy", pool=pool),
+                redis=await redis_check,
+            )
 
-            database = DatabaseHealth(status="healthy", pool=pool)
-            try:
-                await ping_database()
-            except (SQLAlchemyError, OSError) as e:
-                record_exception_in_span(e)
-                database = DatabaseHealth(status="unhealthy", error=str(e), pool=pool)
-
-            redis = RedisHealth(status="healthy")
-            try:
-                redis_client = await get_redis_client()
-                if redis_client:
-                    await redis_client.ping()
-                elif settings.REDIS_URL:
-                    # Configured, but the client could not be created: the rate limits are
-                    # counting per process, in memory.
-                    redis = RedisHealth(
-                        status="unhealthy",
-                        error="REDIS_URL is set but the Redis client could not connect",
-                    )
-                else:
-                    redis = RedisHealth(status="not configured")
-            except (RedisError, OSError) as e:
-                record_exception_in_span(e)
-                redis = RedisHealth(status="unhealthy", error=str(e))
-
-            return HealthResponse(
-                status="healthy" if database.status == "healthy" else "degraded",
-                timestamp=time.time(),
+    def liveness(self) -> LivenessResponse:
+        """The running build, from settings only."""
+        with create_service_span("HealthCoreService", "liveness"):
+            return LivenessResponse(
+                status="ok",
                 version=settings.APP_VERSION,
                 build_commit=settings.BUILD_COMMIT,
                 build_timestamp=settings.BUILD_TIMESTAMP,
-                database=database,
-                redis=redis,
             )
+
+    async def _redis_health(self) -> RedisHealth:
+        """Redis's answer to PING within READY_PING_TIMEOUT_SECONDS."""
+        try:
+            async with asyncio.timeout(READY_PING_TIMEOUT_SECONDS):
+                redis_client = await get_redis_client()
+                if redis_client:
+                    await redis_client.ping()
+                    return RedisHealth(status="healthy")
+        except (RedisError, OSError, TimeoutError) as e:
+            record_exception_in_span(e)
+            return RedisHealth(status="unhealthy", error=str(e) or type(e).__name__)
+        if settings.REDIS_URL:
+            # Configured, but the client could not be created: the rate limits are counting per
+            # process, in memory.
+            return RedisHealth(
+                status="unhealthy",
+                error="REDIS_URL is set but the Redis client could not connect",
+            )
+        return RedisHealth(status="not configured")
+
+
+def _pool_stats() -> PoolStats | None:
+    counters = pool_counters()
+    if counters is None:
+        return None
+    size, checked_in, checked_out, overflow = counters
+    return PoolStats(
+        size=size,
+        checked_in=checked_in,
+        checked_out=checked_out,
+        overflow=overflow,
+        total=checked_in + checked_out,
+        pool_size_setting=settings.DB_POOL_SIZE,
+        max_overflow_setting=settings.DB_POOL_MAX_OVERFLOW,
+    )

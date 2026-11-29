@@ -5,16 +5,16 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST
 
 from app.core.metrics import get_prometheus_metrics
-from app.schemas.health_schema import HealthResponse, ReadinessResponse
+from app.schemas.health_schema import LivenessResponse, ReadinessResponse
 from app.services.core.health_core_service import DatabaseNotReady, HealthCoreService
 
 router = APIRouter()
 
 
-@router.get("/health", response_model=HealthResponse, name="system.health")
-async def health_check() -> HealthResponse:
-    """Liveness: database pool stats and the build commit (`make smoke` reads it)."""
-    return await HealthCoreService().report()
+@router.get("/health", response_model=LivenessResponse, name="system.health")
+async def health_check() -> LivenessResponse:
+    """Liveness: the running build (`make smoke` checks its commit). No I/O."""
+    return HealthCoreService().liveness()
 
 
 @router.get(
@@ -24,15 +24,13 @@ async def health_check() -> HealthResponse:
     name="system.health_ready",
 )
 async def health_ready() -> ReadinessResponse | JSONResponse:
-    """Readiness, for the container healthcheck: 200 while the database answers, else 503."""
+    """Readiness, for the container healthcheck: 200 while the database answers, else 503; the
+    body reports the database, its pool and Redis."""
     try:
-        await HealthCoreService().ensure_ready()
-    except DatabaseNotReady:
-        return JSONResponse(
-            ReadinessResponse(status="unavailable").model_dump(),
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        )
-    return ReadinessResponse(status="ready")
+        return await HealthCoreService().readiness()
+    except DatabaseNotReady as e:
+        body = e.report.model_dump() if e.report else {"status": "unavailable"}
+        return JSONResponse(body, status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
 @router.get("/metrics", name="system.metrics")

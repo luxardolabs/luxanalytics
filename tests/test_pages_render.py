@@ -39,9 +39,14 @@ async def test_dashboard_renders_after_real_login(client: AsyncClient) -> None:
 
 @pytest.mark.db
 async def test_health_reports_the_typed_contract(client: AsyncClient) -> None:
-    response = await client.get("/health")
+    live = await client.get("/health")
+    assert live.status_code == 200
+    assert set(live.json()) == {"status", "version", "build_commit", "build_timestamp"}
+    assert live.json()["status"] == "ok"
+
+    response = await client.get("/health/ready")
     assert response.status_code == 200
     body = response.json()
-    assert body["status"] == "healthy"
+    assert body["status"] == "ready"
     assert body["database"]["status"] == "healthy"
     assert body["redis"]["status"] in {"healthy", "not configured"}
