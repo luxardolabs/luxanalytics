@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.377.10",
+  "guard_version": "0.378.0",
   "repo": "/repo",
   "targets": [
     {
@@ -957,14 +957,14 @@
         },
         {
           "rule": "fw.no_dynamic_column_sort",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.29.0",
-          "violations": 0,
+          "violations": 1,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
-          "fix": "",
+          "fix": "Map sort keys to columns via an allowlist (dict/enum; unknown key \u2192 safe default) \u2014 never a bare getattr(Model, sort_by), and never a key spliced into `text()` / `literal_column()`. For a GENERIC field accessor (a base-crud get_by_field(field_name=\u2026)), the fleet's answer is a named method per field on the concrete crud \u2014 `select(Model).where(Model.code == code)`, which mypy type-checks and which 12 of 13 fleet base_cruds do instead of a dynamic accessor. If a generic primitive is genuinely wanted, narrow the key's domain before resolving it (membership-test it against `sqlalchemy.inspect(self.model).columns`, `Model.__table__.c`, or a container of string literals; unknown key \u2192 raise) \u2014 that shape is recognised and passes. 'Every caller passes a literal today' is not a fix: the primitive still accepts any string, so the next caller is the defect. See --playbook pagination \u00a7'Safe sort in the crud' and \u00a7'A generic field accessor'.",
           "example": ""
         },
         {
@@ -2240,6 +2240,66 @@
           "example": ""
         },
         {
+          "rule": "fw.lifespan_waits_for_database",
+          "status": "PASS",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.soft_delete_mixin",
+          "status": "PASS",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.soft_delete_no_hand_filter",
+          "status": "PASS",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.soft_delete_wired",
+          "status": "PASS",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.soft_delete_partial_unique",
+          "status": "PASS",
+          "since": "0.378.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "fix": "",
+          "example": ""
+        },
+        {
           "rule": "obs.method_span",
           "status": "PASS",
           "since": "0.10.0",
@@ -2397,8 +2457,8 @@
         }
       ],
       "summary": {
-        "PASS": 160,
-        "FAIL": 0,
+        "PASS": 164,
+        "FAIL": 1,
         "XFAIL": 0,
         "XPASS": 0,
         "INERT": 39
@@ -3117,13 +3177,13 @@
       },
       {
         "rule": "repo.compose_healthcheck_canonical",
-        "status": "PASS",
+        "status": "INERT",
         "since": "0.376.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
-        "inert": false,
-        "inert_reason": "",
+        "inert": true,
+        "inert_reason": "the runtime of a service on an image this repo builds is not read, so its one healthcheck is undecided: service `luxanalytics_backup` (its image is FROM `postgres:16-alpine`, no runtime this rule knows)",
         "fix": "",
         "example": ""
       },
@@ -3236,6 +3296,18 @@
         "example": ""
       },
       {
+        "rule": "repo.prod_deploy_wired",
+        "status": "PASS",
+        "since": "0.378.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
         "rule": "repo.poetry_version_consistent",
         "status": "PASS",
         "since": "0.268.0",
@@ -3275,6 +3347,18 @@
         "rule": "repo.migration_notnull_safe",
         "status": "PASS",
         "since": "0.239.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.migrations_run_at_deploy",
+        "status": "PASS",
+        "since": "0.378.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
@@ -3381,20 +3465,20 @@
       }
     ],
     "summary": {
-      "PASS": 78,
+      "PASS": 79,
       "FAIL": 0,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 3
+      "INERT": 4
     }
   },
   "summary": {
-    "PASS": 238,
-    "FAIL": 0,
+    "PASS": 243,
+    "FAIL": 1,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 42
+    "INERT": 43
   },
-  "commit": "56eddf0196e44a8995bfa1be2a680418d1a71bc7",
-  "generated_at": "2026-11-29T08:47:25Z"
+  "commit": "7e7ab9b1737e24da5bea264e06c7b905d8b45947",
+  "generated_at": "2026-11-30T22:38:43Z"
 }
