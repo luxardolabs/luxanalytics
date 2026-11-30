@@ -69,9 +69,13 @@ async def test_ready_answers_503_within_its_bound_when_the_database_hangs(
     assert response.json() == {"detail": "Database did not answer"}
 
 
-async def test_ready_is_answered_for_the_probes_own_host(client: AsyncClient) -> None:
+async def test_ready_is_answered_for_the_probes_own_host(
+    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The emitted probe sends `Host: 127.0.0.1:<port>`, which ALLOWED_HOSTS never lists: the route
     is one of the Host check's health paths, so the check does not refuse it."""
+    monkeypatch.setattr(sys.modules[ROUTER], "async_engine", fake_db_engine.answers())
+
     response = await client.get("/health/ready", headers={"Host": "127.0.0.1:4000"})
 
     assert response.status_code in {200, 503}
