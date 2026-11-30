@@ -106,9 +106,11 @@ app/
 │       ├── request_middleware.py   # Logging, rate limit middleware
 │       └── security_headers.py    # CSP, HSTS, X-Frame-Options
 ├── db/
-│   └── database.py          # Async SQLAlchemy engine + the two session owners (get_db, get_db_context)
+│   ├── database.py          # Async SQLAlchemy engine + the two session owners (get_db, get_db_context); soft delete installed on the factory
+│   ├── db_wait.py           # Emitted (luxarch --emit db-wait): the startup wait (lifespan's first statement) and readiness's database_ready
+│   └── soft_delete.py       # Emitted (luxarch --emit soft-delete): SoftDeleteMixin, live_unique, the hook that hides deleted rows (`include_deleted` opts in)
 ├── models/
-│   ├── base_model.py        # Base (canonical naming_convention), UUIDMixin, TimestampMixin, SoftDeleteMixin
+│   ├── base_model.py        # Base (canonical naming_convention), UUIDMixin, TimestampMixin; UUIDBaseModel takes the emitted SoftDeleteMixin
 │   ├── event_model.py       # Event with promoted columns + properties JSONB
 │   ├── device_model.py      # Device table: one row per (app_id, device_id) install, upserted on ingest
 │   └── app_model.py         # App registration (public_id, project_id)
@@ -196,17 +198,17 @@ The private fleet registry (`$(REGISTRY)` in `Makefile.local`) holds every build
 ### Production (OVH via jump host)
 
 ```bash
-make prod-deploy      # prod-pin + prod-sync + pull + restart on production
-make prod-sync        # Sync deploy/prod (compose + .env.prod + nginx conf) to the prod node
-make prod-pin         # Pin TAG in .env.prod to a released version (PROD_TAG=… to roll back)
+make prod-deploy      # The emitted prod-deploy block: pin TAG, send compose.yml + env (as .env), pull, migrate once (PROD_MIGRATE), recreate, wait healthy, verify /health names VERSION
+make prod-deploy VERSION=<older> PROD_MIGRATE=   # Roll back to a released version, without its migrations
+make prod-sync        # Send compose.yml and deploy/prod/.env.prod (as .env) to the node; restarts nothing
 make prod-release     # release + release-public + prod-deploy (full release)
+make prod-health      # FAIL unless every prod container is running and healthy, then the live version
+make prod-ps          # Container status on prod
+make prod-logs        # Follow production logs
 make prod-restart     # Restart app container only
 make prod-stop        # Stop all production containers
-make prod-logs        # Tail production logs
-make prod-status      # Container status on prod
 make prod-shell       # Bash into prod app container
 make prod-shell-db    # psql into prod database
-make prod-migrate     # Run migrations on prod
 make prod-backup      # Backup prod DB → local backups/
 make prod-restore FILE=…  # Restore a dump into prod's EMPTY database (atomic; signs every session out)
 make prod-nginx       # Push nginx config + reload
@@ -265,13 +267,15 @@ make prod-release
 
 ## Production Infrastructure
 
-- **Host**: the prod node behind an ssh jump host — `PROD_HOST` / `PROD_JUMP` in `Makefile.local`
+- **Host**: the prod node behind an ssh jump host — `PROD_NODE` / `PROD_JUMP` in `Makefile.local` (an older `PROD_HOST=user@node` still works)
 - **Path**: `/opt/luxardolabs/luxanalytics`
 - **Registry**: builds go to the private fleet registry `$(REGISTRY)/luxardolabs/luxanalytics` (host in `Makefile.local`); releases are promoted to `ghcr.io/luxardolabs/luxanalytics`, and prod runs `${REGISTRY}/luxardolabs/luxanalytics:${TAG}` with `REGISTRY=ghcr.io` and `TAG` set in `deploy/prod/.env.prod`
 - **Nginx**: Reverse proxy config at `deploy/prod/analytics.luxardolabs.com.conf`
-- **Compose**: the ONE `compose.yml` (repo root) with `.env.prod` — `make prod-sync` ships `compose.yml`, `scripts/init.sql`, `scripts/backup.sh` and `deploy/prod/.env.prod` to the node; environments differ only by `.env.<env>` (template `.env.example`), the dev-only nginx is the `dev` profile, compose never builds
+- **Compose**: the ONE `compose.yml` (repo root) — `make prod-sync` / `prod-deploy` send it and `deploy/prod/.env.prod` (installed as the node's `.env`) and nothing else: no service bind-mounts a tracked file. The app's `env_file` is `${APP_ENV_FILE}` (`.env.dev` in dev, `.env` on the node, `test-suite.env` in the suite); environments differ only by their env file (template `.env.example`), the dev-only nginx is the `dev` profile, compose never builds
+- **Images**: two per release, one VERSION (`IMAGES := app backup`): the app, and `luxanalytics-backup` (postgres:16-alpine with `scripts/backup.sh`, `docker/backup/Dockerfile`)
+- **Migrations**: the deploy runs `alembic upgrade head` once (`DEV_MIGRATE` / `PROD_MIGRATE`); the app's start never migrates (`repo.migrations_run_at_deploy`). The lifespan's first statement is the emitted db-wait (`app/db/db_wait.py`); readiness answers from its `database_ready`
 - **Port mapping**: 4000:4000 (no mental remapping)
-- **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. Events are never deleted (owner ruling)
+- **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`, baked into the backup image): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. Events are never deleted (owner ruling)
 
 ## Environment Variables
 

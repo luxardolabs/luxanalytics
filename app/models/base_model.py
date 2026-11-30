@@ -4,7 +4,7 @@ Base model classes and mixins.
 Provides:
 - UUID primary keys
 - Timestamps (created_at, updated_at)
-- Soft delete support (deleted_at)
+- Soft delete support (the emitted SoftDeleteMixin, from app/db/soft_delete.py)
 """
 
 from datetime import UTC, datetime
@@ -14,6 +14,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import DateTime, MetaData
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from app.db.soft_delete import SoftDeleteMixin
 
 # luxarch:naming-convention asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit naming-convention`.
 # Canonical fleet SQLAlchemy MetaData naming convention — emitted by `luxarch --emit naming-convention`.
@@ -92,23 +94,6 @@ class TimestampMixin:
     )
 
 
-class SoftDeleteMixin:
-    """Mixin that adds soft delete support."""
-
-    deleted_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        index=True,
-    )
-
-    def soft_delete(self) -> None:
-        self.deleted_at = datetime.now(UTC)
-
-    @property
-    def is_deleted(self) -> bool:
-        return self.deleted_at is not None
-
-
 class UUIDTimestampModel(Base, UUIDMixin, TimestampMixin):
     """Base model with UUID primary key and timestamps, no soft delete.
 
@@ -122,7 +107,8 @@ class UUIDTimestampModel(Base, UUIDMixin, TimestampMixin):
 
 
 class UUIDBaseModel(Base, UUIDMixin, TimestampMixin, SoftDeleteMixin):
-    """Base model with UUID primary key, timestamps, and soft delete.
+    """Base model with UUID primary key, timestamps, and soft delete (the emitted SoftDeleteMixin,
+    app/db/soft_delete.py: every ORM statement through the session hides deleted rows).
 
     Use as the base for most entity models (apps, devices).
     """

@@ -38,7 +38,11 @@ async def test_dashboard_renders_after_real_login(client: AsyncClient) -> None:
 
 
 @pytest.mark.db
-async def test_health_reports_the_typed_contract(client: AsyncClient) -> None:
+async def test_health_reports_the_typed_contract(
+    client: AsyncClient, real_commits: None
+) -> None:
+    # Readiness pings on db-wait's own pooled connection, as the container probe does: outside the
+    # test's rolled-back transaction (`real_commits`); SELECT 1 writes nothing.
     live = await client.get("/health")
     assert live.status_code == 200
     assert set(live.json()) == {"status", "version", "build_commit", "build_timestamp"}

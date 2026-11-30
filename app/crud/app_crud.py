@@ -1,8 +1,10 @@
-"""App CRUD — all app table queries."""
+"""App CRUD — all app table queries. Deleted apps are hidden from every statement by the soft-delete
+hook (app/db/soft_delete.py); the reads that must see them say so (`include_deleted`)."""
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
 from app.models.event_model import Event
 
@@ -10,43 +12,47 @@ from app.models.event_model import Event
 class AppCRUD:
     async def get_by_public_id(self, db: AsyncSession, public_id: str) -> App | None:
         result = await db.execute(
-            select(App).where(
-                App.public_id == public_id, App.is_active, App.deleted_at.is_(None)
-            )
+            select(App).where(App.public_id == public_id, App.is_active)
         )
         return result.scalar_one_or_none()
 
     async def get_by_project_id(self, db: AsyncSession, project_id: str) -> App | None:
         result = await db.execute(
-            select(App).where(
-                App.project_id == project_id, App.is_active, App.deleted_at.is_(None)
-            )
+            select(App).where(App.project_id == project_id, App.is_active)
         )
         return result.scalar_one_or_none()
 
     async def get_by_app_id(self, db: AsyncSession, app_id: str) -> App | None:
         """The live app with this app_id (a deleted one is not found)."""
-        result = await db.execute(
-            select(App).where(App.app_id == app_id, App.deleted_at.is_(None))
-        )
+        result = await db.execute(select(App).where(App.app_id == app_id))
         return result.scalar_one_or_none()
 
     async def get_by_app_id_including_deleted(
         self, db: AsyncSession, app_id: str
     ) -> App | None:
         """The app holding this app_id, deleted or not: a deleted row keeps its app_id."""
-        result = await db.execute(select(App).where(App.app_id == app_id))
+        result = await db.execute(
+            select(App)
+            .where(App.app_id == app_id)
+            .execution_options(**{INCLUDE_DELETED: True})
+        )
         return result.scalar_one_or_none()
 
     async def exists_by_app_id(self, db: AsyncSession, app_id: str) -> bool:
-        """Whether a row holds this app_id, in any state: the unique index covers them all."""
-        result = await db.execute(select(App.id).where(App.app_id == app_id).limit(1))
+        """Whether a row holds this app_id, deleted or not: a deleted app keeps its app_id for good
+        (owner ruling, LUXANALYTI-104), though the database's key covers live rows only."""
+        result = await db.execute(
+            select(App.id)
+            .where(App.app_id == app_id)
+            .limit(1)
+            .execution_options(**{INCLUDE_DELETED: True})
+        )
         return result.first() is not None
 
     async def get_all(
         self, db: AsyncSession, include_inactive: bool = False
     ) -> list[App]:
-        query = select(App).where(App.deleted_at.is_(None))
+        query = select(App)
         if not include_inactive:
             query = query.where(App.is_active.is_(True))
         query = query.order_by(App.created_at.desc())
@@ -73,7 +79,7 @@ class AppCRUD:
 
     async def restore(self, db: AsyncSession, app: App) -> App:
         """Bring a deleted app back, active, with its app_id and events as they were."""
-        app.deleted_at = None
+        app.restore()
         app.is_active = True
         return await self.update(db, app)
 
@@ -82,7 +88,6 @@ class AppCRUD:
         result = await db.execute(
             select(App)
             .where(
-                App.deleted_at.is_(None),
                 (App.name.ilike(pattern))
                 | (App.app_id.ilike(pattern))
                 | (App.organization.ilike(pattern))

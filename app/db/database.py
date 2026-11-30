@@ -6,6 +6,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.db.soft_delete import install_soft_delete
 
 # Re-export Base from models.base for backward compatibility
 from app.models.base_model import Base  # noqa: F401
@@ -40,8 +41,10 @@ async_engine = create_async_engine(
     hide_parameters=True,
 )
 
-# Async session factory
+# Async session factory; every ORM statement through it hides soft-deleted rows (the emitted
+# soft-delete hook): a read that must see them says `include_deleted` on the statement.
 AsyncSessionLocal = async_sessionmaker(async_engine, expire_on_commit=False)
+install_soft_delete(AsyncSessionLocal)
 
 
 async def get_db() -> AsyncIterator[AsyncSession]:

@@ -44,7 +44,6 @@ services:
       - pg_stat_statements.track=top
     volumes:
       - luxanalytics_postgres_data:/var/lib/postgresql/data
-      - ./scripts/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       # Over TCP with the real role: over the socket it answers while initdb's temporary server runs.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "luxanalytics", "-d", "luxanalytics"]
@@ -76,8 +75,10 @@ services:
     restart: unless-stopped
     oom_score_adj: -500
     logging: *logging
+    # The env file compose was given, by name: `.env.dev` in dev; on the prod node `.env`, the name the
+    # prod-deploy block installs deploy/prod/.env.prod under.
     env_file:
-      - .env.${DEPLOY_ENV:?set DEPLOY_ENV (dev|prod) in .env.<env>}
+      - ${APP_ENV_FILE:?set APP_ENV_FILE in .env.<env> (.env.dev in dev, .env in prod)}
     expose:
       - "4000"
     depends_on:
@@ -129,7 +130,9 @@ services:
   # Daily pg_dump keeping the newest 14 (scripts/backup.sh; LUXANALYTI-14), on when
   # COMPOSE_PROFILES includes `backup` (prod). Dumps land in ./backups beside the stack; `make prod-backup` still pulls one off-node.
   luxanalytics_backup:
-    image: postgres:16-alpine
+    # postgres:16-alpine with scripts/backup.sh baked in (docker/backup/Dockerfile), released with the
+    # app at the same TAG: the node holds no file beside compose.yml and .env.
+    image: ${REGISTRY:?set REGISTRY in .env.<env>}/luxardolabs/luxanalytics-backup:${TAG:?make dev-deploy / make prod-deploy pins TAG in .env.<env>}
     container_name: luxanalytics_backup
     profiles: ["backup"]
     restart: unless-stopped
@@ -142,10 +145,8 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.<env>}
     volumes:
       - ./backups:/backups
-      - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
     tmpfs:
       - /var/lib/postgresql/data
-    entrypoint: ["sh", "/usr/local/bin/backup.sh"]
     # Red when no scheduled dump is from the last two days (a run of failed dumps). `! -mmin -0`
     # skips a file dated in the future, which would otherwise keep it green forever.
     healthcheck:

@@ -18,7 +18,7 @@ from app.services.core.app_core_service import AppCoreService
 async def test_a_duplicate_is_recognised_whatever_the_unique_index_is_called(
     dashboard_client: AsyncClient, db: AsyncSession, sample_app: App
 ) -> None:
-    await db.execute(text("ALTER INDEX ix_apps_app_id RENAME TO apps_app_id_key"))
+    await db.execute(text("ALTER INDEX uq_apps_app_id RENAME TO apps_app_id_key"))
 
     response = await dashboard_client.post(
         "/apps/", data={"name": "Dup", "app_id": sample_app.app_id}

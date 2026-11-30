@@ -3,6 +3,7 @@ and the failure's traceback is logged once per interval, not once per request.""
 
 import asyncio
 import logging
+import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Iterator
@@ -21,6 +22,7 @@ import app.services.core.health_core_service as health_core_service
 from app.core.config import settings
 from app.core.limiter import client_key, limiter
 from app.core.redis_client import OUTAGE_LOG_INTERVAL
+from tests import fake_db_engine
 from tests.redis_proxy import StallingProxy, stalling_proxy
 
 INIT_FAILED = "Failed to initialize Redis client"
@@ -30,9 +32,20 @@ async def _no_client() -> None:
     return None
 
 
+def _database_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Readiness reports Redis only once the database has answered (db-wait's ping on the route's
+    engine): an engine that answers, so these tests read Redis's part alone."""
+    monkeypatch.setattr(
+        sys.modules["app.api.v1.routers.system_router"],
+        "async_engine",
+        fake_db_engine.answers(),
+    )
+
+
 async def test_health_reports_a_configured_redis_whose_client_failed(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _database_answers(monkeypatch)
     monkeypatch.setattr(settings, "REDIS_URL", "redis://redis-test:6379/0")
     monkeypatch.setattr(health_core_service, "get_redis_client", _no_client)
 
@@ -45,6 +58,7 @@ async def test_health_reports_a_configured_redis_whose_client_failed(
 async def test_health_reports_an_unset_redis_as_not_configured(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    _database_answers(monkeypatch)
     monkeypatch.setattr(settings, "REDIS_URL", None)
     monkeypatch.setattr(health_core_service, "get_redis_client", _no_client)
 

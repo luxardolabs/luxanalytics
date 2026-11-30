@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.selectable import ScalarSelect, Subquery
 
+from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
 from app.models.event_model import Event
 
@@ -386,11 +387,13 @@ class EventCRUD:
         deleted = select(App.app_id).where(
             App.app_id == Event.app_id, App.deleted_at.is_not(None)
         )
+        # The deleted apps' ids: the subquery must see deleted rows, which the soft-delete hook hides.
         query = (
             select(Event.app_id, func.count(Event.id).label("total_events"))
             .where(~deleted.exists())
             .group_by(Event.app_id)
             .order_by(Event.app_id)
+            .execution_options(**{INCLUDE_DELETED: True})
         )
         # unbounded-reads: one row per app_id; ingest stores only an HMAC_KEYS key or a registered App's id
         result = await db.execute(query)

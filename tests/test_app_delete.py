@@ -8,8 +8,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.event_crud import event_crud
+from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
 from app.models.event_model import Event
+from app.schemas.app_schema import AppCreate
 from app.scripts.seed_sdk_app import SDK_APP_ID, ensure_sdk_app
 from app.services.core.app_core_service import AppCoreService
 from tests.test_apps_web import _login
@@ -45,8 +47,47 @@ async def test_a_deleted_apps_id_cannot_be_registered_again(
     assert "deleted app" in again.text
     # The events stay, held by the deleted app's row.
     assert await _event_count(db, sample_app.app_id) == kept
-    rows = await db.execute(select(App).where(App.app_id == sample_app.app_id))
+    rows = await db.execute(
+        select(App)
+        .where(App.app_id == sample_app.app_id)
+        .execution_options(**{INCLUDE_DELETED: True})
+    )
     assert len(rows.scalars().all()) == 1
+
+
+@pytest.mark.db
+async def test_a_deleted_app_is_hidden_from_the_session_and_its_id_stays_taken(
+    db: AsyncSession, sample_app: App
+) -> None:
+    """The soft-delete hook hides the deleted row from every plain read; the database's key covers
+    live rows only (live_unique), so create_app is what keeps the deleted app's id taken."""
+    core = AppCoreService(db)
+    assert await core.delete_app(sample_app.app_id)
+    await db.flush()
+
+    hidden = await db.execute(select(App).where(App.app_id == sample_app.app_id))
+    assert hidden.scalars().all() == []
+    assert await core.get_app_by_app_id(sample_app.app_id) is None
+    held = await core.get_app_by_app_id_including_deleted(sample_app.app_id)
+    assert held is not None and held.deleted_at is not None
+
+    # The key is live-only: a second row with the id is the database's to allow ...
+    twin = App(
+        public_id="z" * 32,
+        project_id="9" * 16,
+        app_id=sample_app.app_id,
+        name="twin",
+        app_metadata={},
+    )
+    async with db.begin_nested() as savepoint:
+        db.add(twin)
+        await db.flush()
+        await savepoint.rollback()
+    # ... and create_app refuses it, because a deleted app keeps its id for good.
+    refused = await core.create_app(
+        AppCreate(name="Someone else", app_id=sample_app.app_id)
+    )
+    assert refused is None
 
 
 @pytest.mark.db

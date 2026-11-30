@@ -3,6 +3,10 @@
 # [slices."<id>"] table records one attacked slice: copied from the sweep, never computed.
 
 [profile]
+# The scale an attack is weighed by (luxarch 0.378.0, ADR-009), from the prod database on 2026-11-30:
+# one dashboard operator; 170 SDK devices across 6 apps writing events (44,716 events in 24 hours, in
+# bursts), so a handful of honest ingest requests can land at once.
+scale = { users = 170, concurrent_writers = 10 }
 written = "2026-10-27"
 commit = "6152758cb9741bd6fa279bb74f1fbb826b172e5a"
 crown_jewels = [

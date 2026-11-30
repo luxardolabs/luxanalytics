@@ -6,11 +6,13 @@
 # REGISTRY is the private artifact registry: every build of this app (`make release`, `make
 # publish-sha`) AND the luxarch / luxlint / luxaudit guard images, so `make check` and every guard
 # target need it. Releases are also promoted to the public GHCR image (`make release-public`), which
-# production pulls. PROD_JUMP / PROD_HOST are the ssh jump host and the prod node behind it.
+# production pulls. PROD_JUMP / PROD_NODE are the ssh jump host and the prod node behind it (the
+# prod-deploy block's settings; the login is PROD_USER, root by default). An older Makefile.local's
+# PROD_HOST (`user@node`) still works: the Makefile reads the node from it.
 # Without this file `make up` / `make dev` still work; only the registry, guard and prod targets
 # need it.
 REGISTRY                   ?= docker.your-registry.example:5000
 PROD_JUMP                  ?= jump.your-domain.example
-PROD_HOST                  ?= root@prod-node.example
+PROD_NODE                  ?= prod-node.example
 # Host directory holding the TLS cert + key the local nginx serves (compose.yml).
 TLS_CERTS_DIR              ?= /path/to/your/certs
