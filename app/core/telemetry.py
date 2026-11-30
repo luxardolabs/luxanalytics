@@ -1,4 +1,4 @@
-# luxarch:telemetry asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit telemetry`.
+# luxarch:telemetry asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit telemetry`.
 """The fleet's ONE tracing setup: an OpenTelemetry provider configured from the standard `OTEL_*`
 environment, the span helpers the `obs.*` rules name, redaction at the exporter, and trace ids on log
 lines.
@@ -81,7 +81,14 @@ route's raw path as its route, so that path is exported as written. Query values
 dropped too (`qkey.plain` is a plain name, whatever it holds); user:password and fragments are never exported.
 On a server span the host is the caller's `Host` header, and an instrumentor records it on a request a
 trusted-host check refused, so the host and port attributes and the URL's host are replaced, on the span and its
-events and links; the service's name is on the resource. A client span keeps its host, which the app chose. Nothing guesses which
+events and links; the service's name is on the resource. A client span keeps its host, which the app chose,
+unless the app fetches a URL its user supplied (a link saved with a capture, a webhook target): there
+the host is often the private part, so make that call inside `with user_chosen_host():`, and each CLIENT
+span started in the block (by any instrumentor, or `create_client_span`) is exported with its host,
+port, peer and socket addresses replaced as a server span's are, and its exceptions and error status
+as their type alone (an HTTP error's message quotes the URL), keeping its latency, status code and
+path template. A thread the block hands work to needs `submit_with_context` (see CONTEXT).
+Nothing guesses which
 values are secret, so there is nothing to slip past. The concrete ids a trace needs ride as span
 attributes, which `obs.entity_id_forwarded` already requires. A value that cannot be parsed is replaced
 whole, and never costs the batch its other spans.
@@ -116,7 +123,9 @@ INSTRUMENTORS (FastAPI, SQLAlchemy, httpx, redis ...) are called by the entry po
 starts (`luxarch --playbook otel-instrumentors`).
 
 CONTEXT crosses `asyncio.create_task` and `asyncio.to_thread` by itself; `loop.run_in_executor` and a
-raw thread pool do not (run the callable under `contextvars.copy_context().run`). A scheduled job is a
+raw thread pool do not: submit through `submit_with_context(executor, fn, *args)`, which runs `fn`
+in a copy of the caller's context taken at that call. Work handed to a thread inside `user_chosen_host()` must carry it, or its spans keep their
+host. A scheduled job is a
 trace of its own: `create_service_span("Jobs", "<name>", root=True)` starts a new trace, linked to the
 span that dispatched it.
 
@@ -146,6 +155,7 @@ luxarch at runtime. Do not hand-edit: re-emit to update; repo.emitted_assets_cur
 from __future__ import annotations
 
 import atexit
+import contextvars
 import functools
 import inspect
 import logging
@@ -153,7 +163,9 @@ import os
 import re
 import threading
 import traceback
+from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterator, Mapping, Sequence
+from concurrent.futures import Executor, Future
 from contextlib import contextmanager
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -189,13 +201,49 @@ _tracer = trace.get_tracer(__name__)
 Redactor = Callable[[dict[str, Any]], Mapping[str, Any]]
 
 # Span attributes that hold a URL, a path (with or without its query) or a query.
-_URL_KEYS = frozenset({"url.full", "http.url"})
+_URL_KEYS = frozenset({"url.full", "http.url", "url.original"})
 _PATH_KEYS = frozenset({"url.path", "http.target"})
 _QUERY_KEYS = frozenset({"url.query"})
 _QUERY_SEPARATORS = re.compile(r"[&;]")
 _REDACTED = "REDACTED"
 # A query key worth keeping: a plain name. Anything else is text the caller wrote.
 _PLAIN_KEY = re.compile(r"^[A-Za-z0-9_.\-\[\]]{1,64}$")
+# Where a client span inside `user_chosen_host()` holds the host or address it called, beside the
+# host keys below
+_PEER_KEYS = frozenset(
+    {
+        "net.peer.name",
+        "net.peer.port",
+        "net.peer.ip",
+        "net.sock.peer.addr",
+        "net.sock.peer.name",
+        "net.sock.peer.port",
+        "network.peer.address",
+        "network.peer.port",
+        "server.socket.address",
+        "server.socket.domain",
+        "server.socket.port",
+        "client.address",
+        "client.port",
+        # captured headers that can hold a URL or a host
+        "http.response.header.location",
+        "http.response.header.content-location",
+        "http.request.header.referer",
+        "http.request.header.host",
+        "http.request.header.origin",
+    }
+)
+# What marks a client span started inside `user_chosen_host()`; removed before export.
+_USER_HOST = "telemetry.user_chosen_host"
+# The (trace id, span id) of each span `_MarkUserChosenHost` marked, beside the attribute: an attribute
+# limit evicts the oldest attribute, the mark first. Read and removed at export; bounded, oldest out,
+# so spans a full batch queue dropped cannot grow it.
+_MARKED: OrderedDict[tuple[int, int], None] = OrderedDict()
+_MARKED_MAX = 65_536
+_MARKED_LOCK = threading.Lock()
+_user_host: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "telemetry_user_chosen_host", default=False
+)
 # Where a server span holds the host the caller sent
 _HOST_KEYS = frozenset(
     {
@@ -265,6 +313,28 @@ class _SealedTracerProvider(TracerProvider):
             logger.warning(
                 "span_processor_shutdown_failed", extra={"error": type(exc).__name__}
             )
+
+
+class _MarkUserChosenHost(SpanProcessor):
+    """Marks each CLIENT span started inside `user_chosen_host()`, whoever starts it, so the exporter
+    replaces its host. It exports nothing."""
+
+    def on_start(self, span: Span, parent_context: Context | None = None) -> None:
+        if _user_host.get() and getattr(span, "kind", None) is SpanKind.CLIENT:
+            span.set_attribute(_USER_HOST, True)
+            ids = span.get_span_context()
+            with _MARKED_LOCK:
+                _MARKED[(ids.trace_id, ids.span_id)] = None
+                while len(_MARKED) > _MARKED_MAX:
+                    _MARKED.popitem(last=False)
+
+
+def _marked(span: ReadableSpan) -> bool:
+    """`span` was started inside `user_chosen_host()` (its mark is taken: export reads it once)."""
+    ids = span.context
+    with _MARKED_LOCK:
+        found = ids is not None and _MARKED.pop((ids.trace_id, ids.span_id), 0) is None
+    return found or (span.attributes or {}).get(_USER_HOST) is True
 
 
 class HasId(Protocol):
@@ -375,6 +445,7 @@ def configure_tracing(
         provider = _SealedTracerProvider(
             resource=Resource.create(attributes), shutdown_on_exit=False
         )
+        provider.add_span_processor(_MarkUserChosenHost())
         if exporter is None:
             provider.add_span_processor(
                 BatchSpanProcessor(
@@ -648,7 +719,55 @@ def create_client_span(
         yield span
 
 
+@contextmanager
+def user_chosen_host() -> Iterator[None]:
+    """Every CLIENT span started inside the block calls a host the app's USER chose (a URL they
+    saved or submitted), not the app: it is exported with its host, port and peer address replaced,
+    as a server span's are. Wrap the fetch of a user-supplied URL; a vendor API call stays outside,
+    keeping its host. Crosses awaits and `asyncio.create_task` like any context."""
+    token = _user_host.set(True)
+    try:
+        yield
+    finally:
+        _user_host.reset(token)
+
+
 _P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+def submit_with_context(
+    executor: Executor, fn: Callable[..., _T], /, *args: Any, **kwargs: Any
+) -> Future[_T]:
+    """`executor.submit(fn, *args, **kwargs)`, run in a copy of the CALLER's context, taken at
+    this call: what a thread pool needs to carry the current span and `user_chosen_host()` into its
+    worker (`asyncio.to_thread` carries it already; for `loop.run_in_executor`, await
+    `asyncio.wrap_future(submit_with_context(executor, fn, ...))`). It takes the executor first, so
+    it cannot be a decorator, which would bind the context of the import. A generator or coroutine
+    function is refused: its body runs later, where it is consumed, outside this context."""
+    if (
+        inspect.isgeneratorfunction(fn)
+        or inspect.iscoroutinefunction(fn)
+        or inspect.isasyncgenfunction(fn)
+    ):
+        raise TypeError(
+            f"submit_with_context: {getattr(fn, '__qualname__', fn)!r} runs its body where it "
+            "is consumed, not in the submitted thread: submit a plain function"
+        )
+    ctx = contextvars.copy_context()
+
+    def run() -> _T:
+        out = ctx.run(fn, *args, **kwargs)
+        if inspect.isgenerator(out) or inspect.iscoroutine(out):
+            raise TypeError(
+                "submit_with_context: the function returned a generator or coroutine, whose "
+                "body would run outside the submitted context: consume it inside the function"
+            )
+        return out
+
+    return executor.submit(run)
+
+
 _R = TypeVar("_R")
 
 
@@ -818,11 +937,15 @@ def _template_url(url: str, route: str | None, hide_host: bool = False) -> str:
 
 
 def _templated(
-    attributes: Mapping[str, Any], route: str | None, hide_host: bool = False
+    attributes: Mapping[str, Any],
+    route: str | None,
+    hide_host: bool = False,
+    hidden: frozenset[str] = _HOST_KEYS,
 ) -> dict[str, Any]:
     out = dict(attributes)
+    out.pop(_USER_HOST, None)
     for key, value in out.items():
-        if hide_host and key in _HOST_KEYS:  # a port is an int
+        if hide_host and key in hidden:  # a port is an int
             out[key] = _REDACTED
             continue
         if not isinstance(value, str):
@@ -887,6 +1010,24 @@ def _without_exception_text(events: Sequence[Event]) -> list[Event]:
             site = _raise_site(attrs.get("exception.stacktrace"))
             if (kind, site) in helpers or (kind, "") in helpers:
                 continue
+            attrs = {
+                k: v
+                for k, v in attrs.items()
+                if k in ("exception.type", "exception.escaped")
+            }
+            attrs["exception.message"] = str(kind or "")
+        out.append(Event(event.name, attrs, event.timestamp))
+    return out
+
+
+def _types_only(events: Sequence[Event]) -> list[Event]:
+    """The span's events with each exception event reduced to its type: on a span whose host the
+    user chose, an exception's message and its helper-built stack trace may name the URL."""
+    out: list[Event] = []
+    for event in events:
+        attrs = dict(event.attributes or {})
+        if event.name == "exception":
+            kind = attrs.get("exception.type")
             attrs = {
                 k: v
                 for k, v in attrs.items()
@@ -989,21 +1130,70 @@ def _asgi_name(name: str, route: str | None) -> str:
     return " ".join(p for p in parts if p)
 
 
-def _without_host(name: str, attributes: Mapping[str, Any]) -> str:
-    """`name` with any word after its first that is the caller's host, with or without a port. Only a
-    whole word: a `Host: a` must not rewrite the name."""
+def _hosts_of(attributes: Mapping[str, Any], hidden: frozenset[str]) -> set[str]:
+    """The hosts a span's attributes name: the hidden keys' values and every URL key's host."""
     hosts = {
         str(attributes[key]).rsplit(":", 1)[0]
-        for key in _HOST_KEYS
-        if key in attributes and attributes[key] not in ("", None)
+        for key in hidden
+        if key in attributes
+        and attributes[key] not in ("", None)
+        and isinstance(attributes[key], str)
     }
+    for key in _URL_KEYS:
+        value = attributes.get(key)
+        if isinstance(value, str):
+            host = _word_host(value)
+            if host:
+                hosts.add(host)
+    return {h.lower() for h in hosts if h}
+
+
+def _word_host(word: str) -> str | None:
+    """The host a word names: a URL's (`https://h:8443/x`), a scheme-less one's (`h/x`), or the
+    word itself without a port."""
+    try:
+        if "://" in word:
+            return urlsplit(word).hostname
+        if "/" in word and not word.startswith("/"):
+            return urlsplit("//" + word).hostname
+    except ValueError:
+        return None
+    return word.rsplit(":", 1)[0].lower() or None
+
+
+def _without_host(
+    name: str, attributes: Mapping[str, Any], hidden: frozenset[str] = _HOST_KEYS
+) -> str:
+    """`name` with any word after its first that names the host, alone, with a port, or inside a
+    URL. Only a whole word: a `Host: a` must not rewrite the name."""
+    hosts = _hosts_of(attributes, hidden)
     words = name.split(" ")
     return " ".join(
         word
-        if i == 0 or word.startswith("/") or word.rsplit(":", 1)[0] not in hosts
+        if i == 0 or word.startswith("/") or _word_host(word) not in hosts
         else _REDACTED
         for i, word in enumerate(words)
     )
+
+
+def _host_text_withheld(attributes: dict[str, Any], hosts: set[str]) -> dict[str, Any]:
+    """On a span whose host the user chose: every string attribute, or string in a sequence, that
+    names one of `hosts` (a custom `retry.url`, an event's header value) is replaced."""
+    if not hosts:
+        return attributes
+
+    def names(v: object) -> bool:
+        return isinstance(v, str) and any(h in v.lower() for h in hosts)
+
+    out: dict[str, Any] = {}
+    for key, value in attributes.items():
+        if names(value):
+            out[key] = _REDACTED
+        elif isinstance(value, list | tuple) and any(names(x) for x in value):
+            out[key] = tuple(_REDACTED if names(x) else x for x in value)
+        else:
+            out[key] = value
+    return out
 
 
 def _redacted_span(
@@ -1012,16 +1202,29 @@ def _redacted_span(
     raw = span.attributes or {}
     own = raw.get("http.route")
     route = own if isinstance(own, str) else None
-    hide_host = span.kind is SpanKind.SERVER
+    # a server span's host is the caller's; a client span's is the app's, unless it was started
+    # inside `user_chosen_host()`
+    user_host = span.kind is SpanKind.CLIENT and _marked(span)
+    hide_host = span.kind is SpanKind.SERVER or user_host
+    hidden = _HOST_KEYS | _PEER_KEYS if user_host else _HOST_KEYS
+    hosts = _hosts_of(raw, hidden) if user_host else set()
+
+    def tpl(attributes: Mapping[str, Any], at_route: str | None) -> dict[str, Any]:
+        return _host_text_withheld(
+            _templated(attributes, at_route, hide_host, hidden), hosts
+        )
+
     scope = span.instrumentation_scope
     if scope is not None and scope.name == _ASGI_SCOPE:
         name = _asgi_name(span.name, route)
     else:
         name = _templated_name(span.name, raw, route)
         if hide_host and not (route and route in name):
-            name = _without_host(name, raw)
+            name = _without_host(name, raw, hidden)
     status = span.status
     description = status.description
+    # a user-chosen host is in the text of an error about the call (`... for url 'https://<host>/'`)
+    withhold_exception_text = withhold_exception_text or user_host
     if withhold_exception_text and status.status_code is StatusCode.ERROR:
         description = _error_type(span) if description else description
     if description and redact is not None:
@@ -1034,15 +1237,17 @@ def _redacted_span(
         context=span.context,
         parent=span.parent,
         resource=span.resource,
-        attributes=_through(redact, _templated(raw, route, hide_host)),
+        attributes=_through(redact, tpl(raw, route)),
         events=tuple(
             Event(
                 e.name,
-                _through(redact, _templated(e.attributes or {}, route, hide_host)),
+                _through(redact, tpl(e.attributes or {}, route)),
                 e.timestamp,
             )
             for e in (
-                _without_exception_text(span.events)
+                _types_only(_without_exception_text(span.events))
+                if user_host
+                else _without_exception_text(span.events)
                 if withhold_exception_text
                 else _one_per_exception(span.events)
             )
@@ -1050,7 +1255,7 @@ def _redacted_span(
         links=tuple(
             Link(
                 link.context,
-                _through(redact, _templated(link.attributes or {}, None, hide_host)),
+                _through(redact, tpl(link.attributes or {}, None)),
             )
             for link in span.links
         ),

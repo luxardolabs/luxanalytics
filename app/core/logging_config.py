@@ -1,4 +1,4 @@
-# luxarch:logging asset v14 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit logging`.
+# luxarch:logging asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit logging`.
 """The fleet's ONE logging setup: standard-library `logging`, one JSON line per record on stdout.
 
 Why the standard library (sources in `luxarch --playbook logging`): every log platform the fleet might
@@ -46,10 +46,17 @@ call `configure_logging()` there too.
 A service that logs personal data (transcripts, prompts, emails, tokens) passes a redactor, and every
 line goes through it before it is written: `configure_logging(..., redact=scrub)`, where `scrub` takes
 the line as a dict and returns the dict to write. It sees the message, the bound context, every
-`extra=` field and the traceback, in JSON and text mode alike. The line's own part (message and
+`extra=` field and the traceback, in JSON and text mode alike. A field that is not written as it is
+(a list, a dict, bytes, an error: anything but a string, a number, a bool or None) is shown to it a
+second time as the text the line writes for it (JSON mode: the field's JSON, `str()` for what JSON
+cannot hold; text mode: `str()`), so a secret inside a non-string field is scrubbed in the form it
+is written, not guessed at from the object. A field it leaves alone the second time is written as
+before; one it changes is written as the text it returned. The line's own part (message and
 traceback) carries the record's `logger`, so one redactor can scrub those by logger as well as by
 value; the caller's fields are a call of their own, without it. If it raises, the line is written with
-its fixed fields only and a `redaction_error`: never the unscrubbed content, never lost. The traceback
+its fixed fields only and a `redaction_error`: never the unscrubbed content, never lost. A record that
+cannot be written at all is reported on stderr by logger and error type only, and a stderr that is
+gone too (a closed pipe) never turns the log call into an exception. The traceback
 is always rendered from the exception itself, never taken from `record.exc_text`, which any other
 handler's formatter may have filled first.
 
@@ -78,7 +85,8 @@ types the six characters `\\ud800` is logged the same way as one who sent the su
 local development; anything that ships emits JSON.
 
 A pydantic or FastAPI validation error's text quotes the value that failed, a submitted password
-included, so no line carries it: a traceback whose exception chain (cause, context, exception group,
+included, and a pydantic serializer error quotes the value it could not serialize, so no line
+carries either: a traceback whose exception chain (cause, context, exception group,
 or an exception's own arguments) holds one keeps its frames under a message naming the exception type,
 and one in a `%` argument, an `extra=` field or a `log_context` field, at any depth of a list, tuple,
 set or dict, is written as its type. An
@@ -171,8 +179,10 @@ _TRACE_FIELDS = {"otelTraceID": "trace_id", "otelSpanID": "span_id"}
 # A caller who passes either of these as `extra=` names its own trace: the span's pair is then not
 # written, so a line never carries one id from the caller and the other from the span.
 _OWN_IDS = frozenset(_TRACE_FIELDS)
-# What a hostile or broken value can raise while being serialised or repr()'d (RecursionError is a
-# RuntimeError). A log line is never dropped for any of them.
+# What a hostile or broken value commonly raises while being serialised or repr()'d (RecursionError
+# is a RuntimeError). v15: every value guard catches any Exception, not only these (a Mapping in a
+# bound object's graph raised a library's own error, which v14 let out of format(), and the line
+# was dropped); the tuple names the common ones.
 _VALUE_ERRORS = (
     ArithmeticError,
     AttributeError,
@@ -205,8 +215,9 @@ _SysExcInfo = (
 )
 
 
-# A repo's redactor: a flat mapping in, the mapping to write out. It is called twice per line, on the
-# envelope and on `attributes`, so it sees every caller field under its own name, never nested.
+# A repo's redactor: a flat mapping in, the mapping to write out. It is called on the envelope and on
+# `attributes`, so it sees every caller field under its own name, never nested; and again on each
+# part's fields that are not written as they are, as the text the line writes for them.
 # See `configure_logging(redact=)`.
 Redactor = Callable[[dict[str, Any]], Mapping[str, Any]]
 # The current span's (trace id, span id) as hex, or None outside a span. See `configure_logging(trace_ids=)`.
@@ -230,16 +241,93 @@ def _scrubbed(part: dict[str, Any], redact: Redactor) -> dict[str, Any] | str:
     return f"returned {type(out).__name__}, not a mapping"
 
 
+# How a line writes one value it does not write as it is: (written as that value's own structure,
+# the text written). JSON mode writes a JSON-able value as its JSON; text mode, and JSON for a value
+# JSON cannot hold, write a string.
+_Render = Callable[[object], tuple[bool, str]]
+
+
+def _as_is(value: object) -> bool:
+    """A value the line writes as it is: the redactor already saw exactly what is written."""
+    kind = type(value)
+    if kind is float:
+        return value == value and value not in (float("inf"), float("-inf"))
+    return value is None or kind in (str, int, bool)
+
+
+def _json_text(value: object) -> tuple[bool, str]:
+    """What the JSON line writes for `value`: its JSON (`str()` for what JSON has no form for), or,
+    when JSON cannot hold it at all (NaN, a non-string key, a cycle), the string `_plain` gives."""
+    try:
+        return True, json.dumps(value, default=str, ensure_ascii=False, allow_nan=False)
+    except Exception:  # any error a value raises costs the value, never the line
+        return False, str(_plain(value))
+
+
+def _str_text(value: object) -> tuple[bool, str]:
+    """What the text line writes for `value`: its `str()`."""
+    try:
+        return False, str(value)
+    except Exception:  # any error a value raises costs the value, never the line
+        # a broken __str__ must not lose the log line; object's own repr cannot raise
+        return False, object.__repr__(value)
+
+
+def _looked_again(
+    part: dict[str, Any], redact: Redactor, render: _Render
+) -> dict[str, Any]:
+    """`part` (the redactor's output), with each field that is not written as it is shown to the
+    redactor again as the text the line writes for it: a token inside a list, bytes or an error's
+    `str()` is only visible there. A field it leaves alone keeps its value (a list stays a list); one
+    it changes, drops or adds is written as it returned it. If that call fails (a redactor that
+    reads a field's structure is handed its text), each field is shown on its own, and a field the
+    redactor fails on is withheld, naming the error: the line and its other fields are kept."""
+    shown = {k: render(v) for k, v in part.items() if not _as_is(v)}
+    if not shown:
+        return part
+    looked = _scrubbed({k: text for k, (_kept, text) in shown.items()}, redact)
+    if isinstance(looked, str):
+        looked = {}
+        for k, (_kept, text) in shown.items():
+            one = _scrubbed({k: text}, redact)
+            looked.update(
+                one
+                if isinstance(one, dict)
+                else {
+                    k: f"[withheld: the redactor failed on this field as written: {one}]"
+                }
+            )
+    out: dict[str, Any] = {}
+    for k, v in part.items():
+        if k not in shown:
+            out[k] = v
+        elif k in looked:
+            kept, text = shown[k]
+            out[k] = v if kept and looked[k] == text else looked[k]
+    for k, v in looked.items():
+        if k not in shown:
+            out[k] = v
+    return out
+
+
 def _redacted(
-    line: dict[str, Any], attributes: dict[str, Any], redact: Redactor | None
+    line: dict[str, Any],
+    attributes: dict[str, Any],
+    redact: Redactor | None,
+    render: _Render,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The envelope and the attributes through the repo's redactor, each on its own. Fails CLOSED: if
-    either call raises (or returns something that is not a mapping), neither unscrubbed part is
+    """The envelope and the attributes through the repo's redactor, each on its own, then each one's
+    fields that are not written as they are once more, as written (`_looked_again`). Fails CLOSED: if
+    any call raises (or returns something that is not a mapping), neither unscrubbed part is
     written; the record still is, with its fixed fields and the reason."""
     if redact is None:
         return line, attributes
     head = _scrubbed(line, redact)
     attrs = _scrubbed(attributes, redact) if attributes else {}
+    if isinstance(head, dict):
+        head = _looked_again(head, redact, render)
+    if isinstance(attrs, dict) and attrs:
+        attrs = _looked_again(attrs, redact, render)
     if isinstance(head, dict) and isinstance(attrs, dict):
         return head, attrs
     safe = {k: line[k] for k in _SAFE_ON_FAILURE if k in line}
@@ -295,7 +383,15 @@ def _make_record(
 
 
 # A validation error's text quotes the value that failed (`input_value=...`), a password included.
-_QUOTING_CLASSES = frozenset({"ValidationError", "ValidationException"})
+# A serializer error quotes the value it could not serialize the same way (v15).
+_QUOTING_CLASSES = frozenset(
+    {
+        "ValidationError",
+        "ValidationException",
+        "PydanticSerializationError",
+        "PydanticSerializationUnexpectedValue",
+    }
+)
 _QUOTING_PACKAGES = frozenset({"pydantic", "pydantic_core", "fastapi"})
 # A database driver's error quotes the values the caller sent (`Key (slug)=(<value>)`), and SQLAlchemy's
 # errors repeat it (a `StatementError`, and a `PendingRollbackError` naming the flush that failed):
@@ -671,7 +767,7 @@ def _search(root: object, budget: int) -> tuple[bool, int]:
             below = _below(item)
             if not _all_scalar(below):  # rows of plain values hold nothing to find
                 todo.extend(reversed(below))
-        except _VALUE_ERRORS:
+        except Exception:  # any error, not only the value errors
             return True, len(seen)  # a value it cannot read is not one it has cleared
     return False, len(seen)
 
@@ -698,7 +794,9 @@ def _withheld(value: object, walk: _Walk, depth: int) -> object:
     walk.low = _CLEAR
     try:
         out = _withheld_new(value, walk, depth)
-    except _VALUE_ERRORS:
+    except (
+        Exception
+    ):  # whatever a value raises while walked, it is withheld, never the line
         out = f"<{type(value).__qualname__}: unreadable, withheld>"
     finally:
         del walk.at[key]
@@ -879,12 +977,12 @@ class JsonFormatter(_Withholding):
                 line["exception_type"] = record.exc_info[0].__qualname__
         if record.stack_info:
             line["stack"] = self.formatStack(record.stack_info)
-        line, attributes = _redacted(line, attributes, self.redact)
+        line, attributes = _redacted(line, attributes, self.redact, _json_text)
         if attributes:
             line["attributes"] = attributes
         try:
             text = json.dumps(line, default=str, ensure_ascii=False, allow_nan=False)
-        except _VALUE_ERRORS:
+        except Exception:  # any error a value raises costs the value, never the line
             # A circular structure, a non-string key, NaN/Infinity, or a value whose str() raises:
             # stock logging would still print this record, so it must not be lost here either.
             safe = {str(k): _plain(v) for k, v in line.items() if k != "attributes"}
@@ -913,11 +1011,19 @@ class _Handler(logging.StreamHandler[TextIO]):
             return
         if logging.raiseExceptions and sys.stderr:
             failure = sys.exc_info()[0]
-            sys.stderr.write(
-                f"--- Logging error in {record.name}: "
-                f"{failure.__qualname__ if failure else 'unknown'} "
-                "(record content withheld: a redactor is configured) ---\n"
-            )
+            # v15: guarded as the stdlib's own report is: with stdout and stderr both gone (a
+            # closed pipe), this write raised and the log call raised with it.
+            try:
+                sys.stderr.write(
+                    f"--- Logging error in {record.name}: "
+                    f"{failure.__qualname__ if failure else 'unknown'} "
+                    "(record content withheld: a redactor is configured) ---\n"
+                )
+            except RecursionError:
+                raise
+            # stderr cannot take the report either: give up, as stdlib's handleError does
+            except Exception:
+                return
 
 
 class TextFormatter(_Withholding):
@@ -943,7 +1049,7 @@ class TextFormatter(_Withholding):
             if otel in extras:
                 line[ours] = extras.pop(otel)
         line, attributes = _redacted(
-            line, _hidden_fields({**_bound(), **extras}), self.redact
+            line, _hidden_fields({**_bound(), **extras}), self.redact, _str_text
         )
         line.pop("logger", None)
         message = _one_line(str(line.pop("message", "")))
@@ -960,7 +1066,7 @@ class TextFormatter(_Withholding):
             f"{_one_line(str(record.name))} {message}"
         )
         tail = " ".join(
-            f"{_one_line(str(k))}={_one_line(str(v))}"
+            f"{_one_line(_str_text(k)[1])}={_one_line(_str_text(v)[1])}"
             for k, v in [*line.items(), *attributes.items()]
         )
         text = "\n".join([f"{head} {tail}" if tail else head, *trace])
@@ -1027,7 +1133,7 @@ def _plain(value: object) -> object:
         )
     try:
         return repr(value)
-    except _VALUE_ERRORS:
+    except Exception:  # any error a value raises costs the value, never the line
         # a broken __repr__ must not lose the log line; object's own repr cannot raise
         return object.__repr__(value)
 
@@ -1090,7 +1196,9 @@ def configure_logging(
 
     `redact` is the repo's redactor, for a service that logs personal data. It is called on the
     envelope (message, `logger` and traceback included) and, separately, on the caller's fields (context and
-    `extra=`, flat, under their own names); each returns the dict to write. If either raises, the line
+    `extra=`, flat, under their own names); each returns the dict to write. The fields of either that
+    are not a string, a number, a bool or None are then shown to it again, as the text the line
+    writes for them. If either raises, the line
     keeps its fixed fields and says the redaction failed; the unscrubbed content is dropped.
 
     `trace_ids` is the tracing module's `current_trace_ids`: every record made inside a span gets
@@ -1098,7 +1206,8 @@ def configure_logging(
     the caller's and gets none from the span: the two ids of a line always come from one place.
     `luxarch --emit logging-contract` is the contract test for this source.
 
-    Idempotent: calling it again replaces the handler instead of adding a second one.
+    Idempotent: calling it again replaces the handler instead of adding a second one. Each handler it
+    replaces is closed, as `logging.config.dictConfig` closes the handlers it replaces.
     """
     # The documented override point (Python docs: "can be overridden in subclasses"), installed on the
     # base class so loggers created before this call, and third-party ones, are covered as well.
@@ -1112,12 +1221,17 @@ def configure_logging(
     handler = _Handler(redact)
     handler.setFormatter(formatter)
     root = logging.getLogger()
+    replaced = list(root.handlers)
     root.handlers[:] = [handler]
+    for old in replaced:
+        old.close()
     root.setLevel(_level(level))
     for name, value in {**(levels or {}), **_env_levels()}.items():
         logging.getLogger(name).setLevel(_level(value))
     # uvicorn/gunicorn install their own text handlers (uvicorn.access does not even propagate); route
-    # them through the root handler so their lines are the same JSON as the app's.
+    # them through the root handler so their lines are the same JSON as the app's. An access logger
+    # the server turned OFF (`--no-access-log`: no handlers, no propagation) stays off (v15: routing
+    # it to root wrote every request target, a key in a query string included).
     for name in (
         "uvicorn",
         "uvicorn.error",
@@ -1127,5 +1241,7 @@ def configure_logging(
         "gunicorn.access",
     ):
         server = logging.getLogger(name)
+        if name.endswith(".access") and not server.handlers and not server.propagate:
+            continue
         server.handlers.clear()
         server.propagate = True

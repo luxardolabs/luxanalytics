@@ -22,7 +22,7 @@ class _Engine:
         self.dispose = dispose
 
 
-async def _nothing() -> None:
+async def _nothing(*_: object) -> None:
     return None
 
 
@@ -45,7 +45,6 @@ async def test_a_stop_with_every_store_wedged_fits_the_grace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(main_module, "wait_for_database", _nothing)
-    monkeypatch.setattr(main_module, "run_migrations", _nothing)
     monkeypatch.setattr(main_module, "ensure_session_generation", _nothing)
     monkeypatch.setattr(main_module, "async_engine", _Engine(_frozen))
     monkeypatch.setattr(

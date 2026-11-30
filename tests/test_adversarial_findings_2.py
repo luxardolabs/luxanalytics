@@ -2,7 +2,6 @@
 regressions. Each failed before its fix."""
 
 import asyncio
-import json
 import uuid
 import zlib
 
@@ -177,36 +176,8 @@ async def test_nul_in_an_event_is_a_422(
     assert response.status_code == 422
 
 
-# ── 7: in-process migrations keep the app's log identity ─────────────────────────────────────
-
-
-@pytest.mark.db
-async def test_startup_migrations_do_not_relabel_the_app_logs(
-    capfd: pytest.CaptureFixture[str], real_commits: None
-) -> None:
-    # Startup migrations run on the engine's own connection, before any request: outside the
-    # rolled-back transaction by design (`real_commits`). At head they change nothing.
-    import logging
-
-    from app.core.logging_config import configure_logging
-    from app.db.database import async_engine
-    from app.main import run_migrations
-
-    # The app's own logging, as app.main installs it at import (the test harness built the schema
-    # through alembic the CLI way, which labels the process as migrations).
-    configure_logging(
-        service="luxanalytics",
-        version=settings.APP_VERSION,
-        environment=settings.ENVIRONMENT,
-    )
-    await run_migrations()
-    await async_engine.dispose()
-    capfd.readouterr()
-    logging.getLogger("probe").warning("after migrations")
-    line = next(
-        ln for ln in capfd.readouterr().out.splitlines() if "after migrations" in ln
-    )
-    assert json.loads(line)["service"] == "luxanalytics"
+# ── 7 (retired): in-process migrations kept the app's log identity. The app no longer migrates
+# itself; the deploy runs `alembic upgrade head` in a throwaway container (repo.migrations_run_at_deploy).
 
 
 @pytest.mark.db

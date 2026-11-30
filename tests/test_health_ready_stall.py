@@ -11,13 +11,10 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import asyncpg
-import pytest
 from sqlalchemy.engine import make_url
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-import app.db.database as database
-import app.services.core.health_core_service as health_core_service
-from app.services.core.health_core_service import DatabaseNotReady, HealthCoreService
+from app.db.db_wait import database_ready
 from tests.redis_proxy import StallingProxy
 
 
@@ -52,36 +49,29 @@ def _proxy() -> StallingProxy:
     return proxy
 
 
-async def _probe(results: list[Any]) -> None:
+async def _probe(engine: AsyncEngine, results: list[Any]) -> None:
+    """The route's readiness ping (db-wait's database_ready, its own 1.5 s bound)."""
     started = time.monotonic()
     try:
-        await asyncio.wait_for(HealthCoreService().ensure_ready(), 15)
-        results.append("ready")
-    except DatabaseNotReady:
-        results.append("unavailable")
+        ready = await asyncio.wait_for(database_ready(engine), 15)
+        results.append("ready" if ready.ok else "unavailable")
     except TimeoutError:
         results.append("HUNG>15s")
     results.append(round(time.monotonic() - started, 2))
 
 
-async def _run(stall: bool, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+async def _run(stall: bool) -> dict[str, Any]:
     proxy = _proxy()
     engine = _proxied_engine(proxy)
-    monkeypatch.setattr(
-        database,
-        "AsyncSessionLocal",
-        async_sessionmaker(engine, expire_on_commit=False),
-    )
-    monkeypatch.setattr(health_core_service, "READY_PING_TIMEOUT_SECONDS", 0.3)
     out: dict[str, Any] = {}
     pool: Any = engine.pool
     try:
-        await HealthCoreService().ensure_ready()  # warm: one pooled connection
+        await database_ready(engine)  # warm: one pooled connection
         during: list[Any] = []
         if stall:
             proxy.stall()
         for _ in range(4):
-            await _probe(during)
+            await _probe(engine, during)
         out["during"] = during
         out["checked_out_before_resume"] = pool.checkedout()
         proxy.resume()
@@ -89,7 +79,7 @@ async def _run(stall: bool, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         out["checked_out_after_resume"] = pool.checkedout()
         after: list[Any] = []
         for _ in range(3):
-            await _probe(after)
+            await _probe(engine, after)
         out["after_resume"] = after
         out["checked_out_end"] = pool.checkedout()
     finally:
@@ -99,18 +89,17 @@ async def _run(stall: bool, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 
 async def test_a_database_that_answers_is_ready_every_time(
-    real_commits: None, monkeypatch: pytest.MonkeyPatch
+    real_commits: None,
 ) -> None:
-    out = await _run(False, monkeypatch)
+    out = await _run(False)
     assert out["during"][0::2] == ["ready"] * 4, out
     assert out["checked_out_end"] == 0, out
 
 
 async def test_a_stalled_database_answers_unavailable_within_the_probe_budget(
     real_commits: None,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    out = await _run(True, monkeypatch)
+    out = await _run(True)
     # every probe while stalled answers "unavailable" within the 2 s healthcheck budget
     assert out["during"][0::2] == ["unavailable"] * 4, out
     assert all(d < 2.0 for d in out["during"][1::2]), out

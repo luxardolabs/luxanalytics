@@ -3,7 +3,7 @@ name: adversarial-audit
 description: Attack the WHOLE platform, not just a change — take the attack surface from `luxarch --sweep attack-surface`, rank it by this repo's committed audit profile, hand each slice to an independent attacker, verify every break with a second agent, and file each confirmed break in LuxPM with its failing test. Direct it in plain words ("what changed since the last release", "just payments, go deep", "quick"); re-runs attack only what changed. Use for a first full review of an app, on the owner's schedule, or when asked to audit or red-team the platform.
 ---
 
-<!-- luxarch:adversarial-audit-skill asset v15 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit adversarial-audit-skill`. -->
+<!-- luxarch:adversarial-audit-skill asset v16 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit adversarial-audit-skill`. -->
 
 # Adversarial audit: the whole platform
 
@@ -51,6 +51,7 @@ The repo's committed `.adversarial-audit.toml` holds a `[profile]`: what an atta
   commit = "<HEAD>"
   crown_jewels = ["<what an attacker wants: money movement, customer PII, another tenant's data, admin>"]
   actors = ["<who reaches it: anonymous visitors, users, tenant admins, partner API keys, webhooks>"]
+  scale = { users = <how many people use it>, concurrent_writers = <how many change the same records at once> }
   boundaries = ["<where data crosses in: uploads, URL fetches, LLM prompts, imports, integrations holding credentials>"]
   hot_spots = [{ path = "<file or slice id>", why = "<why it matters more than its tier>" }]
   out_of_scope = [{ path = "<file or slice id>", why = "<why>" }]
@@ -109,7 +110,7 @@ Ask the owner first only when their words conflict ("quick but everything"), whe
 
 ## 4. Attack, one slice per attacker
 
-Batch the planned slices into rounds of at most 8 attackers. Run each round as a workflow (or as parallel background agents with the Agent tool), every attacker a **general-purpose** agent on the strongest model, never a cheaper tier. The session stays where the attackers were launched until every one reports: a subagent runs in the session's current worktree, so entering another worktree mid-round leaves each attacker refused every command against its own. A round that stops early is re-run, for the slices it did not finish, before the report: every planned slice is attacked in this run, and the registry records only what was attacked.
+Batch the planned slices into rounds of at most 8 attackers. Run each round as a workflow (or as parallel background agents with the Agent tool), every attacker a **general-purpose** agent on the strongest model, never a cheaper tier, one per slice, each with a time box of **45 minutes of attack work** (step 8, "Every round has a budget"; ADR-009): at the box, it reports what it reproduced and lists the rest as NOT REACHED. The session stays where the attackers were launched until every one reports: a subagent runs in the session's current worktree, so entering another worktree mid-round leaves each attacker refused every command against its own. A round that stops early is re-run, for the slices it did not finish, before the report: every planned slice is attacked in this run, and the registry records only what was attacked.
 
 The attacker prompt, filled in per slice:
 
@@ -146,6 +147,19 @@ the wrong thing, and REPRODUCE it. Attack in this order:
 4. the real stack: a service the test stack does not run, the production image, a standalone
    entry point that skips app.main's imports, a config default that differs in prod;
 5. anything else in the slice.
+
+THE APP'S SCALE: <the profile's scale>. A finding whose trigger needs more honest users acting at once than
+concurrent_writers, or two or more independent unlikely events together, is LOW-LIKELIHOOD: report it under
+that heading and do not chase it. What one malicious user can do alone is never discounted.
+
+OPERATOR PROCEDURES: a backup, restore, upgrade, migration, deploy or rollback step or one-off script is
+attacked only for doing what it says when one operator runs it as documented; concurrent operators, the
+operator's own misuse and concurrency the database already guarantees (a pg_dump snapshot, a transaction's
+isolation) are NOT IN SCOPE.
+
+BUDGET: 45 minutes of attack work. Before reproducing anything, list every finding you suspect, ranked by
+its likelihood at the app's scale (what one malicious user can do alone first), and reproduce them in that
+order. What you do not reach inside the box goes under NOT REACHED with its rank; do not chase it.
 
 EVIDENCE BAR: a finding counts only when reproduced: a failing test, or a probe against the dev stack
 with its output. A test is `tests/test_adversarial_<topic>.py` (the topic names your slice), run
@@ -189,7 +203,8 @@ changes or tracker writes.
 
 REPORT: CONFIRMED findings, most severe first: the route/job, what goes wrong, the reproducing test
 file or probe output, the one-line fix. Then GUARD DEFECTS: findings inside a NOT THE CHANGE region,
-each with its reproduction and the region's source. Then UNREPRODUCED ones with the reason. Then what you did
+each with its reproduction and the region's source. Then UNREPRODUCED ones with the reason. Then NOT IN SCOPE ones, one line
+each. Then NOT REACHED: the ranked findings the box did not reach, one line each. Then what you did
 not attack and why. Then every host your scripts connected to, read from the scripts and their output.
 ```
 
@@ -241,6 +256,12 @@ Then record the run in two places:
 - **The issue this run works, in LuxPM** (the owner's order to audit, or the audit epic the owner keeps). One activity titled `adversarial-audit run <date>`: the Plan line, the commit, the slices attacked and skipped (with why), and the counts CONFIRMED, REAL, NOT REAL, UNREPRODUCED and fixed. LuxPM holds the findings and their fixes; the file holds what was attacked, when, and what matters.
 
 ## 8. Work every finding in this run
+
+**Weigh every finding by the app's scale** (ADR-009, `docs/adrs/009-an-attack-is-proportional.md`). The repo states it once, in `.adversarial-audit.toml`: `[profile] scale = { users = <how many people use it>, concurrent_writers = <how many change the same records at once> }`. Where it is missing, write it from the repo's own docs in the profile (one line; the owner corrects it if it is wrong; never ask). A finding is **LOW-LIKELIHOOD** when its trigger needs more honest users acting at once than `concurrent_writers`, or two or more independent unlikely events together (an exact count of uploads landing between two reads, a crash at one chosen instruction). A LOW-LIKELIHOOD finding is recorded in the report with its reproduction, and is not fixed, not re-attacked and not put to the owner. What ONE malicious user, tenant or caller can do alone is never discounted: authentication, authorization, tenant isolation, money, secrets and data loss keep full weight at any scale. LOW-LIKELIHOOD findings are recorded in the run's activity and the profile's slice table, never filed, fixed or asked.
+
+**An operator procedure is attacked for what it says, run once as written** (ADR-009, `docs/adrs/009-an-attack-is-proportional.md`). An attack on a documented operator procedure (a backup, a restore, a major upgrade, a migration, a deploy or rollback step, a one-off script) checks only that the procedure, run as documented by one operator, does what it says: a wrong flag, a missing step, a precondition it does not check, a result it never verifies. Concurrent operators, the operator's own misuse (running it other than as documented), and concurrency the database or platform already guarantees (pg_dump's single consistent snapshot, a transaction's isolation) are NOT IN SCOPE, one line each in the report.
+
+**Every round has a budget** (ADR-009, `docs/adrs/009-an-attack-is-proportional.md`). One attacker per slice per round, with a time box of **45 minutes of attack work**. Before reproducing anything, the attacker lists every finding it suspects and ranks each by its likelihood at the app's scale, what one malicious user can do alone first, then reproduces them in that order. A finding it did not reach inside the box is listed as NOT REACHED with its rank, and is not chased: not by that attacker, and not by a later round. NOT REACHED findings are recorded like LOW-LIKELIHOOD ones.
 
 **A finding in what a guard emits or prescribes is a `/escalate`, never a local fix.** That is every GUARD DEFECT, and any finding inside a NOT THE CHANGE region (step 1). Never patch that text, and never replace it with a mechanism of your own: the escalation carries the reproduction, and the text stays as the guard ships it while it is open.
 

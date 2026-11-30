@@ -2,11 +2,9 @@
 
 import asyncio
 import logging
-import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from alembic.config import Config
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,11 +12,8 @@ from fastapi.staticfiles import StaticFiles
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from redis.exceptions import RedisError
 from slowapi.errors import RateLimitExceeded
-from sqlalchemy import Connection, text
-from sqlalchemy.exc import SQLAlchemyError
 from starlette.middleware.sessions import SessionMiddleware
 
-from alembic import command
 from app.api.v1.routers import router as api_router
 from app.core.auth import get_session_secret
 from app.core.config import settings
@@ -43,6 +38,7 @@ from app.core.telemetry import current_trace_ids, shutdown_tracing
 from app.core.trusted_host import AllowedHostsMiddleware
 from app.crud.dashboard_session_crud import ensure_session_generation
 from app.db.database import async_engine
+from app.db.db_wait import wait_for_database
 
 # Every model registered on Base.metadata before anything migrates or queries.
 from app.models import App, Device, Event  # noqa: F401
@@ -73,78 +69,15 @@ logger = logging.getLogger(__name__)
 # (which drains pending HMAC replay marks for up to REPLAY_CLOSE_DRAIN_SECONDS), then the trace
 # flush, after the request drain and inside the container's 10 s stop grace.
 ENGINE_DISPOSE_TIMEOUT_SECONDS = 2.0
-
-# Startup's wait for the database: one deadline for the whole wait, each try bounded within it,
-# so a database that is down retries, a slow one gets time to answer, and a frozen one fails the
-# start at the deadline.
-DB_WAIT_DEADLINE_SECONDS = 120.0
-DB_CONNECT_ATTEMPT_SECONDS = 20.0
-DB_WAIT_RETRY_SECONDS = 2.0
 TRACE_FLUSH_TIMEOUT_MILLIS = 3000
-
-
-async def run_migrations() -> None:
-    """Run database migrations via Alembic."""
-    try:
-        logger.info("Running database migrations via Alembic...")
-
-        alembic_cfg = Config("alembic.ini")
-
-        def _run_upgrade(connection: Connection) -> None:
-            alembic_cfg.attributes["connection"] = connection
-            command.upgrade(alembic_cfg, "head")
-
-        async with async_engine.begin() as conn:
-            await conn.run_sync(_run_upgrade)
-
-        logger.info("Database migrations completed successfully!")
-
-    except Exception:
-        # Refuse to serve on a schema the code does not match.
-        logger.exception("Database migrations failed!")
-        sys.exit(1)
-
-
-async def wait_for_database() -> None:
-    """Wait for the database to answer SELECT 1 within DB_WAIT_DEADLINE_SECONDS, trying every
-    DB_WAIT_RETRY_SECONDS; each try gets DB_CONNECT_ATTEMPT_SECONDS or what is left of the
-    deadline. Past the deadline startup fails and uvicorn exits 3; a try cut at the deadline first
-    waits for asyncpg's shielded close of its connection (up to 2 s). A database that freezes
-    after this wait (during migrations) is not covered: alembic runs unbounded."""
-    logger.info("⏳ Waiting for database to be ready...")
-
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + DB_WAIT_DEADLINE_SECONDS
-    attempt = 0
-    while (remaining := deadline - loop.time()) > 0:
-        attempt += 1
-        try:
-            async with asyncio.timeout(min(DB_CONNECT_ATTEMPT_SECONDS, remaining)):
-                async with async_engine.connect() as conn:
-                    await conn.execute(text("SELECT 1"))
-            logger.info("✅ Database is ready!")
-            return
-        except (SQLAlchemyError, OSError, TimeoutError) as e:
-            logger.info(
-                "Database not ready (attempt %s), waiting...",
-                attempt,
-                extra={"error": str(e) or type(e).__name__},
-            )
-            await asyncio.sleep(
-                min(DB_WAIT_RETRY_SECONDS, max(0.0, deadline - loop.time()))
-            )
-
-    logger.error(
-        "❌ Database did not become ready",
-        extra={"attempts": attempt, "deadline_seconds": DB_WAIT_DEADLINE_SECONDS},
-    )
-    sys.exit(1)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Startup (wait for the database, migrate to head), then shutdown (close DB + Redis, flush
-    traces), each close bounded so the whole shutdown fits the container's 10 s stop grace."""
+    """Startup (wait for the database: the emitted db-wait, whose DatabaseWaitError makes uvicorn
+    exit 3), then shutdown (close DB + Redis, flush traces), each close bounded so the whole
+    shutdown fits the container's 10 s stop grace. The deploy migrates, never the start
+    (luxarch --playbook alembic, "Deploying")."""
     logger.info(
         "🚀 Starting Analytics Collector API with Dashboard",
         extra={
@@ -152,8 +85,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "build_timestamp": settings.BUILD_TIMESTAMP,
         },
     )
-    await wait_for_database()
-    await run_migrations()
+    await wait_for_database(async_engine)
     # A session-state row lost from the table comes back at a fresh generation: everyone signs in
     # again, no revoked cookie returns
     await ensure_session_generation()

@@ -24,11 +24,10 @@ async def test_a_database_close_that_hangs_is_bounded(
     async def hangs() -> None:
         await asyncio.sleep(10)
 
-    async def nothing() -> None:
+    async def nothing(*_: object) -> None:
         return None
 
     monkeypatch.setattr(main_module, "wait_for_database", nothing)
-    monkeypatch.setattr(main_module, "run_migrations", nothing)
     monkeypatch.setattr(main_module, "ensure_session_generation", nothing)
     # The suite keeps its tracer and Redis client: only the database close is under test.
     monkeypatch.setattr(main_module, "close_redis_client", nothing)
@@ -52,11 +51,10 @@ async def test_a_database_close_that_hangs_is_bounded(
 async def test_a_database_close_that_answers_is_logged_as_closed(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    async def nothing() -> None:
+    async def nothing(*_: object) -> None:
         return None
 
     monkeypatch.setattr(main_module, "wait_for_database", nothing)
-    monkeypatch.setattr(main_module, "run_migrations", nothing)
     monkeypatch.setattr(main_module, "ensure_session_generation", nothing)
     # The suite keeps its tracer and Redis client: only the database close is under test.
     monkeypatch.setattr(main_module, "close_redis_client", nothing)

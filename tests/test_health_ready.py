@@ -1,5 +1,6 @@
 """GET /health/ready, the container healthcheck's route: 2xx only while the database answers, within
 a bound, so a stopped or wedged database turns the container unhealthy (fw.compose_app_healthcheck_ready).
+The database's answer is the emitted db-wait's database_ready; these tests drive its ping.
 """
 
 import asyncio
@@ -9,13 +10,20 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.exc import OperationalError
 
+import app.db.db_wait as db_wait
 import app.services.core.health_core_service as health_core_service
+
+
+async def _answers(engine: object, phase: list[str] | None = None) -> None:
+    return None
 
 
 @pytest.mark.db
 async def test_ready_answers_200_while_the_database_answers(
-    client: AsyncClient,
+    client: AsyncClient, real_commits: None
 ) -> None:
+    # db-wait pings on its own pooled connection, as the container probe does: outside the
+    # test's rolled-back transaction (`real_commits`); SELECT 1 writes nothing.
     response = await client.get("/health/ready")
 
     assert response.status_code == 200
@@ -28,37 +36,40 @@ async def test_ready_answers_503_when_the_database_refuses(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    async def refused() -> None:
+    async def refused(engine: object, phase: list[str] | None = None) -> None:
         raise OperationalError(
             "SELECT 1", {}, ConnectionRefusedError("connection refused")
         )
 
-    monkeypatch.setattr(health_core_service, "ping_database", refused)
+    monkeypatch.setattr(db_wait, "_ping", refused)
 
-    with caplog.at_level(logging.WARNING, logger=health_core_service.__name__):
+    with caplog.at_level(logging.WARNING, logger="app.api.v1.routers.system_router"):
         response = await client.get("/health/ready")
 
     assert response.status_code == 503
-    assert response.json()["status"] == "unavailable"
-    assert response.json()["database"]["status"] == "unhealthy"
-    assert "Readiness: the database did not answer" in caplog.text
+    # the asset's public detail, never the driver's message
+    assert response.json() == {"detail": "Database unavailable"}
+    assert "connection refused" not in response.text
+    # the reason, for the log
+    assert "readiness: ConnectionRefusedError: connection refused" in caplog.text
 
 
 async def test_ready_answers_503_within_its_bound_when_the_database_hangs(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def wedged() -> None:
+    async def wedged(engine: object, phase: list[str] | None = None) -> None:
         await asyncio.sleep(30)
 
-    monkeypatch.setattr(health_core_service, "ping_database", wedged)
-    monkeypatch.setattr(health_core_service, "READY_PING_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(db_wait, "_ping", wedged)
 
     loop = asyncio.get_running_loop()
     started = loop.time()
     response = await client.get("/health/ready")
 
     assert response.status_code == 503
-    assert loop.time() - started < 5
+    # under the container probe's own 2 s budget (db-wait's READY_TIMEOUT_SECONDS is 1.5 s)
+    assert loop.time() - started < 2.0
+    assert response.json() == {"detail": "Database did not answer"}
 
 
 async def test_ready_is_answered_for_the_probes_own_host(client: AsyncClient) -> None:
@@ -75,10 +86,10 @@ async def test_liveness_answers_while_the_database_hangs(
 ) -> None:
     """GET /health does no I/O: it names the build whatever the database does."""
 
-    async def wedged() -> None:
+    async def wedged(engine: object, phase: list[str] | None = None) -> None:
         await asyncio.sleep(30)
 
-    monkeypatch.setattr(health_core_service, "ping_database", wedged)
+    monkeypatch.setattr(db_wait, "_ping", wedged)
 
     response = await asyncio.wait_for(client.get("/health"), 2)
 
@@ -93,9 +104,6 @@ async def test_a_readiness_timeout_never_cancels_the_shared_redis_clients_creati
     bound cuts its own wait, never the creation, which a cancel would close."""
     created: list[str] = []
 
-    async def answers() -> None:
-        return None
-
     async def slow_creation() -> None:
         try:
             await asyncio.sleep(0.4)
@@ -104,7 +112,7 @@ async def test_a_readiness_timeout_never_cancels_the_shared_redis_clients_creati
             raise
         created.append("created")
 
-    monkeypatch.setattr(health_core_service, "ping_database", answers)
+    monkeypatch.setattr(db_wait, "_ping", _answers)
     monkeypatch.setattr(health_core_service, "get_redis_client", slow_creation)
     monkeypatch.setattr(health_core_service, "READY_PING_TIMEOUT_SECONDS", 0.1)
 
@@ -126,13 +134,10 @@ async def test_readiness_reports_a_hanging_redis_within_its_bound(
 ) -> None:
     """Redis is reported, not gated on, and its PING is bounded like the database's."""
 
-    async def answers() -> None:
-        return None
-
     async def hanging_client() -> _HangingRedis:
         return _HangingRedis()
 
-    monkeypatch.setattr(health_core_service, "ping_database", answers)
+    monkeypatch.setattr(db_wait, "_ping", _answers)
     monkeypatch.setattr(health_core_service, "get_redis_client", hanging_client)
     monkeypatch.setattr(health_core_service, "READY_PING_TIMEOUT_SECONDS", 0.2)
 

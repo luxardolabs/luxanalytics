@@ -39,7 +39,7 @@
 </div>
 {% endmacro %}
 
-{# luxarch:pagination-macros macros v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit pagination-macros`. Its slug must equal the --emit name: v1 read `luxarch:pagination macros v1`, which resolved to the WRONG asset, and the claim that fw.template_pagination found it was never true of any code.
+{# luxarch:pagination-macros macros v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit pagination-macros`. Its slug must equal the --emit name: v1 read `luxarch:pagination macros v1`, which resolved to the WRONG asset, and the claim that fw.template_pagination found it was never true of any code.
 
    The canonical sortable-header + pagination-control macros. `luxarch --emit pagination-macros`.
    Drop in at app/templates/web/macros/tables.html (merge with your existing table macros).
@@ -59,11 +59,22 @@
    empty element). `luxarch --emit pagination-macros --update` carries both regions across. Everything
    else is STRUCTURE (one link per page via paginated_url, page reset on sort, no math in the
    template) and is compared line for line.
+
+   ALIGNMENT (v4): `th_sortable` and `th_static` take `align='left' | 'right' | 'center'` (default
+   left), so a numeric column's header sits over its right-aligned cells. `pg.align` maps each to its
+   class, and `pg.th` carries no alignment of its own. A `pg` region carried from v3 has no `align`
+   map: the headers then use text-left / text-right / text-center; take `text-left` out of its "th"
+   entry, which would otherwise sit beside the alignment asked for.
+
+   FROM v1 (`luxarch:pagination macros v1`, which read as the python asset): v1 had no EDIT THIS
+   regions, so a reskinned copy is re-emitted by hand once, its classes going into `pg`; after that,
+   `--update` carries the regions. `default_desc` is false since v2 (v1: true), so a column that
+   should sort descending on its first click passes `default_desc=true`.
 #}
 
 {# --- EDIT THIS: the skin. The classes for each part of the header and the control. #}
 {%- set pg = {
-    "th": "px-6 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider",
+    "th": "px-6 py-3 text-xs font-medium text-slate-500 uppercase tracking-wider",
     "th_link": "group inline-flex items-center gap-1 hover:text-fg",
     "nav": "flex items-center justify-between border-t border-surface-20 px-4 py-3 sm:px-6",
     "summary": "text-sm text-slate-400",
@@ -83,11 +94,14 @@
 {%- endif -%}
 {%- endmacro %}
 
-{% macro th_sortable(label, key, sort_by, sort_order, base_url, query_params=None, default_desc=false) -%}
+{#- A header's alignment class: the skin's `pg.align`, or these where the skin maps none (a v3 skin). -#}
+{%- set pg_align = pg.align if pg.align is defined else {"left": "text-left", "right": "text-right", "center": "text-center"} -%}
+
+{% macro th_sortable(label, key, sort_by, sort_order, base_url, query_params=None, default_desc=false, align='left') -%}
 {%- set is_active = sort_by == key -%}
 {%- if is_active -%}{%- set next_order = 'desc' if sort_order == 'asc' else 'asc' -%}
 {%- else -%}{%- set next_order = 'desc' if default_desc else 'asc' -%}{%- endif -%}
-<th scope="col" class="{{ pg.th }}">
+<th scope="col" class="{{ pg.th }} {{ pg_align[align] }}">
     <a href="{{ paginated_url(base_url, query_params, sort_by=key, sort_order=next_order, page='1') }}"
        class="{{ pg.th_link }}"
        aria-sort="{{ 'ascending' if is_active and sort_order == 'asc' else 'descending' if is_active else 'none' }}">
@@ -98,8 +112,8 @@
 {%- endmacro %}
 
 
-{% macro th_static(label) -%}
-<th scope="col" class="{{ pg.th }}">{{ label }}</th>
+{% macro th_static(label, align='left') -%}
+<th scope="col" class="{{ pg.th }} {{ pg_align[align] }}">{{ label }}</th>
 {%- endmacro %}
 
 

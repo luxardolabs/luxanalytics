@@ -43,7 +43,7 @@ endif
 # =============================================================================
 # Fleet guards — pinned (`:=`, a committed fact); see luxarch --doc FLEET-MAKEFILE-STANDARD
 # =============================================================================
-LUXARCH_VERSION  := 0.377.10
+LUXARCH_VERSION  := 0.378.0
 LUXLINT_VERSION  := 0.84.0
 LUXAUDIT_VERSION := 0.22.1
 LUXARCH  := $(REGISTRY)/luxardolabs/luxarch:$(LUXARCH_VERSION)
@@ -789,7 +789,7 @@ onboard-check: guard-registry ## Prove the repo is onboarded: all three guards o
 	$(MAKE) -s gitleaks >/dev/null 2>&1 || { echo "gitleaks found secrets in FULL history — scrub before onboarding is complete"; fail=1; }; \
 	[ $$fail -eq 0 ] && echo "onboard-check: all three guards on + honest + privacy wired + history clean ✓" || { echo "onboard-check FAILED"; exit 1; }
 
-# luxarch:gitleaks asset v28 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gitleaks`.
+# luxarch:gitleaks asset v29 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gitleaks`.
 # ── The privacy gate: EVERY surface a commit publishes ──────────────────────────────────────────
 # Emitted by `luxarch --emit gitleaks`. Drop in verbatim.
 #
@@ -918,7 +918,10 @@ unexport gitleaks_q gitleaks_pair gitleaks_named gitleaks_declared
 # bytes stripped. Paths are bytes end to end. `builds` asks make which `docker build` / `buildx build`
 # each target of each makefile git lists runs, and prints `B <context> <Dockerfile>` for each (`N <dir>
 # <Dockerfile>` for a named `--build-context`), repo-relative, and `U <Dockerfile>` for one whose
-# context it cannot read (an empty Dockerfile when that cannot be read either). make never sees the
+# context it cannot read (an empty Dockerfile when that cannot be read either), and `S <Dockerfile>` for
+# one the image block (v31) builds in its commit copy, after the `cd GITLEAKS-COMMIT-SNAPSHOT` its
+# `export_tree` prints under this dry run: that build sends only committed bytes, which history holds,
+# so it adds no working-tree read (a directory of that name in the checkout is read as a directory). make never sees the
 # repo's makefiles: it reads a mirror in which each is a rewritten copy (the MAKE variable renamed, `+`
 # prefixes dropped, so no recipe line runs under `-n`; every file make's MAKEFILE_LIST names, whatever
 # its name, and none it reads from outside the mirror) and every other entry links to the checkout,
@@ -1048,6 +1051,8 @@ elif mode == "builds":
     vf = set("-t --tag --target -f --file --platform --build-arg --output -o --label --cache-from --cache-to --secret --ssh --progress --builder --iidfile --metadata-file --network --build-context --shm-size --add-host --allow --annotation --attest --sbom --provenance --call --cgroup-parent --ulimit --memory -m --memory-swap --cpu-shares -c --cpu-period --cpu-quota --cpuset-cpus --cpuset-mems --isolation --security-opt --label-file --policy".split())
     gv = set("-H --host --context -c --config -l --log-level --tlscacert --tlscert --tlskey".split())
     found = set()
+    # the image block's commit copy (v29): its builds send only committed bytes
+    snap, incopy = "GITLEAKS-COMMIT-SNAPSHOT", "\0copy"
     def rel_of(p, cwd):
         if p.startswith("/"):
             for pre in (wr, top):
@@ -1093,6 +1098,9 @@ elif mode == "builds":
         if df == "-" or (len(pos) == 1 and ("://" in pos[0] or pos[0].startswith("git@"))):
             return True
         spelled = df if df is not None else posixpath.join(pos[0], "Dockerfile") if len(pos) == 1 else ""
+        if cwd == incopy:
+            found.add(("S", posixpath.normpath(spelled) if spelled else ""))
+            return True
         if bad(spelled):
             key = ""
         elif cwd is None:
@@ -1184,6 +1192,10 @@ elif mode == "builds":
             if not out:
                 return cur
             if out[0] == "cd":
+                if out[1:] == [snap] and cur not in (None, incopy) and not os.path.lexists(os.path.join(wr, cur, snap)):
+                    return incopy
+                if cur == incopy and len(out) == 2 and not out[1].startswith("/"):
+                    return incopy
                 if len(out) == 2 and not bad(out[1]) and cur is not None:
                     return rel_of(out[1], cur)
                 return None
@@ -1789,7 +1801,8 @@ gitleaks: ## secret scan over FULL HISTORY, what an image build sends, + the com
 	@# contexts are each judged. One no recipe builds is read at its own directory, the context a build
 	@# of that directory gives it. One a recipe builds from a context it cannot read (a shell variable,
 	@# a `cd` to one, stdin), or a build command it cannot read at all, is read at its own directory and
-	@# at the checkout root, beside the contexts it can. A context outside the checkout is
+	@# at the checkout root, beside the contexts it can. A build the image block (v31) runs in its copy
+	@# of the commit sends only committed bytes, which history holds: it adds no read. A context outside the checkout is
 	@# refused. With no Dockerfile and no declared build, the untracked files git would add and the
 	@# files changed against HEAD (staged included) are read instead: one commit puts them in history.
 	@# What is sent is copied out and scanned by path, NULs stripped as the binary pass does. git reads
@@ -2296,7 +2309,7 @@ override sqw = $(foreach w,$(1),$(call sq,$(w)))
 # =============================================================================
 # Images, deploy tags and the release (emitted asset — never hand-edit)
 # =============================================================================
-# luxarch:image-block asset v30 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
+# luxarch:image-block asset v31 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit image-block`.
 # ── Images: ONE naming scheme, and the NAME declares what the image IS ──────────────────────────
 # Emitted by `luxarch --emit image-block`. Two axes, both readable from the name alone:
 #
@@ -2609,7 +2622,14 @@ endef
 # shell twice, and the second can land while it handles the first; left trapped, it runs `exit` again
 # inside the cleanup and the shell ends before removing anything. The ignore is inherited, so the
 # `rm` the cleanup starts is not killed by it either.
+# v31: under the gitleaks scan's dry run (`GITLEAKS_SUBMAKE` given on make's command line, as only
+# that scan's `make -n` gives it) the copy is named, never made: the recipe prints `cd
+# GITLEAKS-COMMIT-SNAPSHOT`, and the scan reads each build after it as one inside the commit, which
+# sends no working-tree file (history holds every byte it sends). A real run never has it.
 override define export_tree
+$(if $(filter command line,$(origin GITLEAKS_SUBMAKE)),cd GITLEAKS-COMMIT-SNAPSHOT,$(ib_export_tree))
+endef
+override define ib_export_tree
 for v in $$(env | sed -n -e 's/^\(GIT_CONFIG_KEY_[0-9][0-9]*\)=.*/\1/p' -e 's/^\(GIT_CONFIG_VALUE_[0-9][0-9]*\)=.*/\1/p'); do unset "$$v"; done; \
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE \
   GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_TEMPLATE_DIR GIT_ATTR_SOURCE; \
@@ -2886,15 +2906,17 @@ publish-sha: $(if $(PLATFORM_LIST),buildx-setup) ## Build + scan + PUSH this com
 	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
 	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
 	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
-	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } /^# luxarch:dev-lane asset v[0-9]/ { dm = NR; ndm++ } /^# luxarch:dev-lane end/ { de = NR; nde++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } if (ndm != 1 || nde != 1) { dm = 0; de = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 " " dm + 0 " " de + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; ib_dm=$${7:-0}; ib_de=$${8:-0}; \
 	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
 	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
 	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
 	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
 	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
 	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
-	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
-	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ $(call sq,$(DEV_DEPLOY)) != compose ] || { [ "$$ib_dm" -gt "$$ib_e" ] && [ "$$ib_de" -gt "$$ib_dm" ]; } || { \
+	  echo "REFUSING: $$ib_bf has no dev-lane block below the image block (exactly one dev-lane marker and one dev-lane end marker in the file, both after the block's end): dev-deploy and dev-pin run the compose dev lane's macros from it (v31), and the guard checks its lines as the block's. Paste luxarch --emit dev-lane below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge || NR >= dm && NR <= de) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge) && (l + 0 < dm || l + 0 > de))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
 	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
 	$(require_registry); $(require_images)$(require_build_inputs)$(refuse_dirty_tree); $(require_scanner); \
 	$(if $(IMAGE_LIST),$(publish_sha_images),$(publish_sha_one)); \
@@ -2984,15 +3006,17 @@ release: $(if $(PLATFORM_LIST),buildx-setup) ## Cut VERSION: build + scan + PUSH
 	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
 	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
 	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
-	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } /^# luxarch:dev-lane asset v[0-9]/ { dm = NR; ndm++ } /^# luxarch:dev-lane end/ { de = NR; nde++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } if (ndm != 1 || nde != 1) { dm = 0; de = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 " " dm + 0 " " de + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; ib_dm=$${7:-0}; ib_de=$${8:-0}; \
 	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
 	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
 	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
 	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
 	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
 	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
-	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
-	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ $(call sq,$(DEV_DEPLOY)) != compose ] || { [ "$$ib_dm" -gt "$$ib_e" ] && [ "$$ib_de" -gt "$$ib_dm" ]; } || { \
+	  echo "REFUSING: $$ib_bf has no dev-lane block below the image block (exactly one dev-lane marker and one dev-lane end marker in the file, both after the block's end): dev-deploy and dev-pin run the compose dev lane's macros from it (v31), and the guard checks its lines as the block's. Paste luxarch --emit dev-lane below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge || NR >= dm && NR <= de) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge) && (l + 0 < dm || l + 0 > de))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
 	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
 	$(require_registry); $(require_images)$(require_build_inputs)$(refuse_dirty_tree); $(require_scanner); \
 	$(call image_block_each,release_refuse,;); \
@@ -3152,15 +3176,17 @@ release-public: ## Copy the RELEASED :$(VERSION) to $(PUBLIC_REGISTRY) by digest
 	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
 	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
 	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
-	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } /^# luxarch:dev-lane asset v[0-9]/ { dm = NR; ndm++ } /^# luxarch:dev-lane end/ { de = NR; nde++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } if (ndm != 1 || nde != 1) { dm = 0; de = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 " " dm + 0 " " de + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; ib_dm=$${7:-0}; ib_de=$${8:-0}; \
 	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
 	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
 	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
 	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
 	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
 	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
-	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
-	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ $(call sq,$(DEV_DEPLOY)) != compose ] || { [ "$$ib_dm" -gt "$$ib_e" ] && [ "$$ib_de" -gt "$$ib_dm" ]; } || { \
+	  echo "REFUSING: $$ib_bf has no dev-lane block below the image block (exactly one dev-lane marker and one dev-lane end marker in the file, both after the block's end): dev-deploy and dev-pin run the compose dev lane's macros from it (v31), and the guard checks its lines as the block's. Paste luxarch --emit dev-lane below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge || NR >= dm && NR <= de) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge) && (l + 0 < dm || l + 0 > de))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
 	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
 	$(require_registry); $(require_images)$(require_build_inputs)$(public_gate); $(require_scanner); $(gh_release_preflight); $(public_resume_gate)\
 	$(call image_block_each,public_refuse,;); \
@@ -3225,15 +3251,17 @@ publish-mirror: ## Build + scan + PUSH the pinned tool mirror :$(MIRROR_VERSION)
 	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
 	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
 	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
-	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } /^# luxarch:dev-lane asset v[0-9]/ { dm = NR; ndm++ } /^# luxarch:dev-lane end/ { de = NR; nde++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } if (ndm != 1 || nde != 1) { dm = 0; de = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 " " dm + 0 " " de + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; ib_dm=$${7:-0}; ib_de=$${8:-0}; \
 	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
 	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
 	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
 	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
 	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
 	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
-	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
-	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ $(call sq,$(DEV_DEPLOY)) != compose ] || { [ "$$ib_dm" -gt "$$ib_e" ] && [ "$$ib_de" -gt "$$ib_dm" ]; } || { \
+	  echo "REFUSING: $$ib_bf has no dev-lane block below the image block (exactly one dev-lane marker and one dev-lane end marker in the file, both after the block's end): dev-deploy and dev-pin run the compose dev lane's macros from it (v31), and the guard checks its lines as the block's. Paste luxarch --emit dev-lane below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge || NR >= dm && NR <= de) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge) && (l + 0 < dm || l + 0 > de))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
 	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
 	$(require_mirror); $(require_registry); $(require_images)$(require_build_inputs)$(refuse_dirty_tree); $(require_scanner); \
 	$(call refuse_published,$(MIRROR_IMAGE),A mirror tag is immutable: bump MIRROR_VERSION to mirror another upstream version.); \
@@ -3272,7 +3300,10 @@ DEV_ENV_FILE ?= .env.dev
 # never probes a proxy whose app is not listening yet. Seconds to wait before failing the deploy:
 DEV_WAIT_TIMEOUT ?= 120
 
-# v23: the compose services recreated when their bind-mounted config changed (dev_recreate below).
+# v23: the compose services recreated when their bind-mounted config changed (the dev-lane block's
+# dev_recreate, pasted below this block). v31: the dev lane's own settings (DEV_COMPOSE_FILE, DEV_SETTLE)
+# are in that block, which only the compose lane needs: under DEV_DEPLOY := kustomize or none no
+# target refuses without it.
 DEV_RECREATE ?=
 
 # v30: after dev-pin's checks and before `TAG=` is written, `dev-deploy` (dev-pin with DEV_PIN_MIGRATE=1)
@@ -3502,7 +3533,7 @@ endef
 # too (ib_pin_dry), so a deploy dev-pin would refuse pushes nothing.
 dev-deploy: ## Build+push THIS commit (:sha-…, never the version), pin $(DEV_ENV_FILE) to it, restart the dev stack, smoke it
 	@$(if $(filter none,$(DEV_DEPLOY)),:,$(require_main_checkout))
-	@$(if $(filter compose,$(DEV_DEPLOY)),( set -e; set -f; $(if $(filter-out local,$(IB_DEV_HOST)),DOCKER_HOST=ssh://$(call sq,$(IB_DEV_HOST)); export DOCKER_HOST; )ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; [ -n "$$ib_dm" ] || { echo "REFUSING: this directory has no default makefile"; exit 1; }; $(require_dev_env_file); $(require_dev_host); $(dev_host_same_files); TAG=sha-$(call sq,$(COMMIT)); export TAG; $(call pin_env_tag,$(DEV_ENV_FILE),sha-$(COMMIT),$(foreach p,$(DEV_PROFILES),--profile $(p)),$(call image_block_each,img_base,),,ib_pin_dry) ) || exit 1,:)
+	@$(if $(filter compose,$(DEV_DEPLOY)),$(if $(value dev_up),,$(error REFUSING: the image block (v31) runs the compose dev lane with the dev-lane block (dev_compose and dev_up and dev_recreate), which this makefile does not define. Paste `luxarch --emit dev-lane` below the image block)))$(if $(filter compose,$(DEV_DEPLOY)),( set -e; set -f; $(if $(filter-out local,$(IB_DEV_HOST)),DOCKER_HOST=ssh://$(call sq,$(IB_DEV_HOST)); export DOCKER_HOST; )ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; [ -n "$$ib_dm" ] || { echo "REFUSING: this directory has no default makefile"; exit 1; }; $(require_dev_env_file); $(require_dev_host); $(dev_host_same_files); TAG=sha-$(call sq,$(COMMIT)); export TAG; $(require_dev_compose_file); $(call pin_env_tag,$(DEV_ENV_FILE),sha-$(COMMIT),$(dev_compose_words),$(call image_block_each,img_base,),,ib_pin_dry) ) || exit 1,:)
 	@$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(filter none,$(DEV_DEPLOY)),echo "REFUSING: "$(call sq,$(IB_NO_STACK)); exit 1,$(MAKE) --no-print-directory publish-sha)
 	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory dev-pin TAG=sha-$(call sq,$(COMMIT)) DEV_PIN_MIGRATE=1)
 	@$(if $(filter none,$(DEV_DEPLOY)),:,$(MAKE) --no-print-directory smoke)
@@ -3629,111 +3660,8 @@ if [ -n $(call sq,$(IB_DEV_HOST)) ] && [ $(call sq,$(IB_DEV_HOST)) != local ]; t
 fi
 endef
 
-# v17: `--wait` waits for the LONG-RUNNING services only, and a ONE-SHOT service (a run-once init that
-# exits 0, which `up --wait` fails as "exited (0)") is judged by exiting 0. What is one-shot is read from compose's own model of this stack (`config`), never from a name: a
-# service whose `restart` is `no` (or unset, compose's default) and that the stack DECLARES one-shot,
-# as the target of a `depends_on: <it>: condition: service_completed_successfully` (compose itself then
-# starts its dependent only after it exits 0). Every other service of the stack is waited for, by name;
-# each one-shot must then be `exited 0`. A stack with no one-shot runs one plain `up --wait`. A
-# service that exits 0 and is NOT declared is still waited for, and fails the deploy: declare it.
-override define dev_compose
-docker compose --env-file $(call sq,$(DEV_ENV_FILE)) $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p)))
-endef
-
-override define dev_up
-svcs=$$($(dev_compose) config --services 2>/dev/null) && model=$$($(dev_compose) config 2>/dev/null) || { \
-  echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" to tell its one-shot services from the long-running ones (run its config to see why; not printed here: it carries values)"; exit 1; }; \
-once=$$(printf '%s\n' "$$model" | awk '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); S[s] = 1; dep = 0; next } /^    [^ ]/ { dep = ($$0 == "    depends_on:"); if ($$1 == "restart:") { r = $$2; gsub(/["\047]/, "", r); R[s] = r } next } dep && /^      [^ ]/ { d = $$1; sub(/:$$/, "", d); next } dep && $$0 == "        condition: service_completed_successfully" { T[d] = 1 } END { for (x in T) if ((x in S) && (!(x in R) || R[x] == "no")) print x }' | sort -u); \
-long=$$(printf '%s\n' "$$svcs" | awk -v once=" $$(echo $$once) " '$$0 != "" && index(once, " " $$0 " ") == 0'); \
-ib_up_why() { for s in $$1; do \
-  ps=$$($(dev_compose) ps -a --format '{{.Name}} {{.State}} {{.ExitCode}} {{.Health}}' "$$s" 2>/dev/null) || ps=; \
-  [ -n "$$ps" ] || { echo "FAIL  $$s: compose reports no container for it"; continue; }; \
-  printf '%s\n' "$$ps" | while read -r n st ec hl; do \
-    case "$$st $$hl" in "running healthy"|"running ") continue ;; esac; \
-    why=$$(docker inspect -f '{{if .State.Health}}{{range .State.Health.Log}}{{.Output}}{{end}}{{end}}' "$$n" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1); \
-    x=; [ "$$st" != exited ] || x=" (exit code $$ec)"; \
-    echo "FAIL  $$s ($$n) is $$st$${hl:+ and $$hl}$$x$${why:+; its health check last said: $$why}"; \
-    [ "$$st $$ec" != "exited 0" ] || echo "      $$s exited 0. If it runs once and exits (restart: \"no\"), declare it one-shot: the service that needs it gets depends_on: <it>: condition: service_completed_successfully. dev-pin then waits only for the long-running services and judges it by exiting 0."; \
-  done; done; }; \
-if [ -z "$$once" ] || [ -z "$$long" ]; then \
-  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) || { ib_up_why "$$svcs"; exit 1; }; \
-else \
-  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) $$long || { ib_up_why "$$long"; exit 1; }; \
-  for s in $$once; do st=$$($(dev_compose) ps -a --format '{{.State}} {{.ExitCode}}' "$$s" | sort -u); \
-    [ "$$st" = "exited 0" ] || { echo "FAIL: the one-shot service $$s did not exit 0 (compose reports: $${st:-no container}), so the dev stack is not up"; exit 1; }; done; \
-fi$(foreach s,$(DEV_RECREATE),; $(call dev_recreate,$(s)))
-endef
-
-# v23: DEV_RECREATE names services whose bind-mounted config compose cannot see change, each with the
-# paths it starts from and an optional check run first in a throwaway container:
-#   DEV_RECREATE := nginx
-#   nginx_RECREATE_PATHS := nginx/nginx.conf nginx/templates
-#   nginx_RECREATE_CHECK := nginx -t
-# After `up --wait`, a service whose paths changed after its container started is checked, then
-# recreated alone. Nothing enters the compose model. A missing path, an empty path list and a service
-# the stack does not run refuse. The compose lane only.
-override define dev_recreate
-s=$(call sq,$(1)); \
-case "$$s" in ''|-*|*[!A-Za-z0-9._-]*) echo "REFUSING: DEV_RECREATE entry '$$s' is not a compose service name"; exit 1 ;; esac; \
-[ -n $(call sq,$(strip $($(1)_RECREATE_PATHS))) ] || { \
-  echo "REFUSING: DEV_RECREATE names $$s but "$(call sq,$(1)_RECREATE_PATHS)" is empty: name the bind-mounted config it starts from"; exit 1; }; \
-for p in $(call sqw,$($(1)_RECREATE_PATHS)); do case "$$p" in -*|/*|..|../*|*/..|*/../*) \
-    echo "REFUSING: "$(call sq,$(1)_RECREATE_PATHS)" names $$p: each is a path inside the repo"; exit 1 ;; esac; \
-  [ -e "$$p" ] || { echo "REFUSING: "$(call sq,$(1)_RECREATE_PATHS)" names $$p, which is not in this checkout: a misspelt path would never recreate $$s"; exit 1; }; done; \
-ids=$$($(dev_compose) ps -q "$$s" 2>/dev/null) || ids=; \
-[ -n "$$ids" ] || { echo "REFUSING: DEV_RECREATE names $$s, but the dev stack runs no container for $$s"; exit 1; }; \
-ch=; for id in $$ids; do st=$$(docker inspect -f '{{.State.StartedAt}}' "$$id" 2>/dev/null) || st=; rf=$$(mktemp); \
-  touch -d "$$st" "$$rf" 2>/dev/null && [ -n "$$st" ] || { rm -f "$$rf"; \
-    echo "REFUSING: could not read when $$s's container $$id started ('$$st'), so nothing says whether it runs its current config"; exit 1; }; \
-  c=$$(find $(call sqw,$($(1)_RECREATE_PATHS)) -newer "$$rf" -print 2>/dev/null | head -n 1); rm -f "$$rf"; [ -z "$$c" ] || ch=$$c; done; \
-if [ -n "$$ch" ]; then \
-  $(if $(strip $($(1)_RECREATE_CHECK)),$(call dev_recreate_check,$(1)) || { \
-    echo "FAIL  $$s's changed config fails its check ("$(call sq,$(strip $($(1)_RECREATE_CHECK)))"): $$s is not recreated and keeps running its previous one"; exit 1; }; )\
-  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) --force-recreate --no-deps "$$s" || { ib_up_why "$$s"; exit 1; }; \
-  echo "$$s: recreated ($$ch changed after its container started)"; \
-fi
-endef
-
-# v25: the check runs while the service's own container holds its fixed addresses. `compose run` hands
-# the throwaway container the service's networks with their `ipv4_address` / `ipv6_address` /
-# `mac_address`, which docker refuses ("Address already in use"), so for a service that pins one the
-# check runs on compose's resolved model of the stack (`config`: the same image, mounts and
-# environment), read from stdin, with only those keys of that service dropped. A service that pins
-# no address runs its check as `$(dev_compose) run`.
-override define dev_recreate_check
-m=$$($(dev_compose) config 2>/dev/null) || { \
-  echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" to run $$s's check (run its config to see why; not printed here: it carries values)"; exit 1; }; \
-fx=$$(printf '%s\n' "$$m" | awk -v s="$$s" '/^[^ ]/ { top = $$0; in_s = 0; print; next } top == "services:" && /^  [^ ]/ { in_s = ($$1 == s ":"); print; next } in_s && /^ +(ipv4_address|ipv6_address|mac_address):/ { next } { print }'); \
-if [ "$$fx" = "$$m" ]; then \
-  $(dev_compose) run --rm --no-deps -T "$$s" $(call sqw,$($(1)_RECREATE_CHECK)); \
-else \
-  printf '%s\n' "$$fx" | $(dev_compose) -f - run --rm --no-deps -T "$$s" $(call sqw,$($(1)_RECREATE_CHECK)); \
-fi
-endef
-
-# v30: the migration's compose over pin_env_tag's rewritten "$$tmp"; its service (ib_ms) and model (ib_mm).
-override define dev_migrate_compose
-docker compose --env-file "$$tmp" $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p)))
-endef
-override define dev_migrate_service
-ib_mm=$$($(dev_migrate_compose) config 2>/dev/null) || { echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" at TAG=$$t to run its migration (run its config to see why; not printed here: it carries values); nothing written"; exit 1; }; \
-ib_ms=$(call sq,$(strip $(DEV_MIGRATE_SERVICE))); case "$$ib_ms" in -*|*[!A-Za-z0-9._-]*) echo "REFUSING: DEV_MIGRATE_SERVICE '$$ib_ms' is not a compose service name"; exit 1 ;; esac; \
-if [ -z "$$ib_ms" ]; then ib_ms=$$(printf '%s\n' "$$ib_mm" | awk -v img=$(call sq,$(call img_base,$(IMAGE_PRIMARY))):"$$t" '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); next } /^    image: / { v = substr($$0, 12); gsub(/^["\047]|["\047]$$/, "", v); if (v == img) { print s; exit } }'); \
-  [ -n "$$ib_ms" ] || { echo "REFUSING: DEV_MIGRATE is set ("$(call sq,$(strip $(DEV_MIGRATE)))"), and no service of the dev stack runs "$(call sq,$(call img_base,$(IMAGE_PRIMARY)))":$$t to run it in: set DEV_MIGRATE_SERVICE to the service whose image holds the migrations; nothing written"; exit 1; }; \
-else printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" '/^[^ ]/ { top = $$0; next } top == "services:" && $$0 == "  " s ":" { f = 1 } END { exit !f }' || { echo "REFUSING: DEV_MIGRATE_SERVICE is $$ib_ms, which the dev stack does not run; nothing written"; exit 1; }; fi; ib_dn=$$(printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" 'function flush() { if (n != "" && req) print n; n = "" } /^[^ ]/ { flush(); top = $$0; next } top != "services:" { next } /^  [^ ]/ { flush(); in_s = ($$1 == s ":"); d = 0; next } in_s && /^    [^ ]/ { flush(); d = ($$0 == "    depends_on:"); next } in_s && d && /^      [^ ]/ { flush(); n = $$1; sub(/:$$/,"", n); req = 1; next } in_s && d && $$0 == "        required: false" { req = 0 } END { flush() }')
-endef
-# v30: pin_env_tag's `$(6)` hooks: the migration (dev-pin), and the check before the build (dev-deploy).
-override define dev_migrate
-if [ -n $(call sq,$(strip $(DEV_MIGRATE))) ]; then $(dev_migrate_service); \
-  ib_fx=$$(printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" '/^[^ ]/ { top = $$0; in_s = 0; print; next } top == "services:" && /^  [^ ]/ { in_s = ($$1 == s ":"); print; next } in_s && /^ +(ipv4_address|ipv6_address|mac_address):/ { next } { print }'); \
-  if [ -n "$$ib_dn" ]; then echo "starting what the migration in $$ib_ms needs, recreating nothing: $$(echo $$ib_dn)"; $(dev_migrate_compose) up -d --no-recreate --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) $$ib_dn < /dev/null || { ib_bad=$$($(dev_migrate_compose) ps -a --format '{{.Service}} {{.State}} {{.Health}}' < /dev/null | awk -v need=" $$(echo $$ib_dn) " 'index(need, " " $$1 " ") && !($$2 == "running" && ($$3 == "" || $$3 == "healthy")) { printf "%s ", $$1 }'); echo "REFUSING: what the migration in $$ib_ms needs is not healthy in the dev stack after starting it: $${ib_bad:-$$(echo $$ib_dn)}(see above); nothing written"; exit 1; }; fi; echo "migrating: "$(call sq,$(strip $(DEV_MIGRATE)))" in $$ib_ms at TAG=$$t, before the stack restarts on it"; \
-  if [ "$$ib_fx" = "$$ib_mm" ]; then $(dev_migrate_compose) run --rm --no-deps -T "$$ib_ms" $(call sqw,$(DEV_MIGRATE)); else printf '%s\n' "$$ib_fx" | $(dev_migrate_compose) -f - run --rm --no-deps -T "$$ib_ms" $(call sqw,$(DEV_MIGRATE)); fi || { \
-    echo "FAIL  the migration ("$(call sq,$(strip $(DEV_MIGRATE)))" in $$ib_ms at TAG=$$t) failed: nothing is written to $$f and the stack is not restarted, so it keeps running the build it ran. Fix the migration, then deploy again"; exit 1; }; \
-else echo "migrations: none run (DEV_MIGRATE is empty: no alembic.ini at the first image's build context; set DEV_MIGRATE to the command that applies this image's migrations)"; fi
-endef
-override define ib_pin_dry
-$(if $(strip $(DEV_MIGRATE)),$(dev_migrate_service); )exit 0
-endef
+# The compose dev lane (dev_compose, dev_up, dev_recreate, the migration): v31 moved it to its own
+# block, pasted below this one (luxarch --emit dev-lane), which dev-deploy and dev-pin run.
 
 # v17: `dev-pin` pins only an IMMUTABLE tag the block publishes: `sha-<commit>` (publish-sha's, the
 # commit abbreviated as COMMIT is, 12 hex digits, up to the full 40) or a released version (digits and
@@ -3751,7 +3679,7 @@ fi
 endef
 
 dev-pin: ## Point the dev stack (compose, or the kustomize dev overlay) at an ALREADY-PUBLISHED tag and restart it (rollback path)
-	@$(ib_run_snap)$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(value gh_release_publish),,$(error REFUSING: the image block (v24) publishes its GitHub Release with the gh-release block (gh_release_preflight, gh_release_publish), which this makefile does not define. Paste `luxarch --emit gh-release` directly below the image block))set -e; set -f; $(if $(filter-out default,$(origin MAKE_COMMAND)),echo "REFUSING: MAKE_COMMAND is set from outside the makefile"; exit 1; )$(if $(strip $(MAKEFILES)),echo "REFUSING: MAKEFILES is set so make read makefiles before this one that nobody committed or named: unset it"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )$(if $(filter-out default undefined,$(origin MAKECMDGOALS)),echo "REFUSING: MAKECMDGOALS is set from outside the makefile"; exit 1; )$(if $(filter command% environment%,$(origin SHELL) $(origin .SHELLFLAGS)),echo "REFUSING: SHELL or .SHELLFLAGS comes from the command line or the environment: the recipe would run in another shell"; exit 1; )$(if $(findstring x,$(filter-out --%,$(filter -%,$(.SHELLFLAGS)))),echo "REFUSING: .SHELLFLAGS traces the recipe (-x) and would print every value spliced into it"; exit 1; )\
+	@$(ib_run_snap)$(if $(filter compose,$(DEV_DEPLOY)),$(if $(value dev_up),,$(error REFUSING: the image block (v31) runs the compose dev lane with the dev-lane block (dev_compose and dev_up and dev_recreate), which this makefile does not define. Paste `luxarch --emit dev-lane` below the image block)))$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(value gh_release_publish),,$(error REFUSING: the image block (v24) publishes its GitHub Release with the gh-release block (gh_release_preflight, gh_release_publish), which this makefile does not define. Paste `luxarch --emit gh-release` directly below the image block))set -e; set -f; $(if $(filter-out default,$(origin MAKE_COMMAND)),echo "REFUSING: MAKE_COMMAND is set from outside the makefile"; exit 1; )$(if $(strip $(MAKEFILES)),echo "REFUSING: MAKEFILES is set so make read makefiles before this one that nobody committed or named: unset it"; exit 1; )$(if $(filter-out file,$(origin MAKEFILE_LIST)),echo "REFUSING: MAKEFILE_LIST is set from outside the makefile"; exit 1; )$(if $(filter-out default undefined,$(origin MAKECMDGOALS)),echo "REFUSING: MAKECMDGOALS is set from outside the makefile"; exit 1; )$(if $(filter command% environment%,$(origin SHELL) $(origin .SHELLFLAGS)),echo "REFUSING: SHELL or .SHELLFLAGS comes from the command line or the environment: the recipe would run in another shell"; exit 1; )$(if $(findstring x,$(filter-out --%,$(filter -%,$(.SHELLFLAGS)))),echo "REFUSING: .SHELLFLAGS traces the recipe (-x) and would print every value spliced into it"; exit 1; )\
 	[ -z "$${BASH_ENV:-}$${ENV:-}" ] || { echo "REFUSING: BASH_ENV or ENV is set: a shell startup file ran before this recipe"; exit 1; }; case $$- in *x*) echo "REFUSING: the recipe shell traces its commands (-x) and would print every value spliced into it"; exit 1 ;; esac; \
 	ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; \
 	[ -n "$$ib_dm" ] && git ls-files --error-unmatch -- "$$ib_dm" >/dev/null 2>&1 || { \
@@ -3768,19 +3696,21 @@ dev-pin: ## Point the dev stack (compose, or the kustomize dev overlay) at an AL
 	ib_rl=$$(printf '%s\n' "$$ib_db" | awk -v t='$(subst ','\'',$@)' 'in_t && /^#  recipe to execute \(from / { s = $$0; sub(/^#  recipe to execute \(from \047/, "", s); f = s; sub(/\047, line [0-9]+\):$$/, "", f); l = s; sub(/^.*\047, line /, "", l); sub(/\):$$/, "", l); print f "|" l; exit } /^[^#\t ][^:]*:/ { in_t = (substr($$0, 1, length(t) + 1) == t ":") }'); \
 	ib_bf=$${ib_rl%|*}; ib_rn=$${ib_rl##*|}; \
 	[ -n "$$ib_rl" ] && [ -f "$$ib_bf" ] || { echo "REFUSING: make's database does not say where the recipe of "'$(subst ','\'',$@)'" is, so nothing proves it is the image block's"; exit 1; }; \
-	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; \
+	set -- $$(awk '/^# luxarch:image-block asset v[0-9]/ { m = NR; nm++ } /^# luxarch:image-block end/ { e = NR; ne++ } /^# luxarch:build-core asset v[0-9]/ { cm = NR; ncm++ } /^# luxarch:build-core end/ { ce = NR; nce++ } /^# luxarch:gh-release asset v[0-9]/ { gm = NR; ngm++ } /^# luxarch:gh-release end/ { ge = NR; nge++ } /^# luxarch:dev-lane asset v[0-9]/ { dm = NR; ndm++ } /^# luxarch:dev-lane end/ { de = NR; nde++ } END { if (nm != 1 || ne != 1) { m = 0; e = 0 } if (ncm != 1 || nce != 1) { cm = 0; ce = 0 } if (ngm != 1 || nge != 1) { gm = 0; ge = 0 } if (ndm != 1 || nde != 1) { dm = 0; de = 0 } print m + 0 " " e + 0 " " cm + 0 " " ce + 0 " " gm + 0 " " ge + 0 " " dm + 0 " " de + 0 }' "$$ib_bf"); ib_m=$${1:-0}; ib_e=$${2:-0}; ib_cm=$${3:-0}; ib_ce=$${4:-0}; ib_gm=$${5:-0}; ib_ge=$${6:-0}; ib_dm=$${7:-0}; ib_de=$${8:-0}; \
 	ib_lo=$$ib_m; ib_hi=$$ib_e; [ '$(subst ','\'',$@)' != gh-release ] || { ib_lo=$$ib_gm; ib_hi=$$ib_ge; }; [ "$$ib_m" -gt 0 ] && [ "$$ib_e" -gt "$$ib_m" ] && [ "$$ib_rn" -gt "$$ib_lo" ] && [ "$$ib_rn" -lt "$$ib_hi" ] || { \
 	  echo "REFUSING: the recipe of "'$(subst ','\'',$@)'" make runs is $$ib_bf:$$ib_rn, which is not inside the block that ships it (gh-release: the gh-release block; every other target: the image block): a redefinition of the target replaced it"; exit 1; }; \
 	[ "$$ib_cm" -gt 0 ] && [ "$$ib_ce" -gt "$$ib_cm" ] && [ "$$ib_ce" -lt "$$ib_m" ] || { \
 	  echo "REFUSING: $$ib_bf has no build core directly above the image block (exactly one core marker and one core end marker in the file, both before the block's): the block's quoting and image names are the core's, and its guard checks them there. Paste luxarch --emit build-core above the block"; exit 1; }; \
 	[ "$$ib_gm" -gt "$$ib_e" ] && [ "$$ib_ge" -gt "$$ib_gm" ] || { \
 	  echo "REFUSING: $$ib_bf has no gh-release block below the image block (exactly one gh-release marker and one gh-release end marker in the file, both after the block's end): the release publishes its GitHub Release with it, and the guard checks its lines as the block's. Paste luxarch --emit gh-release below the block"; exit 1; }; \
-	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
-	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
+	[ $(call sq,$(DEV_DEPLOY)) != compose ] || { [ "$$ib_dm" -gt "$$ib_e" ] && [ "$$ib_de" -gt "$$ib_dm" ]; } || { \
+	  echo "REFUSING: $$ib_bf has no dev-lane block below the image block (exactly one dev-lane marker and one dev-lane end marker in the file, both after the block's end): dev-deploy and dev-pin run the compose dev lane's macros from it (v31), and the guard checks its lines as the block's. Paste luxarch --emit dev-lane below the block"; exit 1; }; \
+	ib_nm=$$(awk -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" '(NR >= m && NR <= e || NR >= cm && NR <= ce || NR >= gm && NR <= ge || NR >= dm && NR <= de) && /^override / { s = $$0; sub(/^override +(define +)?/, "", s); sub(/[ \t:=+!?].*/, "", s); printf " %s", s } END { print " " }' "$$ib_bf"); \
+	ib_bad=$$(printf '%s\n' "$$ib_db" | awk -v F="$$ib_bf" -v m="$$ib_m" -v e="$$ib_e" -v cm="$$ib_cm" -v ce="$$ib_ce" -v gm="$$ib_gm" -v ge="$$ib_ge" -v dm="$$ib_dm" -v de="$$ib_de" -v names="$$ib_nm" -v tg='$(subst ','\'',release publish-sha release-public publish-mirror dev-deploy dev-pin gh-release $@ $(MAKECMDGOALS))' 'function bad(n, w, f, l) { if (index(names, " " n " ") && (w != "" || f != F || (l + 0 < m || l + 0 > e) && (l + 0 < cm || l + 0 > ce) && (l + 0 < gm || l + 0 > ge) && (l + 0 < dm || l + 0 > de))) printf "%s%s at %s:%s; ", n, (w != "" ? " (" w "-specific)" : ""), f, l; else if (w != "" && index(" REGISTRY RELEASE_REGISTRY PUBLIC_REGISTRY PRIVATE_REGISTRY LUXAUDIT_IMAGE LUXAUDIT IMAGE_NAME PLATFORMS ", " " n " ") && reaches(sc)) printf "%s (%s-specific, %s) at %s:%s; ", n, w, sc, f, l } function reaches(p,   i, k, T, a, b) { k = split(tg, T, " "); i = index(p, "%"); for (a = 1; a <= k; a++) { if (i == 0 && T[a] == p) return 1; if (i > 0 && index(T[a], substr(p, 1, i - 1)) == 1 && length(T[a]) >= length(p) - 1 && substr(T[a], length(T[a]) - (length(p) - i) + 1) == substr(p, i + 1)) return 1 } return 0 } /^# Pattern-specific Variable Values/ { pat = 1 } /^# (Directories|Implicit Rules|Files)/ { pat = 0 } pat && /^[^#].* :$$/ { ph = $$0; sub(/ :$$/, "", ph) } /^# (makefile|\047override\047 directive|environment|environment under -e|command line|default|automatic)( \(from \047.*\047, line [0-9]+\))?$$/ { o = 1; f = ""; l = 0; if (match($$0, /\(from \047.*\047, line [0-9]+\)$$/)) { s = substr($$0, RSTART + 7, RLENGTH - 8); f = s; sub(/\047, line [0-9]+$$/, "", f); l = s; sub(/^.*\047, line /, "", l) } next } o && pat && /^# [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { sc = ph; bad($$2, "pattern", f, l); o = 0; next } o && /^[^#\t ][^:]*: [A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { x = $$0; sc = x; sub(/:.*/, "", sc); sub(/^[^:]*: /, "", x); split(x, X, " "); bad(X[1], "target", f, l); o = 0; next } o && /^define [A-Za-z_]/ { bad($$2, "", f, l); o = 0; next } o && /^[A-Za-z_.][A-Za-z0-9_.]* (::?:?=|=|\+=|\?=|!=)/ { bad($$1, "", f, l); o = 0; next } { o = 0 }'); \
 	[ -z "$$ib_bad" ] || { echo "REFUSING: make's own database (a clean evaluation with these goals) defines what the image block defines from outside the block: $${ib_bad%; }. The block's names are set inside it only."; exit 1; }; \
 	$(require_main_checkout); $(require_registry); $(require_images)$(require_dev_deploy); $(require_dev_env_file); $(require_dev_host); $(require_pin_tag); \
 	$(call image_block_each,dev_pin_check,;); \
-	$(if $(filter none,$(DEV_DEPLOY)),:,$(if $(filter kustomize,$(DEV_DEPLOY)),$(dev_kustomize),$(dev_host_same_files); $(call pin_env_tag,$(DEV_ENV_FILE),$(TAG),$(foreach p,$(DEV_PROFILES),--profile $(p)),$(call image_block_each,img_base,),,$(if $(filter 1,$(DEV_PIN_MIGRATE)),dev_migrate)); $(dev_up)))$(ib_unchanged)
+	$(if $(filter none,$(DEV_DEPLOY)),:,$(if $(filter kustomize,$(DEV_DEPLOY)),$(dev_kustomize),$(require_dev_compose_file); $(dev_host_same_files); $(call pin_env_tag,$(DEV_ENV_FILE),$(TAG),$(dev_compose_words),$(call image_block_each,img_base,),,$(if $(filter 1,$(DEV_PIN_MIGRATE)),dev_migrate)); $(dev_up)))$(ib_unchanged)
 
 # ── Verify: build from source, locally, every run ───────────────────────────────────────────────
 # The test image must carry the SAME app layers production ships, plus the dev group. Two Dockerfile
@@ -3796,6 +3726,256 @@ dev-pin: ## Point the dev stack (compose, or the kustomize dev overlay) at an AL
 test-build: ## Build the LOCAL test image from source (never pushed, never a deploy tag)
 	@$(if $(and $(value sq),$(value sqw),$(value img_dockerfile)),,$(error REFUSING: the image block (v18) builds with the build core's quoting and image helpers (sq, sqw, img_*), which this makefile does not define. Paste `luxarch --emit build-core` directly above the image block))$(if $(filter none,$(DEV_DEPLOY)),echo "REFUSING: "$(call sq,$(IB_NO_STACK))"; it has no app image to build a test stage of"; exit 1,set -f; docker build --load --target test $(call sqw,$(BUILD_ARGS)) --build-arg $(call sq,OS_UPGRADE_DATE=$(OS_UPGRADE_DATE)) -f $(call sq,$(call img_dockerfile,$(IMAGE_PRIMARY))) -t $(call sq,$(TEST_IMAGE)) $(call sq,$(call img_context,$(IMAGE_PRIMARY))) >/dev/null)
 # luxarch:image-block end - DO NOT edit this marker line: the block's runtime guard reads its range.
+
+# luxarch:dev-lane asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit dev-lane`.
+# ── The compose dev lane: dev-pin brings the dev stack up on its pinned tag, then judges it ────────
+# Emitted by `luxarch --emit dev-lane`. Paste it directly BELOW the image block (v31 or later), in the
+# same makefile: the block's `dev-deploy` and `dev-pin` run its macros, every block target refuses
+# without it, and the block's inline guard checks these lines as its own. Until image block v31 these
+# lines were part of the image block (v12-v30). Each `vN:` below is the image block version in which
+# that line came in; `v1:` is this block's own (image block v31).
+# Settings are `?=` defaults: set them above the image block, committed.
+
+# Setting (v1): the dev stack's compose file(s), named with `-f` on every compose call of the dev lane
+# (several: in merge order). The image block named none until v30, so compose's own lookup also merged
+# a compose.override.yml from the checkout, or the files a COMPOSE_FILE in the environment or the env
+# file named, into every dev deploy, judged by nothing. Left empty it is the one file compose would
+# pick, and the lane refuses while an override file or a COMPOSE_FILE is there to be merged: name the
+# files to deploy them, or compose.yml alone to leave them out ---------------------------------------
+DEV_COMPOSE_FILE ?=
+override dev_compose_file = $(or $(strip $(DEV_COMPOSE_FILE)),$(firstword $(wildcard compose.yaml compose.yml docker-compose.yaml docker-compose.yml)))
+override dev_compose_words = $(foreach f,$(dev_compose_file),-f $(f)) $(foreach p,$(DEV_PROFILES),--profile $(p))
+# Setting (v1): seconds every long-running container must stay up, with no restart, once `up` returned
+DEV_SETTLE ?= 10
+
+# v1: each dev compose file is one plain path to a file git tracks in this checkout, committed as it is
+# (an uncommitted edit would go live unreviewed), and there is at least one. Left undeclared, the
+# checkout holds exactly one base compose file.
+override define require_dev_compose_file
+[ -n $(call sq,$(strip $(DEV_COMPOSE_FILE))) ] || { ib_cb=; for ib_cf in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do [ ! -e "$$ib_cf" ] || ib_cb="$$ib_cb $$ib_cf"; done; \
+  [ "$$(echo $$ib_cb | wc -w)" -le 1 ] || { echo "REFUSING: DEV_COMPOSE_FILE is not set, and this checkout holds more than one base compose file ($$(echo $$ib_cb)): commit DEV_COMPOSE_FILE := <the one the dev stack is> above the image block"; exit 1; }; }; \
+[ -n $(call sq,$(strip $(dev_compose_file))) ] || { echo "REFUSING: DEV_COMPOSE_FILE is empty and this directory holds no compose.yaml, compose.yml, docker-compose.yaml or docker-compose.yml: name the dev stack's compose file"; exit 1; }; \
+for ib_cf in $(call sqw,$(dev_compose_file)); do case "$$ib_cf" in -*|*[!A-Za-z0-9._/-]*) \
+    echo "REFUSING: each DEV_COMPOSE_FILE must be one plain path (letters, digits, . _ / -), not $$ib_cf"; exit 1 ;; esac; \
+  [ -f "$$ib_cf" ] || { echo "REFUSING: DEV_COMPOSE_FILE names $$ib_cf, which is not a file in this checkout"; exit 1; }; \
+  git ls-files --error-unmatch -- "$$ib_cf" >/dev/null 2>&1 || { echo "REFUSING: the dev compose file $$ib_cf is not tracked by git: the dev stack is what the repo commits"; exit 1; }; \
+  git diff --quiet HEAD -- "$$ib_cf" 2>/dev/null || { echo "REFUSING: the dev compose file $$ib_cf has changes that are not committed, which a deploy would put live unreviewed: commit them, then deploy"; exit 1; }; done; \
+if [ -z $(call sq,$(strip $(DEV_COMPOSE_FILE))) ]; then ib_cx=; \
+  for ib_cf in compose.override.yaml compose.override.yml docker-compose.override.yaml docker-compose.override.yml; do [ ! -e "$$ib_cf" ] || ib_cx="$$ib_cx $$ib_cf"; done; \
+  [ -z "$${COMPOSE_FILE:-}" ] || ib_cx="$$ib_cx COMPOSE_FILE(environment)"; \
+  ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?COMPOSE_FILE[[:space:]]*[=:]' $(call sq,$(DEV_ENV_FILE)) 2>/dev/null || ib_cx="$$ib_cx COMPOSE_FILE("$(call sq,$(DEV_ENV_FILE))")"; \
+  [ -z "$$ib_cx" ] || { echo "REFUSING: DEV_COMPOSE_FILE is not set, and compose would merge$$ib_cx into the dev stack, which the dev lane names with -f alone: commit DEV_COMPOSE_FILE := "$(call sq,$(dev_compose_file))" plus the file(s) to deploy, or DEV_COMPOSE_FILE := "$(call sq,$(dev_compose_file))" to leave them out, above the image block"; exit 1; }; \
+fi
+endef
+
+# v17: `--wait` waits for the LONG-RUNNING services only, and a ONE-SHOT service (a run-once init that
+# exits 0, which `up --wait` fails as "exited (0)") is judged by exiting 0. What is one-shot is read from compose's own model of this stack (`config`), never from a name: a
+# service whose `restart` is `no` (or unset, compose's default) and that the stack DECLARES one-shot,
+# as the target of a `depends_on: <it>: condition: service_completed_successfully` (compose itself then
+# starts its dependent only after it exits 0). Every other service of the stack is waited for, by name;
+# each one-shot must then be `exited 0`. A stack with no one-shot runs one plain `up --wait`. A
+# service that exits 0 and is NOT declared is still waited for, and fails the deploy: declare it.
+# v1: every call names the dev compose file(s) (`-f`); dev_compose_model is the same call reading its
+# model from stdin (`-f -`) alone, as the checks that drop a fixed address do.
+override define dev_compose
+docker compose $(foreach f,$(dev_compose_file),-f $(call sq,$(f))) --env-file $(call sq,$(DEV_ENV_FILE)) $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p)))
+endef
+override define dev_compose_model
+docker compose --env-file $(call sq,$(DEV_ENV_FILE)) $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p))) -f -
+endef
+
+override define dev_up
+case $(call sq,$(DEV_WAIT_TIMEOUT)),$(call sq,$(DEV_SETTLE)) in ,*|*,|*[!0-9,]*) \
+  echo "REFUSING: DEV_WAIT_TIMEOUT and DEV_SETTLE are whole numbers of seconds, not "$(call sq,$(DEV_WAIT_TIMEOUT))" and "$(call sq,$(DEV_SETTLE)); exit 1 ;; esac; \
+svcs=$$($(dev_compose) config --services 2>/dev/null) && model=$$($(dev_compose) config 2>/dev/null) || { \
+  echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" to tell its one-shot services from the long-running ones (run its config to see why; not printed here: it carries values)"; exit 1; }; \
+once=$$(printf '%s\n' "$$model" | awk '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); S[s] = 1; dep = 0; next } /^    [^ ]/ { dep = ($$0 == "    depends_on:"); if ($$1 == "restart:") { r = $$2; gsub(/["\047]/, "", r); R[s] = r } next } dep && /^      [^ ]/ { d = $$1; sub(/:$$/, "", d); next } dep && $$0 == "        condition: service_completed_successfully" { T[d] = 1 } END { for (x in T) if ((x in S) && (!(x in R) || R[x] == "no" || R[x] ~ /^on-failure/)) print x }' | sort -u); \
+long=$$(printf '%s\n' "$$svcs" | awk -v once=" $$(echo $$once) " '$$0 != "" && index(once, " " $$0 " ") == 0'); \
+ib_up_why() { for s in $$1; do \
+  ps=$$($(dev_compose) ps -a --format '{{.Name}} {{.State}} {{.ExitCode}} {{.Health}}' "$$s" 2>/dev/null) || ps=; \
+  [ -n "$$ps" ] || { echo "FAIL  $$s: compose reports no container for it"; continue; }; \
+  printf '%s\n' "$$ps" | while read -r n st ec hl; do \
+    case "$$st $$hl" in "running healthy"|"running ") continue ;; esac; \
+    why=$$(docker inspect -f '{{with .State.Health}}{{range .Log}}{{.Output}}{{end}}{{end}}' "$$n" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1); \
+    x=; [ "$$st" != exited ] || x=" (exit code $$ec)"; \
+    echo "FAIL  $$s ($$n) is $$st$${hl:+ and $$hl}$$x$${why:+; its health check last said: $$why}"; \
+    [ "$$st $$ec" != "exited 0" ] || echo "      $$s exited 0. If it runs once and exits (restart: \"no\"), declare it one-shot: the service that needs it gets depends_on: <it>: condition: service_completed_successfully. dev-pin then waits only for the long-running services and judges it by exiting 0."; \
+  done; done; }; \
+ib_snap=$$(for i in $$($(dev_compose) ps -a -q $$long 2>/dev/null); do docker inspect -f '{{.Id}} {{.RestartCount}}' "$$i" 2>/dev/null; done) || ib_snap=; \
+ib_rc=0; \
+if [ -z "$$once" ] || [ -z "$$long" ]; then \
+  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) || ib_rc=$$?; \
+else \
+  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) $$long || ib_rc=$$?; \
+fi; \
+$(dev_up_judge); \
+if [ -n "$$once" ] && [ -n "$$long" ]; then \
+  for s in $$once; do st=$$($(dev_compose) ps -a --format '{{.State}} {{.ExitCode}}' "$$s" | sort -u); \
+    [ "$$st" = "exited 0" ] || { echo "FAIL: the one-shot service $$s did not exit 0 (compose reports: $${st:-no container}), so the dev stack is not up"; exit 1; }; done; \
+fi$(foreach s,$(DEV_RECREATE),; $(call dev_recreate,$(s)))
+endef
+
+# v1: what `up --wait` returned is not the verdict. Compose judged a service it did not recreate by
+# the health status its container last recorded, before the deploy: a proxy left unhealthy by an
+# outage failed a good rollback at once, a proxy whose probe the deploy breaks passed until its next
+# probes ran with nobody watching, and a service with no healthcheck counted as up while it
+# crash-looped. Whatever `up` returned, each container of every long-running service (a `compose run`
+# container is not one) must run with no restart since before the `up` (none since it was created, for
+# one the `up` created), and: one the `up` created and that has a healthcheck, turn healthy; one it did
+# not recreate, pass a health check that STARTED after the `up` returned. Each is waited for up to
+# DEV_WAIT_TIMEOUT, or one interval of its own healthcheck plus its timeout when that is longer. Then
+# each must stay up, with the same restart count and start time, until DEV_SETTLE seconds after the
+# `up`. When `up` itself failed, each container must also carry this deploy's configuration (compose's
+# config-hash label, against `config --hash`), or the failure stands, named.
+override define dev_up_judge
+ib_fail=; ib_wait=; ib_all=; ib_t=$(call sq,$(DEV_WAIT_TIMEOUT)); ib_sl=$(call sq,$(DEV_SETTLE)); ib_t0=$$(date +%s); \
+ib_last() { docker inspect -f '{{with .State.Health}}{{range .Log}}{{.Start}}|{{.ExitCode}}{{println}}{{end}}{{end}}' "$$1" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1 | tr ' ' '_'; }; \
+ib_said() { docker inspect -f '{{with .State.Health}}{{range .Log}}{{.Output}}{{end}}{{end}}' "$$1" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1; }; \
+ib_until() { ib_iv=$$(docker inspect -f '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Interval}} {{json .Config.Healthcheck.Timeout}}{{end}}' "$$1" 2>/dev/null) || ib_iv=; \
+  set -- $$ib_iv 0 0; case "$$1$$2" in *[!0-9]*) set -- 0 0 ;; esac; \
+  ib_w=$$((($$1 > 0 ? $$1 : 30000000000) / 1000000000 + ($$2 > 0 ? $$2 : 30000000000) / 1000000000 + 5)); \
+  [ "$$ib_w" -ge "$$ib_t" ] || ib_w=$$ib_t; echo $$((ib_t0 + ib_w)); }; \
+for s in $$long; do \
+  ib_ids=$$($(dev_compose) ps -a -q "$$s" 2>/dev/null) || ib_ids=; ib_k=0; \
+  ib_h=; [ "$$ib_rc" = 0 ] || ib_h=$$($(dev_compose) config --hash "$$s" 2>/dev/null | awk -v s="$$s" '$$1 == s { print $$2 }') || ib_h=; \
+  for i in $$ib_ids; do \
+    [ "$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.oneoff"}}' "$$i" 2>/dev/null)" != True ] || continue; ib_k=$$((ib_k + 1)); \
+    ib_id=$$(docker inspect -f '{{.Id}}' "$$i" 2>/dev/null) || ib_id=; \
+    ib_st=$$(docker inspect -f '{{.RestartCount}} {{.State.Status}} {{with .State.Health}}{{.Status}}{{else}}none{{end}} {{.State.StartedAt}}' "$$i" 2>/dev/null) || ib_st=; \
+    ib_n=$${ib_st%% *}; ib_r=$${ib_st#* }; ib_s=$${ib_r%% *}; ib_r=$${ib_r#* }; ib_hs=$${ib_r%% *}; ib_sa=$${ib_r#"$$ib_hs"}; ib_sa=$${ib_sa# }; \
+    ib_pre=$$(printf '%s\n' "$$ib_snap" | awk -v i="$$ib_id" '$$1 == i { print $$2 }'); \
+    if [ -z "$$ib_id" ] || [ -z "$$ib_st" ] || [ "$$ib_s" != running ]; then echo "FAIL  $$s ($$i) is $${ib_s:-gone} after the deploy, not running"; ib_fail=1; continue; fi; \
+    [ "$${ib_pre:-0}" = "$$ib_n" ] || { echo "FAIL  $$s ($$i) restarted during the deploy (restart count $${ib_pre:-0}, then $$ib_n): it is crash-looping"; ib_fail=1; continue; }; \
+    if [ "$$ib_rc" != 0 ]; then ib_hl=$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$$i" 2>/dev/null) || ib_hl=; \
+      [ -n "$$ib_h" ] && [ "$$ib_hl" = "$$ib_h" ] || { echo "FAIL  $$s ($$i) does not run this deploy's configuration: compose's wait failed before it was brought up to date"; ib_fail=1; continue; }; fi; \
+    ib_all="$$ib_all $$s|$$i|$$ib_n|$$ib_sa"; \
+    if [ "$$ib_hs" != none ]; then ib_by=$$(ib_until "$$i"); \
+      if [ -n "$$ib_pre" ]; then ib_l=$$(ib_last "$$i") || ib_l=; ib_wait="$$ib_wait $$s|$$i|$$ib_by|$${ib_l%|*}"; else ib_wait="$$ib_wait $$s|$$i|$$ib_by|new"; fi; fi; \
+  done; \
+  [ "$$ib_k" -gt 0 ] || [ "$$ib_rc" = 0 ] || { echo "FAIL  $$s: compose reports no container for it after the deploy"; ib_fail=1; }; \
+done; \
+while [ -n "$$ib_wait" ]; do \
+  ib_next=; for w in $$ib_wait; do s=$${w%%|*}; ib_r=$${w#*|}; i=$${ib_r%%|*}; ib_r=$${ib_r#*|}; ib_by=$${ib_r%%|*}; k=$${ib_r#*|}; ib_keep=; \
+    if [ "$$k" = new ]; then ib_hs=$$(docker inspect -f '{{with .State.Health}}{{.Status}}{{end}}' "$$i" 2>/dev/null) || ib_hs=; \
+      case "$$ib_hs" in healthy) ;; starting) ib_keep=$$w ;; *) echo "FAIL  $$s ($$i) is $${ib_hs:-gone} by its own health check: $$(ib_said "$$i")"; ib_fail=1 ;; esac; \
+    else ib_l=$$(ib_last "$$i") || ib_l=; \
+      if [ -z "$$ib_l" ] || [ "$${ib_l%|*}" = "$$k" ]; then ib_keep=$$w; \
+      elif [ "$${ib_l##*|}" = 0 ]; then echo "$$s ($$i): healthy by a health check started after the deploy"; \
+      else ib_keep="$$s|$$i|$$ib_by|$${ib_l%|*}"; fi; fi; \
+    if [ -n "$$ib_keep" ]; then if [ "$$(date +%s)" -lt "$$ib_by" ]; then ib_next="$$ib_next $$ib_keep"; \
+      else ib_o=$$(ib_said "$$i") || ib_o=; echo "FAIL  $$s ($$i) passed no health check started after the deploy within $$((ib_by - ib_t0))s$${ib_o:+; its health check last said: $$ib_o}"; ib_fail=1; fi; fi; \
+  done; ib_wait=$$ib_next; \
+  [ -z "$$ib_wait" ] || sleep 1; \
+done; \
+ib_left=$$((ib_t0 + ib_sl - $$(date +%s))); [ -z "$$ib_all" ] || [ "$$ib_left" -le 0 ] || sleep "$$ib_left"; \
+for e in $$ib_all; do s=$${e%%|*}; ib_r=$${e#*|}; i=$${ib_r%%|*}; ib_r=$${ib_r#*|}; ib_n=$${ib_r%%|*}; ib_sa=$${ib_r#*|}; \
+  ib_st=$$(docker inspect -f '{{.RestartCount}} {{.State.Status}} {{.State.StartedAt}}' "$$i" 2>/dev/null) || ib_st=; \
+  [ "$$ib_st" = "$$ib_n running $$ib_sa" ] || { echo "FAIL  $$s ($$i) did not stay up for $${ib_sl}s after the deploy (restart count $$ib_n, started $$ib_sa; then: $${ib_st:-gone}): it is crash-looping or was restarted"; ib_fail=1; }; \
+done; \
+if [ -n "$$ib_fail" ]; then [ "$$ib_rc" = 0 ] || ib_up_why "$${long:-$$svcs}"; exit 1; fi; \
+[ "$$ib_rc" = 0 ] || echo "NOTE  compose's wait failed (exit $$ib_rc) on a health status recorded before this deploy; every service runs this deploy's configuration and passed a health check started after it"
+endef
+
+# v23: DEV_RECREATE names services whose bind-mounted config compose cannot see change, each with the
+# paths it starts from and an optional check run first in a throwaway container:
+#   DEV_RECREATE := nginx
+#   nginx_RECREATE_PATHS := nginx/nginx.conf nginx/templates
+#   nginx_RECREATE_CHECK := nginx -t
+# After `up --wait`, a service whose paths changed is checked, then recreated alone. Nothing enters
+# the compose model. A missing path, an empty path list and a service the stack does not run refuse.
+# The compose lane only.
+# v1: "changed" is the CONTENT, never an mtime: a hash of the paths' files (each one's name and its
+# content's git blob id, a link followed to the file it names), against the hash recorded per container
+# id in the git directory (`luxarch-dev-recreate/<service>`) when the lane last started or recreated it.
+# The image block compared mtimes with the container's start until v30, so an older-mtime copy (`cp -p`,
+# an extract), a renamed file, or clock skew between the file server and the docker host went live
+# unchecked at the next restart. A link that resolves outside the checkout (or nowhere) refuses: what
+# the service starts from is the repo's. A container with no record that the `up` did not create (the
+# first deploy on this block) is recreated once. A recreate refuses changes to the paths, or to a file a
+# link in them names, that are not committed (an edit would go live unreviewed), and the paths are
+# hashed again after it: a change while it was checked FAILs.
+override define dev_recreate
+s=$(call sq,$(1)); \
+case "$$s" in ''|-*|*[!A-Za-z0-9._-]*) echo "REFUSING: DEV_RECREATE entry '$$s' is not a compose service name"; exit 1 ;; esac; \
+[ -n $(call sq,$(strip $($(1)_RECREATE_PATHS))) ] || { \
+  echo "REFUSING: DEV_RECREATE names $$s but "$(call sq,$(1)_RECREATE_PATHS)" is empty: name the bind-mounted config it starts from"; exit 1; }; \
+for p in $(call sqw,$($(1)_RECREATE_PATHS)); do case "$$p" in -*|/*|..|../*|*/..|*/../*) \
+    echo "REFUSING: "$(call sq,$(1)_RECREATE_PATHS)" names $$p: each is a path inside the repo"; exit 1 ;; esac; \
+  [ -e "$$p" ] || { echo "REFUSING: "$(call sq,$(1)_RECREATE_PATHS)" names $$p, which is not in this checkout: a misspelt path would never recreate $$s"; exit 1; }; done; \
+ids=$$($(dev_compose) ps -q "$$s" 2>/dev/null) || ids=; \
+[ -n "$$ids" ] || { echo "REFUSING: DEV_RECREATE names $$s, but the dev stack runs no container for $$s"; exit 1; }; \
+ib_root=$$(pwd -P); ib_ln=$$(find -L $(call sqw,$($(1)_RECREATE_PATHS)) -print 2>/dev/null | while IFS= read -r f; do [ -L "$$f" ] || continue; \
+  r=$$(realpath -- "$$f" 2>/dev/null) && case "$$r/" in "$$ib_root"/*) printf 'ok %s\n' "$$r";; *) printf 'out %s\n' "$$f";; esac || printf 'out %s\n' "$$f"; done); \
+ib_bad=$$(printf '%s\n' "$$ib_ln" | sed -n 's/^out //p' | tr '\n' ' '); [ -z "$$ib_bad" ] || { \
+  echo "REFUSING: "$(call sq,$(1)_RECREATE_PATHS)" holds a link that resolves outside this checkout or nowhere ($$ib_bad): what $$s starts from must be in the repo"; exit 1; }; \
+ib_tg=$$(printf '%s\n' "$$ib_ln" | sed -n 's/^ok //p'); \
+ib_rh() { find -L $(call sqw,$($(1)_RECREATE_PATHS)) -type f -print | LC_ALL=C sort | while IFS= read -r f; do printf 'f %s %s\n' "$$f" "$$(git hash-object --no-filters --stdin < "$$f")"; done | git hash-object --stdin; }; \
+ib_rd=$$(git rev-parse --git-common-dir)/luxarch-dev-recreate && mkdir -p "$$ib_rd" || { echo "REFUSING: no git directory to record which config $$s's container runs"; exit 1; }; ib_rf=$$ib_rd/$$s; \
+h=$$(ib_rh) && [ -n "$$h" ] || { echo "REFUSING: could not hash "$(call sq,$(1)_RECREATE_PATHS)", so nothing says whether $$s runs its current config"; exit 1; }; \
+ch=; why=; for id in $$ids; do fid=$$(docker inspect -f '{{.Id}}' "$$id" 2>/dev/null) && [ -n "$$fid" ] || { \
+    echo "REFUSING: could not read $$s's container $$id, so nothing says whether it runs its current config"; exit 1; }; \
+  rec=; [ ! -f "$$ib_rf" ] || rec=$$(awk -v i="$$fid" '$$1 == i { print $$2 }' "$$ib_rf"); \
+  if [ "$$rec" = "$$h" ]; then :; \
+  elif [ -z "$$rec" ] && ! printf '%s\n' "$${ib_snap:-}" | awk -v i="$$fid" '$$1 == i { f = 1 } END { exit !f }'; then :; \
+  elif [ -z "$$rec" ]; then ch=1; why="no record of the config its container started from"; \
+  else ch=1; why="its config changed since its container started"; fi; done; \
+if [ -n "$$ch" ]; then \
+  ib_dirty=$$(git status --porcelain --untracked-files=all -- $(call sqw,$($(1)_RECREATE_PATHS)) $$ib_tg) || { echo "REFUSING: git cannot say whether "$(call sq,$(1)_RECREATE_PATHS)" is committed"; exit 1; }; \
+  [ -z "$$ib_dirty" ] || { echo "REFUSING: $$s's config has changes that are not committed ($$(printf '%s\n' "$$ib_dirty" | head -n 3 | tr '\n' ' ')), and a recreate would put them live unreviewed: commit them, then deploy"; exit 1; }; \
+  $(if $(strip $($(1)_RECREATE_CHECK)),$(call dev_recreate_check,$(1)) || { \
+    echo "FAIL  $$s's changed config fails its check ("$(call sq,$(strip $($(1)_RECREATE_CHECK)))"): $$s is not recreated and keeps running its previous one"; exit 1; }; )\
+  $(dev_compose) up -d --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) --force-recreate --no-deps "$$s" || { ib_up_why "$$s"; exit 1; }; \
+  h2=$$(ib_rh) || h2=; [ "$$h2" = "$$h" ] || { echo "FAIL  $$s's config changed while it was checked and recreated, so what runs is not what was checked: deploy again"; exit 1; }; \
+  echo "$$s: recreated ($$why)"; \
+  ids=$$($(dev_compose) ps -q "$$s" 2>/dev/null) || ids=; \
+fi; \
+for id in $$ids; do fid=$$(docker inspect -f '{{.Id}}' "$$id" 2>/dev/null) && printf '%s %s\n' "$$fid" "$$h"; done > "$$ib_rf.new" && mv -f "$$ib_rf.new" "$$ib_rf"
+endef
+
+# v25: the check runs while the service's own container holds its fixed addresses. `compose run` hands
+# the throwaway container the service's networks with their `ipv4_address` / `ipv6_address` /
+# `mac_address`, which docker refuses ("Address already in use"), so for a service that pins one the
+# check runs on compose's resolved model of the stack (`config`: the same image, mounts and
+# environment), read from stdin, with only those keys of that service dropped. A service that pins
+# no address runs its check as `$(dev_compose) run`.
+override define dev_recreate_check
+m=$$($(dev_compose) config 2>/dev/null) || { \
+  echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" to run $$s's check (run its config to see why; not printed here: it carries values)"; exit 1; }; \
+fx=$$(printf '%s\n' "$$m" | awk -v s="$$s" '/^[^ ]/ { top = $$0; in_s = 0; print; next } top == "services:" && /^  [^ ]/ { in_s = ($$1 == s ":"); print; next } in_s && /^ +(ipv4_address|ipv6_address|mac_address):/ { next } { print }'); \
+if [ "$$fx" = "$$m" ]; then \
+  $(dev_compose) run --rm --no-deps -T "$$s" $(call sqw,$($(1)_RECREATE_CHECK)); \
+else \
+  printf '%s\n' "$$fx" | $(dev_compose_model) run --rm --no-deps -T "$$s" $(call sqw,$($(1)_RECREATE_CHECK)); \
+fi
+endef
+
+# v30: the migration's compose over pin_env_tag's rewritten "$$tmp"; its service (ib_ms) and model (ib_mm).
+override define dev_migrate_compose
+docker compose $(foreach f,$(dev_compose_file),-f $(call sq,$(f))) --env-file "$$tmp" $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p)))
+endef
+override define dev_migrate_model
+docker compose --env-file "$$tmp" $(foreach p,$(DEV_PROFILES),--profile $(call sq,$(p))) -f -
+endef
+override define dev_migrate_service
+ib_mm=$$($(dev_migrate_compose) config 2>/dev/null) || { echo "REFUSING: compose cannot resolve the dev stack from "$(call sq,$(DEV_ENV_FILE))" at TAG=$$t to run its migration (run its config to see why; not printed here: it carries values); nothing written"; exit 1; }; \
+ib_ms=$(call sq,$(strip $(DEV_MIGRATE_SERVICE))); case "$$ib_ms" in -*|*[!A-Za-z0-9._-]*) echo "REFUSING: DEV_MIGRATE_SERVICE '$$ib_ms' is not a compose service name"; exit 1 ;; esac; \
+if [ -z "$$ib_ms" ]; then ib_ms=$$(printf '%s\n' "$$ib_mm" | awk -v img=$(call sq,$(call img_base,$(IMAGE_PRIMARY))):"$$t" '/^[^ ]/ { top = $$0; next } top != "services:" { next } /^  [^ ]/ { s = $$1; sub(/:$$/, "", s); next } /^    image: / { v = substr($$0, 12); gsub(/^["\047]|["\047]$$/, "", v); if (v == img) { print s; exit } }'); \
+  [ -n "$$ib_ms" ] || { echo "REFUSING: DEV_MIGRATE is set ("$(call sq,$(strip $(DEV_MIGRATE)))"), and no service of the dev stack runs "$(call sq,$(call img_base,$(IMAGE_PRIMARY)))":$$t to run it in: set DEV_MIGRATE_SERVICE to the service whose image holds the migrations; nothing written"; exit 1; }; \
+else printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" '/^[^ ]/ { top = $$0; next } top == "services:" && $$0 == "  " s ":" { f = 1 } END { exit !f }' || { echo "REFUSING: DEV_MIGRATE_SERVICE is $$ib_ms, which the dev stack does not run; nothing written"; exit 1; }; fi; ib_dn=$$(printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" 'function flush() { if (n != "" && req) print n; n = "" } /^[^ ]/ { flush(); top = $$0; next } top != "services:" { next } /^  [^ ]/ { flush(); in_s = ($$1 == s ":"); d = 0; next } in_s && /^    [^ ]/ { flush(); d = ($$0 == "    depends_on:"); next } in_s && d && /^      [^ ]/ { flush(); n = $$1; sub(/:$$/,"", n); req = 1; next } in_s && d && $$0 == "        required: false" { req = 0 } END { flush() }')
+endef
+# v30: pin_env_tag's `$(6)` hooks: the migration (dev-pin), and the check before the build (dev-deploy).
+override define dev_migrate
+if [ -n $(call sq,$(strip $(DEV_MIGRATE))) ]; then $(dev_migrate_service); \
+  ib_fx=$$(printf '%s\n' "$$ib_mm" | awk -v s="$$ib_ms" '/^[^ ]/ { top = $$0; in_s = 0; print; next } top == "services:" && /^  [^ ]/ { in_s = ($$1 == s ":"); print; next } in_s && /^ +(ipv4_address|ipv6_address|mac_address):/ { next } { print }'); \
+  if [ -n "$$ib_dn" ]; then echo "starting what the migration in $$ib_ms needs, recreating nothing: $$(echo $$ib_dn)"; $(dev_migrate_compose) up -d --no-recreate --wait --wait-timeout $(call sq,$(DEV_WAIT_TIMEOUT)) $$ib_dn < /dev/null || { ib_bad=$$($(dev_migrate_compose) ps -a --format '{{.Service}} {{.State}} {{.Health}}' < /dev/null | awk -v need=" $$(echo $$ib_dn) " 'index(need, " " $$1 " ") && !($$2 == "running" && ($$3 == "" || $$3 == "healthy")) { printf "%s ", $$1 }'); echo "REFUSING: what the migration in $$ib_ms needs is not healthy in the dev stack after starting it: $${ib_bad:-$$(echo $$ib_dn)}(see above); nothing written"; exit 1; }; fi; echo "migrating: "$(call sq,$(strip $(DEV_MIGRATE)))" in $$ib_ms at TAG=$$t, before the stack restarts on it"; \
+  if [ "$$ib_fx" = "$$ib_mm" ]; then $(dev_migrate_compose) run --rm --no-deps -T "$$ib_ms" $(call sqw,$(DEV_MIGRATE)); else printf '%s\n' "$$ib_fx" | $(dev_migrate_model) run --rm --no-deps -T "$$ib_ms" $(call sqw,$(DEV_MIGRATE)); fi || { \
+    echo "FAIL  the migration ("$(call sq,$(strip $(DEV_MIGRATE)))" in $$ib_ms at TAG=$$t) failed: nothing is written to $$f and the stack is not restarted, so it keeps running the build it ran. Fix the migration, then deploy again"; exit 1; }; \
+else echo "migrations: none run (DEV_MIGRATE is empty: no alembic.ini at the first image's build context; set DEV_MIGRATE to the command that applies this image's migrations)"; fi
+endef
+override define ib_pin_dry
+$(if $(strip $(DEV_MIGRATE)),$(dev_migrate_service); )exit 0
+endef
+# luxarch:dev-lane end - DO NOT edit this marker line: the image block's runtime guard reads its range.
 
 # luxarch:gh-release asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit gh-release`.
 # ── The GitHub Release: this version's notes on origin's /releases page ──────────────────────────
@@ -3958,7 +4138,7 @@ version: ## Show the version and the image refs this commit builds
 DEV_HOST := devhost
 SMOKE_URL := https://dev-analytics.luxardolabs.com
 SMOKE_HEALTH_PATH ?= /login
-# luxarch:smoke asset v17 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit smoke`.
+# luxarch:smoke asset v18 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit smoke`.
 # ── Smoke: probe the DEPLOYED stack from outside, after every dev deploy ──────────────────────────
 # Emitted by `luxarch --emit smoke`; paste below the image block. `make test` runs the app in-process
 # against its test stack, so it cannot see the proxy, the server, the production image or an entry
@@ -4018,7 +4198,32 @@ SMOKE_ENV_FILE ?= $(or $(DEV_ENV_FILE),.env.dev)
 SMOKE_RUN_OPTS ?=
 # Setting: extra curl options (e.g. --cacert <file> for a private CA) -------------------------
 SMOKE_CURL_OPTS ?=
+# Setting (v18): the command prefix that runs a program inside the app's workload, for a stack whose
+# containers are not on the docker host smoke reaches: a Kubernetes dev stack (`kubectl -n <ns> exec
+# -i deploy/<app> --`, or `ssh <node> kubectl -n <ns> exec -i deploy/<app> --`). It must pass its
+# standard input through (`exec -i`): the probe program arrives there, never on a command line that
+# an ssh hop would re-parse. The forged-Host probe asks from inside through it, as it does through each
+# SMOKE_CONTAINERS container, when a proxy in front of the stack answered SMOKE_URL first -------
+SMOKE_EXEC ?=
+# Setting (v18): the port the app listens on inside that workload (required with SMOKE_EXEC) ------
+SMOKE_EXEC_PORT ?=
+# Setting (v18): the repo's own checks of what the deployed stack depends on outside its containers
+# (a bucket's CORS rule, a DNS name, a webhook registration): make targets, run in order once every
+# probe above has passed; each that fails is a smoke FAIL, named, so the deploy fails ----------
+SMOKE_CHECKS ?=
 
+# v18: a stack whose containers smoke cannot `docker exec` into (a Kubernetes dev stack behind a shared
+# edge that picks its server by Host, whose 404 is the edge's) is asked from inside through SMOKE_EXEC,
+# with its python3, else its node, reading the probe program on standard input; v16 and v17 had only
+# SMOKE_CONTAINERS, read with this machine's docker, so such a stack could never pass. Its loopback
+# Hosts are asked the same way.
+# v18: SMOKE_CHECKS runs the repo's own checks of what the stack needs outside its containers (one
+# repo's smoke passed 15 probes while every track was refused by its media bucket's CORS rule).
+# v18: a container's health is judged by a health check that STARTED after the smoke began. v17 read
+# `.State.Health.Status`, which a container keeps from before the deploy: a proxy whose probe the
+# deploy broke read `healthy` for up to its retries' worth of failing probes, and one left unhealthy by
+# an outage read `unhealthy` while its probe already passed. After the settle, the newest health check
+# must again have started inside it and passed.
 # v16: the forged-Host probe credits only the stack's own refusal. v15 read any 4xx as one, and in front
 # of most dev stacks is an edge that picks its server by Host: a Host it does not serve gets the
 # edge's own default-server 400 or 404, so the probe passed with the app's trusted-host check
@@ -4090,10 +4295,23 @@ SMOKE_CURL_OPTS ?=
 # v4: a 502/503/504 on the forged-Host probe is the PROXY answering for an app that did not, not a refusal.
 # v3 printed "PASS  forged Host refused (502)" while the stack was still starting, beside two FAILs that
 # said the same thing; the probe can only pass on an answer from the app itself.
+# v18: each SMOKE_CHECKS entry must be a .PHONY target with a recipe of its own, read from make's
+# database: a target named like a file or directory (dns/) reads as up to date and never runs, and a
+# path with no rule exits 0. A .PHONY target runs every time; nothing else is forced (-B would
+# remake its prerequisites and every makefile make read, Makefile.local too). `$(MAKE)` is named on the recipe line itself (passed in
+# as $(1)), so `make -n smoke` runs the checks under -n too and shows what each would run.
+define smoke_checks
+ck=0; db=$$($(1) --no-print-directory -pq .luxarch-smoke-checks-db 2>/dev/null); for t in $(SMOKE_CHECKS); do \
+  printf '%s\n' "$$db" | awk -v t="$$t" 'substr($$0, 1, length(t) + 1) == t ":" && substr($$0, length(t) + 2, 1) != "=" { b = 1; next } b && /^$$/ { b = 0 } b && /^#  *Phony target/ { p = 1 } b && /^#  *recipe to execute/ { r = 1 } END { exit !(p && r) }' || { \
+    echo "REFUSING: SMOKE_CHECKS names $$t, which is not a .PHONY target with a recipe of its own: declare it .PHONY (a file or directory named $$t reads as up to date, and the check never runs)"; exit 2; }; \
+  if $(1) --no-print-directory "$$t"; then echo "PASS  $$t (SMOKE_CHECKS)"; else echo "FAIL  $$t (SMOKE_CHECKS): the repo's own check of what the deployed stack depends on outside its containers failed"; ck=1; fi; done; \
+[ "$$ck" = 0 ] || exit 1
+endef
 smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host refused, auth, containers healthy, standalone entry points
 	@set -u; fail=0; \
 	[ -n "$(strip $(SMOKE_URL)$(SMOKE_CONTAINERS))" ] || { echo "REFUSING: commit SMOKE_URL := https://<the dev stack's dev name> in the Makefile (or SMOKE_DEV_NAME := <its first label>, with DEV_DOMAIN from this machine), or SMOKE_CONTAINERS := <its containers> when it serves no HTTP"; exit 2; }; \
 	[ -z "$(strip $(SMOKE_DEV_NAME))" ] || [ -n "$(strip $(DEV_DOMAIN))" ] || { echo "REFUSING: SMOKE_DEV_NAME is $(strip $(SMOKE_DEV_NAME)), and DEV_DOMAIN is empty, so the dev name has no domain: set DEV_DOMAIN (the dev host's domain) in this machine's environment or its gitignored Makefile.local"; exit 2; }; \
+	[ -z "$(strip $(SMOKE_EXEC))" ] || case "$(strip $(SMOKE_EXEC_PORT))" in ''|*[!0-9]*) echo "REFUSING: SMOKE_EXEC is set, and SMOKE_EXEC_PORT ($(strip $(SMOKE_EXEC_PORT))) is not the port number the app listens on inside that workload"; exit 2;; esac; \
 	probe() { curl -sS --max-time 15 $(SMOKE_CURL_OPTS) -o "$$B" -w '%{http_code} %{content_type}' "$$@" 2>/dev/null || echo "000 -"; }; \
 	B=$$(mktemp); E=; trap 'trap "" HUP INT TERM; rm -f "$$B" $${E:+"$$E"}' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
 	sha=$$(git rev-parse --short=7 HEAD) || sha=; \
@@ -4128,6 +4346,7 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	  408|429) echo "FAIL  the forged-Host probe got $${r%% *} ($$r): a timeout or a rate limit answered, not a check of the Host, so whether it is refused is unknown"; fail=1;; \
 	  4??) if app400 "$${r%% *}"; then echo "PASS  forged Host refused by the app (400 Invalid host header)"; appseen=url; else front="$${r%% *}"; fi;; \
 	  *) echo "FAIL  the forged-Host probe got $${r%% *} ($$r): a refusal is a 4xx, and an app that fails on a forged Host does not refuse it. The app must refuse it: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\""; fail=1;; esac; \
+	uh=$$(printf '%s\n' "$(SMOKE_URL)" | sed -e 's|^[A-Za-z][A-Za-z0-9+.-]*://||' -e 's|[/:?].*||'); \
 	if [ -n "$$front" ]; then \
 	  portof() { pf_e=$$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$$1" 2>/dev/null) || return 1; pf_x=$$2; \
 	    case "$$pf_x" in '$${'*'}') pf_x=$${pf_x#??}; pf_x=$${pf_x%?}; pf_n=$${pf_x%%[:-]*};; '$$'*) pf_x=$${pf_x#?}; pf_n=$$pf_x;; *) return 1;; esac; \
@@ -4136,29 +4355,37 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	    pf_s=; pf_v=; pf_l=$$(printf '%s\n' "$$pf_e" | grep -m 1 "^$$pf_n=") && { pf_s=1; pf_v=$${pf_l#*=}; }; \
 	    case "$$pf_m" in colon) [ -n "$$pf_v" ] || pf_v=$$pf_d;; dash) [ -n "$$pf_s" ] || pf_v=$$pf_d;; esac; \
 	    case "$$pf_v" in ''|*[!0-9]*) return 1;; esac; printf '%s\n' "$$pf_v"; }; \
-	  inprobe() { ht=$$(docker inspect -f '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Test}}{{end}}' "$$1" 2>/dev/null); u=$$(printf '%s\n' "$$ht" | grep -oE 'https?://(localhost|127\.0\.0\.1)(:[^/[:space:]\\"'"'"']*)?' | head -n 1); \
+	  ipy='import http.client as h,sys;P=[0];sys.excepthook=lambda t,e,b:sys.stdout.write(chr(10)+("000" if P[0] and issubclass(t,(h.RemoteDisconnected,ConnectionResetError,BrokenPipeError)) else "no answer, "+t.__name__)+chr(10));a=sys.argv;c=(h.HTTPSConnection(a[1],int(a[2]),timeout=10,context=__import__("ssl")._create_unverified_context()) if a[5]=="https" else h.HTTPConnection(a[1],int(a[2]),timeout=10));c.connect();P[0]=1;c.request("GET",a[3],headers={"Host":__import__("urllib.parse").parse.unquote(a[4])});r=c.getresponse();sys.stdout.write(r.read(300).decode("latin-1")+"\n"+str(r.status)+"\n")'; \
+	  ijs='const a=process.argv.slice(-5);let o=0;const r=require(a[4]==="https"?"https":"http").request({host:a[0],port:+a[1],path:a[2],headers:{Host:decodeURIComponent(a[3])},timeout:10000,rejectUnauthorized:false},s=>{let b="";s.setEncoding("latin1");s.on("data",d=>{if(b.length<300)b+=d});s.on("end",()=>process.stdout.write(b.slice(0,300)+"\n"+s.statusCode+"\n"))});r.on("socket",k=>k.on("connect",()=>{o=1}));r.on("timeout",()=>r.destroy(new Error("timeout")));r.on("error",e=>process.stdout.write("\n"+(o&&(e.code==="ECONNRESET"||/hang up/.test(e.message))?"000":"no answer, "+(e.code||e.message))+"\n"));r.end()'; \
+	  inprobe() { if [ "$$1" = @exec ]; then u=http://127.0.0.1:$(strip $(SMOKE_EXEC_PORT)); eh=$$(printf '%s' "$$3" | sed -e 's/\[/%5B/g' -e 's/]/%5D/g'); \
+	    o=$$(printf '%s\n' "$$ipy" | $(SMOKE_EXEC) python3 - 127.0.0.1 $(strip $(SMOKE_EXEC_PORT)) "$$2" "$$eh" http 2>/dev/null); rc=$$?; \
+	    if [ -z "$$o" ] && [ "$$rc" != 0 ]; then o=$$(printf '%s\n' "$$ijs" | $(SMOKE_EXEC) node - 127.0.0.1 $(strip $(SMOKE_EXEC_PORT)) "$$2" "$$eh" http 2>/dev/null); rc=$$?; [ -n "$$o" ] || [ "$$rc" = 0 ] || return 3; fi; \
+	    [ -n "$$o" ] || return 6; \
+	  else ht=$$(docker inspect -f '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Test}}{{end}}' "$$1" 2>/dev/null); u=$$(printf '%s\n' "$$ht" | grep -oE 'https?://(localhost|127\.0\.0\.1)(:[^/[:space:]\\"'"'"']*)?' | head -n 1); \
 	    if [ -z "$$u" ]; then cw=$$(printf '%s\n' "$$ht" | sed 's/","/ /g' | grep -oE 'healthcheck\.(py http|mjs) /[^[:space:]"\\]*( [0-9]+)?' | head -n 1); [ -n "$$cw" ] || return 2; \
 	      hp=$$(printf '%s\n' "$$cw" | awk '{ n = ($$1 ~ /py$$/) ? 4 : 3; if (NF >= n) print $$n }'); if [ -n "$$hp" ]; then u="http://127.0.0.1:$$hp"; else u='http://127.0.0.1:$${PORT:-8000}'; fi; fi; \
 	    pv=$${u#*://}; case "$$pv" in *:*) pv=$${pv#*:};; *) pv=;; esac; \
 	    case "$$pv" in '') case "$$u" in https*) port=443;; *) port=80;; esac;; *[!0-9]*) port=$$(portof "$$1" "$$pv") || return 5;; *) port=$$pv;; esac; \
-	    o=$$(docker exec "$$1" python3 -c 'import http.client as h,sys;P=[0];sys.excepthook=lambda t,e,b:sys.stdout.write(chr(10)+("000" if P[0] and issubclass(t,(h.RemoteDisconnected,ConnectionResetError,BrokenPipeError)) else "no answer, "+t.__name__)+chr(10));a=sys.argv;c=(h.HTTPSConnection(a[1],int(a[2]),timeout=10,context=__import__("ssl")._create_unverified_context()) if a[5]=="https" else h.HTTPConnection(a[1],int(a[2]),timeout=10));c.connect();P[0]=1;c.request("GET",a[3],headers={"Host":a[4]});r=c.getresponse();sys.stdout.write(r.read(300).decode("latin-1")+"\n"+str(r.status)+"\n")' 127.0.0.1 "$$port" "$$2" "$$3" "$${u%%:*}" 2>/dev/null); rc=$$?; \
-	    case "$$rc" in 126|127) o=$$(docker exec "$$1" curl -sk --max-time 10 -o - -w '\n%{http_code}\n' -H "Host: $$3" "$${u%%:*}://127.0.0.1:$$port$$2" 2>/dev/null); rc=$$?; case "$$rc" in 126|127) return 3;; 0) ;; 52|56) o=$$(printf '\n000');; *) o=$$(printf '\nno answer, curl exit %s' "$$rc");; esac;; esac; \
+	    o=$$(docker exec "$$1" python3 -c "$$ipy" 127.0.0.1 "$$port" "$$2" "$$3" "$${u%%:*}" 2>/dev/null); rc=$$?; \
+	    case "$$rc" in 126|127) o=$$(docker exec "$$1" curl -sk --max-time 10 -o - -w '\n%{http_code}\n' -H "Host: $$3" "$${u%%:*}://127.0.0.1:$$port$$2" 2>/dev/null); rc=$$?; case "$$rc" in 126|127) return 3;; 0) ;; 52|56) o=$$(printf '\n000');; *) o=$$(printf '\nno answer, curl exit %s' "$$rc");; esac;; esac; fi; \
 	    printf '%s\n' "$$o" | sed '$$d' > "$$B"; code=$$(printf '%s\n' "$$o" | tail -n 1); case "$$code" in [0-9][0-9][0-9]) ;; *) return 4;; esac; }; \
-	  asked=0; for c in $(SMOKE_CONTAINERS); do \
-	    irc=0; inprobe "$$c" "$(SMOKE_HEALTH_PATH)" smoke-forged.invalid || irc=$$?; [ "$$irc" = 0 ] || { case "$$irc" in 3) echo "NOTE  $$c has neither python3 nor curl, so the forged Host cannot be sent from inside it";; 4) echo "NOTE  inside $$c the forged Host got no answer from the app ($${code:-nothing to read}: no connection, a timeout or an error), so the app was not asked there";; 5) echo "NOTE  $$c's HEALTHCHECK names its port as $$pv, which is not a number and not resolvable from the container's environment, so the forged Host was not sent from inside it";; esac; continue; }; asked=$$((asked + 1)); \
-	    case "$$code" in 000|4??) if [ "$$code" = 408 ] || [ "$$code" = 429 ]; then echo "FAIL  inside $$c the forged-Host probe got $$code: a timeout or a rate limit, not a check of the Host"; fail=1; \
-	        elif app400 "$$code"; then echo "PASS  forged Host refused by the app inside $$c (400 Invalid host header); through SMOKE_URL a proxy in front of the stack answered first ($$front)"; appseen="$$appseen $$c"; \
-	        else echo "PASS  forged Host refused inside $$c ($$code, the stack's own refusal: a 4xx, or 000 for a connection it opened and then closed); through SMOKE_URL a proxy in front of the stack answered first ($$front)"; fi;; \
-	      *) echo "FAIL  inside $$c a forged Host header was answered ($$code): the trusted-host defence is not on in the real stack; through SMOKE_URL only a proxy in front of it refused ($$front). The app must refuse it: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\" (luxarch --emit trusted-host)"; fail=1;; esac; \
+	  asked=0; for c in $(SMOKE_CONTAINERS) $(if $(strip $(SMOKE_EXEC)),@exec); do cn=$$c; [ "$$c" != @exec ] || cn="the SMOKE_EXEC workload"; \
+	    irc=0; inprobe "$$c" "$(SMOKE_HEALTH_PATH)" smoke-forged.invalid || irc=$$?; [ "$$irc" = 0 ] || { case "$$irc" in 3) echo "NOTE  $$cn has neither python3 nor $$([ "$$c" = @exec ] && echo node || echo curl) (or SMOKE_EXEC could not run there), so the forged Host cannot be sent from inside it";; 6) echo "NOTE  SMOKE_EXEC ran the probe and it read no program: SMOKE_EXEC must pass its standard input through (kubectl exec -i)";; 4) echo "NOTE  inside $$cn the forged Host got no answer from the app ($${code:-nothing to read}: no connection, a timeout or an error), so the app was not asked there";; 5) echo "NOTE  $$c's HEALTHCHECK names its port as $$pv, which is not a number and not resolvable from the container's environment, so the forged Host was not sent from inside it";; esac; continue; }; asked=$$((asked + 1)); \
+	    case "$$code" in 000|4??) if [ "$$code" = 408 ] || [ "$$code" = 429 ]; then echo "FAIL  inside $$cn the forged-Host probe got $$code: a timeout or a rate limit, not a check of the Host"; fail=1; \
+	        elif app400 "$$code"; then echo "PASS  forged Host refused by the app inside $$cn (400 Invalid host header); through SMOKE_URL a proxy in front of the stack answered first ($$front)"; appseen="$$appseen $$c"; \
+	          if [ "$$c" = @exec ] && [ -n "$$want" ]; then if inprobe @exec "$(SMOKE_HEALTH_PATH)" "$$uh" && [ "$$code" = 200 ] && grep -q "$$want" "$$B"; then echo "PASS  inside the SMOKE_EXEC workload, $(SMOKE_HEALTH_PATH) for Host: $$uh names $$what ($$want): it is the deployed stack"; \
+	          else echo "FAIL  inside the SMOKE_EXEC workload, $(SMOKE_HEALTH_PATH) for Host: $$uh answered $${code:-nothing} and does not name $$want: SMOKE_EXEC reaches another workload (a namespace or pod of another build), so its refusal says nothing of the deployed stack"; fail=1; fi; fi; \
+	        elif [ "$$c" = @exec ]; then echo "FAIL  inside the SMOKE_EXEC workload the forged-Host probe got $$code, which is not the app's refusal (400 Invalid host header): SMOKE_EXEC_PORT is a proxy or sidecar that picks its server by Host, or a TLS port, not the app"; fail=1; \
+	        else echo "PASS  forged Host refused inside $$cn ($$code, the stack's own refusal: a 4xx, or 000 for a connection it opened and then closed); through SMOKE_URL a proxy in front of the stack answered first ($$front)"; fi;; \
+	      *) echo "FAIL  inside $$cn a forged Host header was answered ($$code): the trusted-host defence is not on in the real stack; through SMOKE_URL only a proxy in front of it refused ($$front). The app must refuse it: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\" (luxarch --emit trusted-host)"; fail=1;; esac; \
 	  done; \
-	  [ "$$asked" -gt 0 ] || { echo "FAIL  the forged-Host probe got $$front through SMOKE_URL, which is not the app's refusal (400 Invalid host header): an edge or proxy in front of the stack that picks its server by Host answers a Host it does not serve itself, so the probe never reached the stack. List the stack's containers in SMOKE_CONTAINERS: the probe then asks from inside each whose HEALTHCHECK requests http://localhost:<port> or runs the emitted probe (luxarch --emit healthcheck), with its python3 or curl"; fail=1; }; \
+	  [ "$$asked" -gt 0 ] || { echo "FAIL  the forged-Host probe got $$front through SMOKE_URL, which is not the app's refusal (400 Invalid host header): an edge or proxy in front of the stack that picks its server by Host answers a Host it does not serve itself, so the probe never reached the stack. Let it ask from inside: for a compose stack list its containers in SMOKE_CONTAINERS (each whose HEALTHCHECK requests http://localhost:<port> or runs the emitted probe, luxarch --emit healthcheck, with its python3 or curl); for a Kubernetes stack set SMOKE_EXEC := kubectl -n <namespace> exec -i deploy/<app> -- (or ssh <node> kubectl …) and SMOKE_EXEC_PORT := <the app's port>, run with its python3 or node"; fail=1; }; \
 	fi; \
-	uh=$$(printf '%s\n' "$(SMOKE_URL)" | sed -e 's|^[A-Za-z][A-Za-z0-9+.-]*://||' -e 's|[/:?].*||'); \
-	for lh in localhost 127.0.0.1; do \
+	for lh in localhost 127.0.0.1 '[::1]' 0.0.0.0 localhost.; do \
 	  if [ "$$appseen" = url ]; then [ "$$lh" != "$$uh" ] || continue; r=$$(probe -H "Host: $$lh" "$(SMOKE_URL)$(SMOKE_HEALTH_PATH)"); \
 	    if app400 "$${r%% *}"; then echo "PASS  Host: $$lh refused by the app"; else echo "FAIL  Host: $$lh was not refused by the app ($$r): a loopback name in the deployed ALLOWED_HOSTS lets any client send it (the container's own HEALTHCHECK needs none: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\")"; fail=1; fi; \
-	  else for c in $$appseen; do inprobe "$$c" /smoke-loopback-host "$$lh" || continue; \
-	    if app400 "$$code"; then echo "PASS  Host: $$lh refused by the app inside $$c"; else echo "FAIL  inside $$c, Host: $$lh was not refused by the app ($$code): a loopback name in the deployed ALLOWED_HOSTS lets any client send it (the container's own HEALTHCHECK needs none: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\")"; fail=1; fi; done; fi; \
+	  else for c in $$appseen; do cn=$$c; [ "$$c" != @exec ] || cn="the SMOKE_EXEC workload"; inprobe "$$c" /smoke-loopback-host "$$lh" || { echo "FAIL  inside $$cn, Host: $$lh could not be sent (no answer, or no client to send it), so whether a loopback name is refused is unknown"; fail=1; continue; }; \
+	    if app400 "$$code"; then echo "PASS  Host: $$lh refused by the app inside $$cn"; else echo "FAIL  inside $$cn, Host: $$lh was not refused by the app ($$code): a loopback name in the deployed ALLOWED_HOSTS lets any client send it (the container's own HEALTHCHECK needs none: luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, \"Trusted hosts\")"; fail=1; fi; done; fi; \
 	done; \
 	if [ -n "$(SMOKE_AUTH_PATH)" ]; then \
 	  r=$$(probe "$(SMOKE_URL)$(SMOKE_AUTH_PATH)"); \
@@ -4182,33 +4409,43 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	else echo "NOT RUN  authenticated request: SMOKE_AUTH_PATH is empty"; fi; \
 	fi; \
 	settle=$(SMOKE_HEALTH_SETTLE); healthy=; \
+	hlast() { docker inspect -f '{{with .State.Health}}{{range .Log}}{{.Start}}|{{.ExitCode}}{{println}}{{end}}{{end}}' "$$1" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1 | tr ' ' '_'; }; \
+	hsaid() { docker inspect -f '{{with .State.Health}}{{range .Log}}{{.Output}}{{end}}{{end}}' "$$1" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1; }; \
 	[ -n "$(strip $(SMOKE_CONTAINERS))" ] || echo "NOT RUN  containers (build and health): SMOKE_CONTAINERS is empty"; \
 	for c in $(SMOKE_CONTAINERS); do \
 	  if ! rev=$$(docker inspect -f '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$$c" 2>/dev/null); then echo "FAIL  container $$c is not on this docker host: the deploy did not bring it up"; fail=1; continue; fi; \
 	  if [ -n "$$want" ]; then case "$$rev" in *"$$want"*) echo "PASS  $$c runs $$what ($$want)";; \
 	    *) echo "FAIL  $$c runs revision '$$rev', not $$want: the stack is not running $$what (an image with no org.opencontainers.image.revision label cannot say which build it is)"; fail=1;; esac; fi; \
 	  life=$$(docker inspect -f '{{.RestartCount}} {{.State.StartedAt}}' "$$c" 2>/dev/null || echo gone); \
-	  t=0; while :; do \
-	    st=$$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$$c" 2>/dev/null || echo "gone -"); \
-	    case "$$st" in "running starting"|restarting*) [ "$$t" -lt $(SMOKE_HEALTH_WAIT) ] || break; sleep 5; t=$$((t + 5));; *) break;; esac; \
+	  hw=$$(docker inspect -f '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Interval}} {{json .Config.Healthcheck.Timeout}}{{end}}' "$$c" 2>/dev/null) || hw=; set -- $$hw 0 0; case "$$1$$2" in *[!0-9]*) set -- 0 0;; esac; \
+	  hw=$$((($${1:-0} > 0 ? $$1 : 30000000000) / 1000000000 + ($${2:-0} > 0 ? $$2 : 30000000000) / 1000000000 + 5)); [ "$$hw" -ge $(SMOKE_HEALTH_WAIT) ] || hw=$(SMOKE_HEALTH_WAIT); \
+	  l0=$$(hlast "$$c"); fresh=; t=0; while :; do \
+	    st=$$(docker inspect -f '{{.State.Status}} {{with .State.Health}}{{.Status}}{{else}}none{{end}}' "$$c" 2>/dev/null || echo "gone -"); \
+	    case "$$st" in restarting*) ;; "running none") break;; running*) l=$$(hlast "$$c"); \
+	      if [ -n "$$l" ] && [ "$${l%|*}" != "$${l0%|*}" ]; then if [ "$${l##*|}" = 0 ]; then fresh=$$l; break; fi; l0=$$l; fi;; *) break;; esac; \
+	    [ "$$t" -lt "$$hw" ] || break; sleep 5; t=$$((t + 5)); \
 	  done; \
-	  case "$$st" in "running healthy") \
+	  if [ -n "$$fresh" ]; then \
 	    iv=$$(docker inspect -f '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Interval}}{{end}}' "$$c" 2>/dev/null); \
 	    case "$$iv" in ""|*[!0-9]*) iv=0;; esac; iv=$$((iv / 1000000000)); [ "$$iv" -gt 0 ] || iv=30; \
-	    [ "$$iv" -le "$$settle" ] || settle=$$iv; healthy="$$healthy $$c=$$(printf '%s' "$$life" | tr ' ' '@')";; \
+	    [ "$$iv" -le "$$settle" ] || settle=$$iv; healthy="$$healthy $$c=$$(printf '%s' "$$life" | tr ' ' '@')=$$fresh=$$hw"; \
+	  else case "$$st" in \
 	    "running none") echo "FAIL  $$c declares no HEALTHCHECK, so nothing shows its process works: declare one in its Dockerfile or compose service"; fail=1;; \
-	    "running starting") echo "FAIL  $$c is still starting after $(SMOKE_HEALTH_WAIT)s: its HEALTHCHECK never passed"; fail=1;; \
-	    "running unhealthy") why=$$(docker inspect -f '{{range .State.Health.Log}}{{.Output}}{{end}}' "$$c" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1); echo "FAIL  $$c is unhealthy by its own HEALTHCHECK: $$why"; fail=1;; \
-	    *) echo "FAIL  $$c is not running ($$st): the deployed process stopped or is crash-looping"; fail=1;; esac; \
+	    "running starting") echo "FAIL  $$c is still starting after $${hw}s: its HEALTHCHECK never passed"; fail=1;; \
+	    "running unhealthy") echo "FAIL  $$c is unhealthy by its own HEALTHCHECK, and no health check started after the smoke began passed within $${hw}s: $$(hsaid "$$c")"; fail=1;; \
+	    "running healthy") echo "FAIL  $$c passed no health check started after the smoke began within $${hw}s (its status reads healthy from an earlier one): $$(hsaid "$$c")"; fail=1;; \
+	    *) echo "FAIL  $$c is not running ($$st): the deployed process stopped or is crash-looping"; fail=1;; esac; fi; \
 	done; \
 	if [ -n "$$healthy" ]; then sleep "$$settle"; for e in $$healthy; do \
-	  c=$${e%%=*}; life=$$(printf '%s' "$${e#*=}" | tr '@' ' '); \
-	  st=$$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$$c" 2>/dev/null || echo "gone -"); \
+	  c=$${e%%=*}; r=$${e#*=}; life=$$(printf '%s' "$${r%%=*}" | tr '@' ' '); r=$${r#*=}; f1=$${r%=*}; hw=$${r##*=}; \
+	  t=0; while :; do l=$$(hlast "$$c"); [ -z "$$l" ] || [ "$${l%|*}" = "$${f1%|*}" ] || break; [ "$$t" -lt "$$hw" ] || break; sleep 5; t=$$((t + 5)); done; \
+	  st=$$(docker inspect -f '{{.State.Status}} {{with .State.Health}}{{.Status}}{{else}}none{{end}}' "$$c" 2>/dev/null || echo "gone -"); \
 	  now=$$(docker inspect -f '{{.RestartCount}} {{.State.StartedAt}}' "$$c" 2>/dev/null || echo gone); \
 	  if [ "$$now" != "$$life" ]; then echo "FAIL  $$c restarted during the probe (restart count and start time '$$life', then '$$now'): it crashed after its HEALTHCHECK passed"; fail=1; \
-	  else case "$$st" in "running healthy") echo "PASS  $$c is healthy by its own HEALTHCHECK, and still is $${settle}s later with no restart";; \
-	    "running unhealthy") why=$$(docker inspect -f '{{range .State.Health.Log}}{{.Output}}{{end}}' "$$c" 2>/dev/null | grep -v '^[[:space:]]*$$' | tail -n 1); echo "FAIL  $$c is unhealthy by its own HEALTHCHECK $${settle}s after it first passed: $$why"; fail=1;; \
-	    *) echo "FAIL  $$c is not running ($$st) $${settle}s after its HEALTHCHECK passed: the deployed process stopped"; fail=1;; esac; fi; \
+	  elif [ "$${st%% *}" != running ]; then echo "FAIL  $$c is not running ($$st) $${settle}s after its HEALTHCHECK passed: the deployed process stopped"; fail=1; \
+	  elif [ -z "$$l" ] || [ "$${l%|*}" = "$${f1%|*}" ]; then echo "FAIL  $$c ran no health check in the $${settle}s after its first one passed, so whether it still works is unknown"; fail=1; \
+	  elif [ "$${l##*|}" != 0 ]; then echo "FAIL  $$c is unhealthy by its own HEALTHCHECK $${settle}s after it first passed: $$(hsaid "$$c")"; fail=1; \
+	  else echo "PASS  $$c is healthy by its own HEALTHCHECK, and still is $${settle}s later with no restart"; fi; \
 	done; fi; \
 	n=0; mods=; \
 	if [ -d "$(SMOKE_SCRIPTS_DIR)" ]; then root=$$(CDPATH= cd -P -- "$(SMOKE_IMPORT_ROOT)" && pwd -P) || exit 1; \
@@ -4239,6 +4476,7 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	fi; \
 	[ "$$n" -ne 0 ] || echo "NOT RUN  entry points: no module under $(SMOKE_SCRIPTS_DIR) and no SMOKE_ENTRY_MODULES"; \
 	[ "$$fail" = 0 ] || exit "$$fail"
+	@$(if $(strip $(SMOKE_CHECKS)),$(call smoke_checks,$(MAKE)),:)
 	@$(if $(value smoke_browser_block),$(if $(filter undefined,$(origin IB_AMBIENT_DOCKER_HOST)),,$(if $(IB_AMBIENT_DOCKER_HOST),DOCKER_HOST=$(call sq,$(IB_AMBIENT_DOCKER_HOST)),env -u DOCKER_HOST) )$(MAKE) --no-print-directory smoke-browser,:)
 
 # ── make test settings (luxarch --emit test-block, below). The suite runs against the compose

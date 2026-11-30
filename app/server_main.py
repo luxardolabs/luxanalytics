@@ -13,19 +13,29 @@ the drain bound instead of holding the stop until the container is killed.
 
 import uvicorn
 
-from app.main import configure_app_logging
+from app.core.config import settings
+from app.core.logging_config import configure_logging
+from app.core.telemetry import current_trace_ids
 
 REQUEST_DRAIN_SECONDS = 2
 
 
 def main() -> None:
-    configure_app_logging()
+    # Logging first (repo.logging_canonical), with the fields app.main's import-time call uses.
+    configure_logging(
+        service="luxanalytics",
+        version=settings.APP_VERSION,
+        environment=settings.ENVIRONMENT,
+        trace_ids=current_trace_ids,
+    )
     uvicorn.run(
         "app.main:app",
         host="0.0.0.0",
         port=4000,
         workers=1,
         log_config=None,
+        # The proxy's access log is the record of requests; uvicorn's would log every query string.
+        access_log=False,
         timeout_graceful_shutdown=REQUEST_DRAIN_SECONDS,
     )
 
