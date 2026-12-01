@@ -397,7 +397,7 @@ export TLS_CERTS_DIR
         publish-sha release gh-release dev-deploy dev-pin test-build \
         buildx-setup version \
         prod-sync prod-deploy prod-ps prod-health prod-restart prod-stop prod-logs prod-shell prod-shell-db \
-        prod-nginx prod-backup prod-restore prod-version prod-release release-public land-check
+        prod-nginx prod-backup prod-restore prod-version prod-migrate-down prod-release release-public land-check
 
 # THE fleet gate — byte-identical composition across every app repo. Make stops at the FIRST
 # failing step; for every architecture red at once, run `make plan`.
@@ -5496,6 +5496,17 @@ prod-restore: ## Restore FILE (plain or .gz) into prod's EMPTY database; every s
 
 prod-version:
 	@$(NODE_SSH) 'docker inspect luxanalytics_app --format \"{{.Config.Image}}\" 2>/dev/null || echo not running'"
+
+# A rollback BELOW a release that added migrations: the older release cannot start on a schema it
+# does not know (up to 2026.11.1 it ran `alembic upgrade head` at start), so the running release
+# downgrades first, in a throwaway container of its own image, with the app stopped (the container
+# takes the app's fixed address). The app stays stopped: deploy the older release next (README,
+# Production, "Rolling back").
+prod-migrate-down: ## Stop prod's app and run `alembic downgrade REV` in a throwaway container of the running release
+	@test -n "$(REV)" || { echo "prod-migrate-down: give REV=<the revision to go down to>"; exit 2; }
+	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) stop luxanalytics_app'"
+	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic downgrade $(REV)'"
+	@echo "✅ Production database at $(REV); the app is stopped: deploy the older release now"
 
 prod-release: release release-public prod-deploy ## Cut VERSION, publish it to GHCR and deploy it to production
 	@echo "✅ Released $(VERSION) to production"

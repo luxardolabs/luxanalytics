@@ -199,7 +199,8 @@ The private fleet registry (`$(REGISTRY)` in `Makefile.local`) holds every build
 
 ```bash
 make prod-deploy      # The emitted prod-deploy block: pin TAG, send compose.yml + env (as .env), pull, migrate once (PROD_MIGRATE), recreate, wait healthy, verify /health names VERSION
-make prod-deploy VERSION=<older> PROD_MIGRATE=   # Roll back to a released version, without its migrations
+make prod-deploy VERSION=<older> PROD_MIGRATE=   # Roll back to a release that knows the DB's revision (prod-deploy-block releases only)
+make prod-migrate-down REV=…  # Stop the app, `alembic downgrade REV` in a throwaway container: first step of a rollback below a migration (README "Rolling back")
 make prod-sync        # Send compose.yml and deploy/prod/.env.prod (as .env) to the node; restarts nothing
 make prod-release     # release + release-public + prod-deploy (full release)
 make prod-health      # FAIL unless every prod container is running and healthy, then the live version
