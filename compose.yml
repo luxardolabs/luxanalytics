@@ -130,8 +130,8 @@ services:
   # Daily pg_dump keeping the newest 14 (scripts/backup.sh; LUXANALYTI-14), on when
   # COMPOSE_PROFILES includes `backup` (prod). Dumps land in ./backups beside the stack; `make prod-backup` still pulls one off-node.
   luxanalytics_backup:
-    # postgres:16-alpine with scripts/backup.sh baked in (docker/backup/Dockerfile), released with the
-    # app at the same TAG: the node holds no file beside compose.yml and .env.
+    # Alpine with the PostgreSQL 16 client and scripts/backup.sh baked in (docker/backup/Dockerfile),
+    # released with the app at the same TAG: the node holds no file beside compose.yml and .env.
     image: ${REGISTRY:?set REGISTRY in .env.<env>}/luxardolabs/luxanalytics-backup:${TAG:?make dev-deploy / make prod-deploy pins TAG in .env.<env>}
     container_name: luxanalytics_backup
     profiles: ["backup"]
@@ -145,8 +145,6 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.<env>}
     volumes:
       - ./backups:/backups
-    tmpfs:
-      - /var/lib/postgresql/data
     # Red when no scheduled dump is from the last two days (a run of failed dumps). `! -mmin -0`
     # skips a file dated in the future, which would otherwise keep it green forever.
     healthcheck:
