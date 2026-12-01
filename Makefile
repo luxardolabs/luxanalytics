@@ -52,13 +52,13 @@ endif
 # =============================================================================
 # Fleet guards — pinned (`:=`, a committed fact); see luxarch --doc FLEET-MAKEFILE-STANDARD
 # =============================================================================
-LUXARCH_VERSION  := 0.378.0
+LUXARCH_VERSION  := 0.378.1
 LUXLINT_VERSION  := 0.84.0
 LUXAUDIT_VERSION := 0.22.1
 LUXARCH  := $(REGISTRY)/luxardolabs/luxarch:$(LUXARCH_VERSION)
 LUXLINT  := $(REGISTRY)/luxardolabs/luxlint:$(LUXLINT_VERSION)
 LUXAUDIT := $(REGISTRY)/luxardolabs/luxaudit:$(LUXAUDIT_VERSION)
-# luxarch:guard-run asset v16 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-run`.
+# luxarch:guard-run asset v17 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-run`.
 # ── GUARD_RUN: how every guard sees this checkout ───────────────────────────────────────────────────
 # Emitted by `luxarch --emit guard-run`; paste it above the targets that run the guards (`status:`, and
 # `arch:` / `lint:` / `audit:` where they run a guard image).
@@ -109,7 +109,10 @@ $(if $(and $(filter command,$(origin CURDIR)),$(or $(filter 0,$(MAKELEVEL)),$(gu
 # a log shows a wait only when a job waits. Set with `export override`: neither the environment nor
 # `make -e` replaces it, and each make hands its recipes its own.
 export override GUARD_SLOT_SH = guard_slot_run() ( $(guard_slot_body) $(guard_capped) )
-override GUARD_RUN = eval "$$GUARD_SLOT_SH"; gs_mem='$(subst ','\'',$(guard_cap_says))'; guard_slot_run $(guard_slot_vals) docker run --rm $(guard_caps) -v '$(subst ','\'',$(CURDIR))':/repo $(if $(GUARD_MAIN),$(if $(call guard_same,$(CURDIR),$(GUARD_MAIN)),,-v '$(subst ','\'',$(GUARD_MAIN))':'$(subst ','\'',$(GUARD_MAIN))':ro))
+override GUARD_RUN = eval "$$GUARD_SLOT_SH"; gs_mem='$(subst ','\'',$(guard_cap_says))'; guard_slot_run $(guard_slot_vals) docker run --rm $(guard_caps) -v '$(subst ','\'',$(CURDIR))':/repo -v luxaudit-cache:/root/.cache/trivy $(if $(GUARD_MAIN),$(if $(call guard_same,$(CURDIR),$(GUARD_MAIN)),,-v '$(subst ','\'',$(GUARD_MAIN))':'$(subst ','\'',$(GUARD_MAIN))':ro))
+# The trivy cache (v17): every guard run mounts the `luxaudit-cache` volume at /root/.cache/trivy, the
+# one the image scan mounts, so luxaudit downloads its vulnerability database (1.8 GB) only when the
+# cached copy is out of date, not on every `make audit`. The other guards do not read it.
 #
 # ── Heavy-job slots (v5): at most HEAVY_SLOTS heavy jobs run on this machine at once ─────────────────
 # A full guard scan, the full gate (`make check`) and the full test suite each hold one slot for as long

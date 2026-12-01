@@ -2,10 +2,10 @@
   "guard": "luxaudit",
   "guard_version": "0.22.1",
   "repo": "/repo",
-  "packages": 66,
+  "packages": 146,
   "source": "poetry.lock, package-lock.json",
   "summary": {
-    "PASS": 0,
+    "PASS": 146,
     "FAIL": 0,
     "XFAIL": 0
   },
@@ -17,10 +17,6 @@
   "deptry_drift": "",
   "by_public_version": [],
   "warnings": [],
-  "error": "package-lock.json: the scanner failed: 2026-12-01T04:17:49Z\tFATAL\tFatal error\trun error: init error: DB error: failed to download vulnerability DB: OCI artifact error: failed to download vulnerability DB: failed to download artifact from mirror.gcr.io/aquasec/trivy-db:2: oci download error: copy error: context deadline exceeded",
-  "errors": [
-    "package-lock.json: the scanner failed: 2026-12-01T04:17:49Z\tFATAL\tFatal error\trun error: init error: DB error: failed to download vulnerability DB: OCI artifact error: failed to download vulnerability DB: failed to download artifact from mirror.gcr.io/aquasec/trivy-db:2: oci download error: copy error: context deadline exceeded"
-  ],
   "image": {
     "ref": "luxardolabs/luxanalytics:2026.11.1",
     "inert": false,
@@ -35,6 +31,6 @@
     "expired": [],
     "unjudged": []
   },
-  "commit": "4a0e712f0d964fbd7750a879350d47dd32a554cb",
-  "generated_at": "2026-12-01T04:08:49Z"
+  "commit": "60243055c9d0cf6ed47f25d9509887c9c27d1e8c",
+  "generated_at": "2026-12-01T04:22:47Z"
 }
