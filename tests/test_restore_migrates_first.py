@@ -57,6 +57,27 @@ def test_a_restore_migrates_before_it_starts_the_app(target: str) -> None:
     assert "exec -T luxanalytics_app alembic" not in recipe
 
 
+def test_make_migrate_stops_the_app_before_its_throwaway_migration() -> None:
+    """Round 2: the throwaway container takes the app service's fixed address on
+    luxanalytics_front, which a running app holds ("Address already in use"); a stopped one frees
+    it. So `make migrate` stops the app, migrates, then starts it."""
+    recipe = _recipe("migrate")
+    stop = "stop luxanalytics_app"
+
+    assert stop in recipe and MIGRATE in recipe and START in recipe
+    assert recipe.index(stop) < recipe.index(MIGRATE) < recipe.index(START)
+
+
+def test_the_repos_prod_targets_log_in_as_prod_user() -> None:
+    """Round 2: NODE_SSH dropped the `root@` an older PROD_HOST carried. The repo's prod targets
+    log in as PROD_USER on PROD_NODE, as the prod-deploy block does."""
+    text_ = MAKEFILE.read_text()
+    for name in ("NODE_SSH", "NODE_SSH_TTY"):
+        line = re.search(rf"^{name} = (.*)$", text_, re.M)
+        assert line, f"no {name} in the Makefile"
+        assert "$(PROD_USER)@$(PROD_NODE)" in line.group(1), line.group(1)
+
+
 @pytest_asyncio.fixture
 async def restored(real_commits: None) -> AsyncIterator[AsyncEngine]:
     """A database restored from a dump: a schema of its own, at the revision the test migrates it

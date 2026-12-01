@@ -179,6 +179,7 @@ Each release is published as a public image, `ghcr.io/luxardolabs/luxanalytics:<
 cp .env.example .env.prod          # fill it in (below)
 docker network create luxardolabs  # the stack joins this network; your proxy should too
 docker volume create luxanalytics-postgres-data
+docker compose --env-file .env.prod stop luxanalytics_app   # an upgrade: the migration takes the app's fixed address
 docker compose --env-file .env.prod run --rm luxanalytics_app alembic upgrade head   # every install and upgrade
 docker compose --env-file .env.prod up -d
 ```

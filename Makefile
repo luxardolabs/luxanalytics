@@ -5043,9 +5043,13 @@ shell-db:
 	$(DEV_COMPOSE) exec luxanalytics_db psql -U luxanalytics -d luxanalytics
 
 # In a throwaway container of the app's image, as the deploy does: the app's start never migrates,
-# so it may not be running against a database that is behind.
+# so it may not be running against a database that is behind. The app is stopped first: the
+# throwaway container takes the app service's fixed address on luxanalytics_front, which a running
+# app holds ("Address already in use"); a stopped one frees it.
 migrate:
+	$(DEV_COMPOSE) stop luxanalytics_app
 	$(DEV_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic upgrade head
+	$(DEV_COMPOSE) up -d luxanalytics_app
 
 migrate-down:
 	$(DEV_COMPOSE) exec luxanalytics_app alembic downgrade -1
@@ -5147,9 +5151,8 @@ restore: dev-stack-guard ## Restore FILE (plain or .gz) into the dev stack's EMP
 	@$(DEV_COMPOSE) up -d luxanalytics_app
 	@echo "✅ Database restored from $(FILE), migrated to head, app started"
 
-work: ## Publish this commit, pin it in .env.dev, restart, migrate, tail logs
+work: ## Publish this commit, migrate (dev-deploy's DEV_MIGRATE), pin it in .env.dev, restart, tail logs
 	$(MAKE) dev-deploy
-	$(MAKE) migrate
 	$(MAKE) logs
 
 seed-sdk-app: ## Dev only: ensure the Swift SDK's integration-test app exists and print its DSN (LUXANALYTI-73)
@@ -5439,8 +5442,8 @@ prod-health: ## Each prod container's state and health (FAIL unless every one is
 
 # The repo's own prod targets, beside the block. They reach the node the way the block does (the
 # jump host, then the node) and run compose there with the node's `.env`, as the block leaves it.
-NODE_SSH = ssh $(PROD_JUMP) "ssh $(PROD_NODE)
-NODE_SSH_TTY = ssh -t $(PROD_JUMP) "ssh -t $(PROD_NODE)
+NODE_SSH = ssh $(PROD_JUMP) "ssh $(PROD_USER)@$(PROD_NODE)
+NODE_SSH_TTY = ssh -t $(PROD_JUMP) "ssh -t $(PROD_USER)@$(PROD_NODE)
 NODE_COMPOSE := docker compose -f compose.yml
 
 prod-restart:
