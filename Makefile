@@ -4155,6 +4155,10 @@ version: ## Show the version and the image refs this commit builds
 DEV_HOST := devhost
 SMOKE_URL := https://dev-analytics.luxardolabs.com
 SMOKE_HEALTH_PATH ?= /login
+# The app's container, probed on the dev host: it runs this build and reaches `healthy` by its own
+# HEALTHCHECK (the emitted probe, with its python3), and the forged-Host probe asks from inside it,
+# since the dev host's edge answers a Host it does not serve before the request reaches the stack.
+SMOKE_CONTAINERS := luxanalytics_app
 # luxarch:smoke asset v18 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit smoke`.
 # ── Smoke: probe the DEPLOYED stack from outside, after every dev deploy ──────────────────────────
 # Emitted by `luxarch --emit smoke`; paste below the image block. `make test` runs the app in-process
