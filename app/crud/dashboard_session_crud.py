@@ -70,7 +70,8 @@ async def reset_session_generation() -> bool:
     """Sign every session out by moving to a fresh generation: what a database restore needs,
     since a dump taken before dumps left the row out carries a generation that cookies revoked
     after it may hold. Replaces the row whole, without needing the primary key. False when the
-    table does not exist yet (a dump from before migration 011: startup creates and seeds it)."""
+    table does not exist yet (a dump from before migration 011: `alembic upgrade head` creates it,
+    then the app's startup seeds it)."""
     async with get_db_context() as session:
         table = await session.execute(
             select(func.to_regclass(DashboardSessionState.__tablename__))

@@ -5042,8 +5042,10 @@ shell:
 shell-db:
 	$(DEV_COMPOSE) exec luxanalytics_db psql -U luxanalytics -d luxanalytics
 
+# In a throwaway container of the app's image, as the deploy does: the app's start never migrates,
+# so it may not be running against a database that is behind.
 migrate:
-	$(DEV_COMPOSE) exec luxanalytics_app alembic upgrade head
+	$(DEV_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic upgrade head
 
 migrate-down:
 	$(DEV_COMPOSE) exec luxanalytics_app alembic downgrade -1
@@ -5137,11 +5139,13 @@ restore: dev-stack-guard ## Restore FILE (plain or .gz) into the dev stack's EMP
 	@$(restore_token); $(restore_stream) | $(DEV_COMPOSE) exec -T luxanalytics_db $(RESTORE_PSQL); s=$$?; \
 	c=$$($(read_comment) | $(DEV_COMPOSE) exec -T luxanalytics_db $(COUNT_PSQL)) || { echo "Could not read back whether the restore of $(FILE) committed; the app is stopped. Check the database before anything else"; exit 1; }; \
 	[ "$$c" = "$$token" ] || { $(restore_unconfirmed); exit 1; }; \
-	printf '%s\n' "Restore of $(FILE) committed; starting the app"
+	printf '%s\n' "Restore of $(FILE) committed; migrating it to head, then starting the app"
+	@# The start never migrates (repo.migrations_run_at_deploy), and an older dump can lack a table
+	@# the start needs (before 011: dashboard_session_state): migrate in a throwaway container of
+	@# the app's image first, as the deploy does, then start the app.
+	@$(DEV_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic upgrade head
 	@$(DEV_COMPOSE) up -d luxanalytics_app
-	@# The start never migrates (repo.migrations_run_at_deploy): bring an older dump to head here.
-	@$(DEV_COMPOSE) exec -T luxanalytics_app alembic upgrade head
-	@echo "✅ Database restored from $(FILE) and migrated to head"
+	@echo "✅ Database restored from $(FILE), migrated to head, app started"
 
 work: ## Publish this commit, pin it in .env.dev, restart, migrate, tail logs
 	$(MAKE) dev-deploy
@@ -5479,11 +5483,13 @@ prod-restore: ## Restore FILE (plain or .gz) into prod's EMPTY database; every s
 	@$(restore_token); $(restore_stream) | $(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) exec -T luxanalytics_db $(RESTORE_PSQL)'"; s=$$?; \
 	c=$$($(read_comment) | $(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) exec -T luxanalytics_db $(COUNT_PSQL)'") || { echo "Could not read back whether the restore of $(FILE) committed; prod's app is stopped. Check its database before anything else"; exit 1; }; \
 	[ "$$c" = "$$token" ] || { $(restore_unconfirmed); exit 1; }; \
-	printf '%s\n' "Restore of $(FILE) committed; starting prod's app"
+	printf '%s\n' "Restore of $(FILE) committed; migrating it to head, then starting prod's app"
+	@# The start never migrates (repo.migrations_run_at_deploy), and an older dump can lack a table
+	@# the start needs (before 011: dashboard_session_state): migrate in a throwaway container of
+	@# the app's image first, as the deploy does, then start the app.
+	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic upgrade head'"
 	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) up -d luxanalytics_app'"
-	@# The start never migrates (repo.migrations_run_at_deploy): bring an older dump to head here.
-	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) exec -T luxanalytics_app alembic upgrade head'"
-	@echo "✅ Production database restored from $(FILE) and migrated to head"
+	@echo "✅ Production database restored from $(FILE), migrated to head, app started"
 
 prod-version:
 	@$(NODE_SSH) 'docker inspect luxanalytics_app --format \"{{.Config.Image}}\" 2>/dev/null || echo not running'"

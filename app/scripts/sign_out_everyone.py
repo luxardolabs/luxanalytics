@@ -2,7 +2,7 @@
 
 A manual tool (`python -m app.scripts.sign_out_everyone` in the app container). A restore needs it
 not: `make restore` / `make prod-restore` drop any restored generation (scripts/restore_tail.sql),
-and the app writes a fresh one when it starts.
+and the app writes a fresh one when it starts (after the restore's `alembic upgrade head`).
 """
 
 import asyncio
@@ -15,7 +15,8 @@ def main() -> None:
         print("Every dashboard session is signed out.")
     else:
         print(
-            "No session table yet: the app creates it at a fresh generation when it starts."
+            "No session table yet: `alembic upgrade head` creates it, and the app writes a fresh"
+            " generation when it starts."
         )
 
 
