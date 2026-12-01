@@ -40,7 +40,7 @@ class AppCRUD:
 
     async def exists_by_app_id(self, db: AsyncSession, app_id: str) -> bool:
         """Whether a row holds this app_id, deleted or not: a deleted app keeps its app_id for good
-        (owner ruling, LUXANALYTI-104), though the database's key covers live rows only."""
+        (owner ruling: its events stay its own), though the database's key covers live rows only."""
         result = await db.execute(
             select(App.id)
             .where(App.app_id == app_id)

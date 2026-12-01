@@ -1,5 +1,5 @@
 # The luxanalytics_backup service's image: postgres's pg_dump and the backup loop (scripts/backup.sh,
-# LUXANALYTI-14), baked in. The prod-deploy block sends the node compose.yml and its env file only, and
+# daily dumps), baked in. The prod-deploy block sends the node compose.yml and its env file only, and
 # refuses a service that bind-mounts a file the repo tracks, so the script ships in an image the image
 # block publishes (IMAGES: `backup`), released with the app at the same :VERSION.
 FROM postgres:16-alpine AS production

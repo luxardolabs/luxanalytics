@@ -176,10 +176,6 @@ async def test_nul_in_an_event_is_a_422(
     assert response.status_code == 422
 
 
-# ── 7 (retired): in-process migrations kept the app's log identity. The app no longer migrates
-# itself; the deploy runs `alembic upgrade head` in a throwaway container (repo.migrations_run_at_deploy).
-
-
 @pytest.mark.db
 async def test_a_custom_validator_failure_is_a_422_not_a_500(
     client: AsyncClient, sample_app: object

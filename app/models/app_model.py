@@ -12,7 +12,7 @@ class App(UUIDBaseModel):
     """Application registration for multi-tenant event collection. Soft-deleted (the emitted
     SoftDeleteMixin, through UUIDBaseModel): its keys are unique over live rows (live_unique). A
     deleted app still keeps its app_id for good: AppCoreService.create_app refuses an id any row
-    holds (owner ruling, LUXANALYTI-104)."""
+    holds (owner ruling: its events stay its own)."""
 
     __tablename__ = "apps"
     __table_args__ = (

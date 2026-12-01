@@ -1,4 +1,4 @@
-"""A restore migrates before the app starts (LUXANALYTI-179 /adversarial round 1).
+"""A restore migrates before the app starts.
 
 The start never migrates (repo.migrations_run_at_deploy), and a dump from before migration 011 has no
 dashboard_session_state table, which the start writes: an app started on it crash-loops, and a
@@ -58,7 +58,7 @@ def test_a_restore_migrates_before_it_starts_the_app(target: str) -> None:
 
 
 def test_make_migrate_stops_the_app_before_its_throwaway_migration() -> None:
-    """Round 2: the throwaway container takes the app service's fixed address on
+    """The throwaway container takes the app service's fixed address on
     luxanalytics_front, which a running app holds ("Address already in use"); a stopped one frees
     it. So `make migrate` stops the app, migrates, then starts it."""
     recipe = _recipe("migrate")
@@ -69,7 +69,7 @@ def test_make_migrate_stops_the_app_before_its_throwaway_migration() -> None:
 
 
 def test_the_repos_prod_targets_log_in_as_prod_user() -> None:
-    """Round 2: NODE_SSH dropped the `root@` an older PROD_HOST carried. The repo's prod targets
+    """The repo's prod targets
     log in as PROD_USER on PROD_NODE, as the prod-deploy block does."""
     text_ = MAKEFILE.read_text()
     for name in ("NODE_SSH", "NODE_SSH_TTY"):

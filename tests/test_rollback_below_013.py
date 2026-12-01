@@ -1,4 +1,4 @@
-"""Rolling back below migration 013 (LUXANALYTI-179 /adversarial round 3).
+"""Rolling back below migration 013.
 
 Every release up to 2026.11.1 runs `alembic upgrade head` itself at start and exits when it fails.
 Its script directory is this one without 013, so on a database at 013 it cannot locate the
@@ -6,8 +6,8 @@ revision and crash-loops. `make prod-deploy VERSION=<older> PROD_MIGRATE=` there
 back. The documented rollback first downgrades with this release (`make prod-migrate-down
 REV=012_drop_chain_only_defaults`), and then the older release starts.
 
-The older release's scripts are rebuilt as this checkout's alembic/ without 013: this change only
-adds 013 to the directory v2026.11.1 shipped.
+The older release's scripts are rebuilt as this checkout's alembic/ without 013, the directory
+v2026.11.1 ships.
 """
 
 import re

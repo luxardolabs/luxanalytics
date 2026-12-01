@@ -27,7 +27,7 @@ class AppCoreService:
 
     async def create_app(self, app_data: AppCreate) -> AppRow | None:
         """Insert the app; None when the app_id is taken. A deleted app keeps its app_id for good
-        (owner ruling, LUXANALYTI-104): the database's key covers live rows only (live_unique), so
+        (owner ruling: its events stay its own): the database's key covers live rows only (live_unique), so
         a row holding the id, deleted or not, refuses the create first; between two concurrent
         creates of a free id the database decides, so they cannot both win."""
         with create_service_span("AppCoreService", "create_app"):
