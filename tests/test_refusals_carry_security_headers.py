@@ -49,11 +49,7 @@ async def test_a_body_the_logging_layer_refuses_carries_the_page_policy(
         headers={"Content-Encoding": "deflate", "Content-Type": "application/json"},
     )
     assert response.status_code == 400
-    body = response.json()
-    assert (body["error"], body["message"]) == (
-        "BAD_REQUEST",
-        "Invalid compressed data",
-    )
+    assert response.json() == {"error": "Invalid compressed data"}
     assert PAGE_POLICY_MARK in response.headers["content-security-policy"]
     assert response.headers["x-frame-options"] == "DENY"
 
@@ -67,7 +63,7 @@ async def test_the_rate_limit_middlewares_refusal_carries_the_page_policy(
     assert first.status_code == 200
     response = await client.get("/login", headers=headers)
     assert response.status_code == 429
-    assert response.headers["retry-after"]
+    assert "retry_after" in response.text
     assert PAGE_POLICY_MARK in response.headers["content-security-policy"]
     assert response.headers["x-frame-options"] == "DENY"
 

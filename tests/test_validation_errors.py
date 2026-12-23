@@ -1,7 +1,6 @@
 """A refused (422) request is answered for the client that made it: the web routes answer HTML
-that names the refused parameter and never echoes the value; /api answers the one JSON error model."""
-
-import base64
+that names the refused parameter and never echoes the value. The API's are in
+test_api_versions.py."""
 
 import pytest
 from httpx import AsyncClient
@@ -68,21 +67,3 @@ async def test_a_refused_app_selection_is_an_error_the_client_shows_in_its_error
     assert "a\x00b" not in response.text
     page = await dashboard_client.get("/dashboard/overview")
     assert 'id="htmx-error-region"' in page.text
-
-
-@pytest.mark.db
-async def test_the_api_answers_the_one_error_model(
-    client: AsyncClient, sample_app: object
-) -> None:
-    token = base64.b64encode(b"test_public_id_12345678901:").decode()
-    response = await client.post(
-        "/api/v1/events/1234567890123456",
-        json={"timestamp": "2026-10-06T12:00:00Z"},
-        headers={"Authorization": f"Basic {token}", "HX-Request": "true"},
-    )
-    assert response.status_code == 422
-    assert response.headers["content-type"].startswith("application/json")
-    assert "hx-error-swap" not in response.headers
-    body = response.json()
-    assert set(body) == {"error", "message", "errors", "request_id"}
-    assert body["message"] == "Invalid event data: name: missing"

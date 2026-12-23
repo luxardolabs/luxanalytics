@@ -190,42 +190,6 @@
         "title": "Body_system_set_app_context_set_app_context_post",
         "type": "object"
       },
-      "DataResponse_AppStatsResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/AppStatsResponse"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "DataResponse[AppStatsResponse]",
-        "type": "object"
-      },
-      "DataResponse_EventResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/EventResponse"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "DataResponse[EventResponse]",
-        "type": "object"
-      },
-      "DataResponse_StatsOverviewResponse_": {
-        "properties": {
-          "data": {
-            "$ref": "#/components/schemas/StatsOverviewResponse"
-          }
-        },
-        "required": [
-          "data"
-        ],
-        "title": "DataResponse[StatsOverviewResponse]",
-        "type": "object"
-      },
       "DatabaseHealth": {
         "properties": {
           "error": {
@@ -263,43 +227,6 @@
           "pool"
         ],
         "title": "DatabaseHealth",
-        "type": "object"
-      },
-      "ErrorResponse": {
-        "description": "Every error body of the JSON API, at every status.",
-        "properties": {
-          "error": {
-            "title": "Error",
-            "type": "string"
-          },
-          "errors": {
-            "items": {
-              "$ref": "#/components/schemas/FieldError"
-            },
-            "title": "Errors",
-            "type": "array"
-          },
-          "message": {
-            "title": "Message",
-            "type": "string"
-          },
-          "request_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Request Id"
-          }
-        },
-        "required": [
-          "error",
-          "message"
-        ],
-        "title": "ErrorResponse",
         "type": "object"
       },
       "EventCreate": {
@@ -448,23 +375,17 @@
         "title": "EventResponse",
         "type": "object"
       },
-      "FieldError": {
-        "description": "One invalid field of a rejected request: where it is and what kind of error, never its value.",
+      "HTTPValidationError": {
         "properties": {
-          "loc": {
-            "title": "Loc",
-            "type": "string"
-          },
-          "type": {
-            "title": "Type",
-            "type": "string"
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
           }
         },
-        "required": [
-          "loc",
-          "type"
-        ],
-        "title": "FieldError",
+        "title": "HTTPValidationError",
         "type": "object"
       },
       "LivenessResponse": {
@@ -659,6 +580,46 @@
         ],
         "title": "TopEvent",
         "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
       }
     }
   },
@@ -681,26 +642,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "System.Root",
@@ -773,31 +714,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DataResponse_EventResponse_"
+                  "$ref": "#/components/schemas/EventResponse"
                 }
               }
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Api.Events.Create",
@@ -859,31 +790,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DataResponse_EventResponse_"
+                  "$ref": "#/components/schemas/EventResponse"
                 }
               }
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Api.Events.Create Public",
@@ -930,31 +851,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DataResponse_AppStatsResponse_"
+                  "$ref": "#/components/schemas/AppStatsResponse"
                 }
               }
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Api.Events.Stats",
@@ -1025,31 +936,21 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DataResponse_EventResponse_"
+                  "$ref": "#/components/schemas/EventResponse"
                 }
               }
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Api.Events.Create For Project",
@@ -1066,31 +967,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DataResponse_StatsOverviewResponse_"
+                  "$ref": "#/components/schemas/StatsOverviewResponse"
                 }
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "Api.Stats.Overview",
@@ -1113,26 +994,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "Apps.Page",
@@ -1163,25 +1024,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Apps.Create",
@@ -1201,26 +1052,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "Apps.Export Json",
@@ -1263,25 +1094,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Apps.List",
@@ -1304,26 +1125,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "Apps.New Panel",
@@ -1359,25 +1160,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Apps.Delete",
@@ -1421,25 +1212,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Apps.Update",
@@ -1475,25 +1256,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Apps.Detail Panel",
@@ -1529,25 +1300,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Apps.Edit Panel",
@@ -1570,26 +1331,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "Dashboard.Apps Dropdown",
@@ -1643,25 +1384,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Devices.Page",
@@ -1715,25 +1446,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Devices.Content",
@@ -1787,25 +1508,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Errors.Page",
@@ -1859,25 +1570,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Errors.Content",
@@ -1960,25 +1661,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Events.Page",
@@ -2078,25 +1769,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Events.Content",
@@ -2131,25 +1812,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Events.Detail Panel",
@@ -2220,25 +1891,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Explorer.Page",
@@ -2309,25 +1970,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Explorer.Content",
@@ -2391,25 +2042,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Explorer.Key Panel",
@@ -2463,25 +2104,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Features.Page",
@@ -2535,25 +2166,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Features.Content",
@@ -2607,25 +2228,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Feedback.Page",
@@ -2679,25 +2290,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Feedback.Content",
@@ -2751,25 +2352,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Journey.Page",
@@ -2823,25 +2414,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Journey.Content",
@@ -2895,25 +2476,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Overview.Page",
@@ -2967,25 +2538,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Overview.Content",
@@ -3039,25 +2600,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Overview.Event Types",
@@ -3111,25 +2662,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Overview.Timeline",
@@ -3183,25 +2724,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Overview.Top Screens",
@@ -3255,25 +2786,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Performance.Page",
@@ -3327,25 +2848,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Performance.Content",
@@ -3398,25 +2909,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Sessions.Detail Panel",
@@ -3469,25 +2970,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Dashboard.Users.Profile Panel",
@@ -3510,26 +3001,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "System.Health",
@@ -3553,28 +3024,8 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
           "503": {
             "description": "The database is not ready"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "System.Health Ready",
@@ -3642,25 +3093,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
-              "text/html": {
+              "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "text/html": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Auth.Login Page",
@@ -3690,25 +3131,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "Auth.Login",
@@ -3729,26 +3160,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "Auth.Logout",
@@ -3769,26 +3180,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "4XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
           }
         },
         "summary": "System.Metrics",
@@ -3831,25 +3222,15 @@
             },
             "description": "Successful Response"
           },
-          "4XX": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Client error"
-          },
-          "5XX": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Server error"
+            "description": "Validation Error"
           }
         },
         "summary": "System.Set App Context",

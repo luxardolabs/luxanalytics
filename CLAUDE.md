@@ -85,7 +85,8 @@ app/
 ├── api/v1/routers/          # API endpoints (HMAC/DSN auth)
 │   ├── events_router.py     # Event ingestion
 │   └── stats_router.py      # Stats JSON API
-│                            # Every JSON answer is DataResponse[…], every error the one ErrorResponse; the spec is openapi.json
+│                            # v1 is the released iOS SDK's API: its bodies never change (openapi/v1.json is the 2026.12.0 contract)
+├── api/v2/routers/          # The same routes in the envelope (DataResponse[…]) and the one ErrorResponse
 ├── web/routers/             # Dashboard web routes
 │   ├── dashboard_router.py  # All dashboard pages + HTMX partials
 │   ├── apps_router.py       # App management with slider panels
@@ -165,7 +166,7 @@ make shell            # Bash into app container
 make shell-db         # psql into database
 make test             # THE suite (luxarch --emit test-block): isolated compose stack (db-test, redis-test), a worker per CPU with its own database and Redis database, branch coverage, ratchet [test].coverage_min
 make openapi          # Regenerate openapi.json from the code (commit it; a VERSION bump changes it)
-make api-contract     # openapi.json is current, and v1 breaks nothing in openapi/v1.json (a gate leg)
+make api-contract     # openapi.json is current, and no version breaks its baseline, openapi/v<N>.json (a gate leg)
 make db-verify        # Migrate an EMPTY DB to head and diff it against the models
 make db-drift         # Compare the dev stack's database with the models, read-only (exit 1 drift, 2 refused; DB_DRIFT_CONTAINER)
 make migrate          # Run Alembic migrations

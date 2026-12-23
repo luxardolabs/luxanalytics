@@ -82,7 +82,7 @@ async def test_legacy_public_dsn_ingest(client: AsyncClient, sample_app: App) ->
         headers={"Authorization": f"Basic {token}"},
     )
     assert r.status_code == 200
-    assert r.json()["data"]["events_received"] == 1
+    assert r.json()["events_received"] == 1
 
 
 @pytest.mark.db

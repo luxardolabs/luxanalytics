@@ -310,8 +310,8 @@ async def test_a_request_stored_during_a_burst_of_marks_is_not_replayable_after_
         slow_redis.delay = 0.0
         await redis_client.close_redis_client()
 
-    assert first.json()["data"]["events_received"] == 1
-    assert replay.json()["data"]["message"] == "Duplicate request ignored"
+    assert first.json()["events_received"] == 1
+    assert replay.json()["message"] == "Duplicate request ignored"
     stored = await db.execute(
         select(func.count()).select_from(Event).where(Event.app_id == sample_app.app_id)
     )

@@ -53,7 +53,7 @@ async def test_hmac_auth_valid(client: AsyncClient) -> None:
         },
     )
     assert response.status_code == 200
-    data = response.json()["data"]
+    data = response.json()
     assert data["status"] == "success"
     assert data["events_received"] == 1
 
@@ -214,7 +214,7 @@ async def test_stats_overview_answers_a_logged_in_session(
     assert login.status_code == 303
     response = await client.get("/api/v1/stats/overview")
     assert response.status_code == 200
-    body = response.json()["data"]
+    body = response.json()
     assert body["hours"] == 24
     assert body["total_events"] >= 1
     assert all(set(e) == {"name", "count"} for e in body["top_events"])

@@ -12,7 +12,8 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from redis.exceptions import RedisError
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.api.v1.routers import router as api_router
+from app.api.v1.routers import router as api_v1_router
+from app.api.v2.routers import router as api_v2_router
 from app.core.auth import get_session_secret
 from app.core.config import settings
 from app.core.instrumentation import (
@@ -42,6 +43,7 @@ from app.models import App, Device, Event  # noqa: F401
 from app.schemas.envelope_schema import ERROR_RESPONSES
 from app.schemas.event_schema import INGEST_BODY_COMPONENTS
 from app.utils.exception_handlers import install_error_handlers
+from app.utils.v1_errors import V1_ERROR_RESPONSES, install_v1_errors
 from app.web.routers import router as web_router
 from app.web.templates import error_templates
 
@@ -131,7 +133,12 @@ def _publish_ingest_schemas(app: FastAPI) -> None:
 # DSN, never by a cookie, so a cross-site POST carries no victim's session. A literal, because
 # fw.auth_posts_refuse_cross_site must read the exemptions; fw.urls_from_route_names reds it as a
 # literal path (escalated: the two conflict).
-INGEST_PATHS = ("/api/v1/events/", "/api/v1/events/public")
+INGEST_PATHS = (
+    "/api/v1/events/",
+    "/api/v1/events/public",
+    "/api/v2/events/",
+    "/api/v2/events/public",
+)
 
 
 def create_application() -> FastAPI:
@@ -168,7 +175,8 @@ def create_application() -> FastAPI:
     # Include routers — web (HTMX/HTML) and API (JSON) separated. First, so the middleware below
     # can name the paths it treats specially by route name.
     app.include_router(web_router)
-    app.include_router(api_router, prefix="/api/v1")
+    app.include_router(api_v1_router, prefix="/api/v1", responses=V1_ERROR_RESPONSES)
+    app.include_router(api_v2_router, prefix="/api/v2")
 
     # Middleware. Starlette's add_middleware PREPENDS, so the LAST one added is the OUTERMOST.
     # Effective order, outer -> inner: AllowedHosts, SameOrigin, SecurityHeaders, CORS, RateLimit,
@@ -224,9 +232,11 @@ def create_application() -> FastAPI:
 
     # The canonical exception handler renders its error page/partial through this instance.
     app.state.templates = error_templates
-    # Every error answer: the one error model on /api, an HTML partial or page on the web routes. On
+    # Every error answer: the one error model on /api (v1 aside, below), an HTML partial or page on the web routes. On
     # the app and on every sub-app mounted on it (after the mounts above).
     install_error_handlers(app, headers=apply_security_headers)
+    # /api/v1 keeps the error bodies its released clients receive.
+    install_v1_errors(app)
     # Per-route limits (slowapi) find their limiter on app.state.
     app.state.limiter = limiter
 

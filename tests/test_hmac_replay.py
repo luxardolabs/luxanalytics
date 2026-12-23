@@ -91,8 +91,8 @@ async def test_a_replayed_signed_request_is_stored_once(
     ]
 
     assert [r.status_code for r in replies] == [200, 200, 200]
-    assert replies[0].json()["data"]["events_received"] == 1
-    assert [r.json()["data"]["message"] for r in replies[1:]] == [DUPLICATE, DUPLICATE]
+    assert replies[0].json()["events_received"] == 1
+    assert [r.json()["message"] for r in replies[1:]] == [DUPLICATE, DUPLICATE]
     assert await _stored(db, sample_app.app_id) == 1
 
 
@@ -121,7 +121,7 @@ async def test_two_key_ids_sharing_a_secret_do_not_share_marks(
     await server.post("/api/v1/events/", content=body, headers=headers_a)
     reply = await server.post("/api/v1/events/", content=body, headers=headers_b)
 
-    assert reply.json()["data"]["events_received"] == 1
+    assert reply.json()["events_received"] == 1
     assert await _stored(db, "app_a") == 1
     assert await _stored(db, "app_b") == 1
 
@@ -210,7 +210,7 @@ async def test_a_failed_commit_leaves_no_mark_and_the_retry_is_stored(
 
     retry = await server.post("/api/v1/events/", content=body, headers=headers)
 
-    assert retry.json()["data"]["events_received"] == 1
+    assert retry.json()["events_received"] == 1
     assert await _stored(db, sample_app.app_id) == 1
 
 
@@ -230,7 +230,7 @@ async def test_a_failure_before_the_commit_leaves_no_mark_and_the_retry_is_store
 
     retry = await server.post("/api/v1/events/", content=body, headers=headers)
 
-    assert retry.json()["data"]["events_received"] == 1
+    assert retry.json()["events_received"] == 1
     assert await _stored(db, sample_app.app_id) == 1
 
 
@@ -267,7 +267,7 @@ async def test_a_retry_while_the_first_attempt_is_in_flight_is_stored_when_the_f
     first_reply = await first
 
     assert first_reply.status_code == 500
-    assert retry.json()["data"]["events_received"] == 1
+    assert retry.json()["events_received"] == 1
     assert await _stored(separate_connection, app_id) == 1
 
 
@@ -305,7 +305,7 @@ async def test_a_request_that_dies_before_the_commit_leaves_no_mark_and_the_retr
 
     retry = await server.post("/api/v1/events/", content=body, headers=headers)
 
-    assert retry.json()["data"]["events_received"] == 1
+    assert retry.json()["events_received"] == 1
     assert await _stored(db, sample_app.app_id) == 1
 
 
@@ -410,7 +410,7 @@ async def test_a_batch_refused_by_a_limit_leaves_no_mark_and_the_retry_is_stored
         retried = await ac.post("/api/v1/events/", content=body, headers=headers)
 
     assert refused.status_code == 429
-    assert retried.json()["data"]["events_received"] == 2
+    assert retried.json()["events_received"] == 2
     assert await _stored(db, sample_app.app_id) == 2
 
 
@@ -621,7 +621,7 @@ async def test_a_flood_of_unauthenticated_requests_does_not_let_a_replay_through
     body = _event()
     headers = _signed(body, sample_app.app_id)
     first = await server.post("/api/v1/events/", content=body, headers=headers)
-    assert first.json()["data"]["events_received"] == 1
+    assert first.json()["events_received"] == 1
 
     async def unauthenticated(i: int) -> int:
         response = await server.post(
@@ -632,7 +632,7 @@ async def test_a_flood_of_unauthenticated_requests_does_not_let_a_replay_through
     async def replay() -> str:
         await asyncio.sleep(0.01)
         response = await server.post("/api/v1/events/", content=body, headers=headers)
-        message: str = response.json()["data"]["message"]
+        message: str = response.json()["message"]
         return message
 
     *codes, replayed = await asyncio.gather(
@@ -670,9 +670,9 @@ async def test_missing_signature_headers_are_each_listed_once(
     else:
         reply = await server.post(path, content=_event())
     assert reply.status_code == 422
-    missing = sorted(error["loc"] for error in reply.json()["errors"])
+    missing = sorted(tuple(error["loc"]) for error in reply.json()["detail"])
     assert missing == [
-        "header.X-HMAC-Signature",
-        "header.X-Key-ID",
-        "header.X-Timestamp",
+        ("header", "X-HMAC-Signature"),
+        ("header", "X-Key-ID"),
+        ("header", "X-Timestamp"),
     ]

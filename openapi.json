@@ -659,6 +659,56 @@
         ],
         "title": "TopEvent",
         "type": "object"
+      },
+      "V1Detail": {
+        "description": "A refused request: the reason, or for a refused event each field's error.",
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "V1Detail",
+        "type": "object"
+      },
+      "V1Refusal": {
+        "description": "A body that cannot be read, or a limit reached (`retry_after` in seconds).",
+        "properties": {
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "retry_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After"
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "title": "V1Refusal",
+        "type": "object"
       }
     }
   },
@@ -773,6 +823,436 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "$ref": "#/components/schemas/EventResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/V1Detail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/V1Refusal"
+                    }
+                  ],
+                  "title": "Response 4Xx Api Events Create Api V1 Events  Post"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Api.Events.Create",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/v1/events/public": {
+      "post": {
+        "description": "Create analytics events with DSN-based authentication.\nLegacy endpoint - kept for compatibility.",
+        "operationId": "api_events_create_public_api_v1_events_public_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EventCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BatchEventRequest"
+                  },
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/EventCreate"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "One event, {\"events\": [...]}, or a list of events (at most 1000). May be sent with Content-Encoding: deflate (zlib, RFC 1950).",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/V1Detail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/V1Refusal"
+                    }
+                  ],
+                  "title": "Response 4Xx Api Events Create Public Api V1 Events Public Post"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Api.Events.Create Public",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/v1/events/stats": {
+      "get": {
+        "description": "Get basic analytics stats for the app.",
+        "operationId": "api_events_stats_api_v1_events_stats_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-HMAC-Signature",
+            "required": true,
+            "schema": {
+              "title": "X-Hmac-Signature",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Key-ID",
+            "required": true,
+            "schema": {
+              "title": "X-Key-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Timestamp",
+            "required": true,
+            "schema": {
+              "title": "X-Timestamp",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppStatsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/V1Detail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/V1Refusal"
+                    }
+                  ],
+                  "title": "Response 4Xx Api Events Stats Api V1 Events Stats Get"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Api.Events.Stats",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/v1/events/{project_id}": {
+      "post": {
+        "description": "Create analytics events using project ID in the URL path (Sentry's DSN pattern):\nPROJECT_ID routes, the PUBLIC_ID in Basic auth authenticates (verify_project_dsn).",
+        "operationId": "api_events_create_for_project_api_v1_events__project_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EventCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BatchEventRequest"
+                  },
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/EventCreate"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "One event, {\"events\": [...]}, or a list of events (at most 1000). May be sent with Content-Encoding: deflate (zlib, RFC 1950).",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/V1Detail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/V1Refusal"
+                    }
+                  ],
+                  "title": "Response 4Xx Api Events Create For Project Api V1 Events  Project Id  Post"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Api.Events.Create For Project",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/api/v1/stats/overview": {
+      "get": {
+        "operationId": "api_stats_overview_api_v1_stats_overview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatsOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/V1Detail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/V1Refusal"
+                    }
+                  ],
+                  "title": "Response 4Xx Api Stats Overview Api V1 Stats Overview Get"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Api.Stats.Overview",
+        "tags": [
+          "stats"
+        ]
+      }
+    },
+    "/api/v2/events/": {
+      "post": {
+        "description": "Create analytics events with HMAC signature authentication.\nSupports both single events and batch events. A signed request already stored inside\nits timestamp window is answered 200 and not processed again.",
+        "operationId": "api_v2_events_create_api_v2_events__post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-HMAC-Signature",
+            "required": true,
+            "schema": {
+              "title": "X-Hmac-Signature",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Key-ID",
+            "required": true,
+            "schema": {
+              "title": "X-Key-Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Timestamp",
+            "required": true,
+            "schema": {
+              "title": "X-Timestamp",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EventCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/BatchEventRequest"
+                  },
+                  {
+                    "items": {
+                      "$ref": "#/components/schemas/EventCreate"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                ]
+              }
+            }
+          },
+          "description": "One event, {\"events\": [...]}, or a list of events (at most 1000). May be sent with Content-Encoding: deflate (zlib, RFC 1950).",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "$ref": "#/components/schemas/DataResponse_EventResponse_"
                 }
               }
@@ -800,16 +1280,16 @@
             "description": "Server error"
           }
         },
-        "summary": "Api.Events.Create",
+        "summary": "Api.V2.Events.Create",
         "tags": [
           "events"
         ]
       }
     },
-    "/api/v1/events/public": {
+    "/api/v2/events/public": {
       "post": {
         "description": "Create analytics events with DSN-based authentication.\nLegacy endpoint - kept for compatibility.",
-        "operationId": "api_events_create_public_api_v1_events_public_post",
+        "operationId": "api_v2_events_create_public_api_v2_events_public_post",
         "parameters": [
           {
             "in": "header",
@@ -886,16 +1366,16 @@
             "description": "Server error"
           }
         },
-        "summary": "Api.Events.Create Public",
+        "summary": "Api.V2.Events.Create Public",
         "tags": [
           "events"
         ]
       }
     },
-    "/api/v1/events/stats": {
+    "/api/v2/events/stats": {
       "get": {
         "description": "Get basic analytics stats for the app.",
-        "operationId": "api_events_stats_api_v1_events_stats_get",
+        "operationId": "api_v2_events_stats_api_v2_events_stats_get",
         "parameters": [
           {
             "in": "header",
@@ -957,16 +1437,16 @@
             "description": "Server error"
           }
         },
-        "summary": "Api.Events.Stats",
+        "summary": "Api.V2.Events.Stats",
         "tags": [
           "events"
         ]
       }
     },
-    "/api/v1/events/{project_id}": {
+    "/api/v2/events/{project_id}": {
       "post": {
         "description": "Create analytics events using project ID in the URL path (Sentry's DSN pattern):\nPROJECT_ID routes, the PUBLIC_ID in Basic auth authenticates (verify_project_dsn).",
-        "operationId": "api_events_create_for_project_api_v1_events__project_id__post",
+        "operationId": "api_v2_events_create_for_project_api_v2_events__project_id__post",
         "parameters": [
           {
             "in": "path",
@@ -1052,15 +1532,15 @@
             "description": "Server error"
           }
         },
-        "summary": "Api.Events.Create For Project",
+        "summary": "Api.V2.Events.Create For Project",
         "tags": [
           "events"
         ]
       }
     },
-    "/api/v1/stats/overview": {
+    "/api/v2/stats/overview": {
       "get": {
-        "operationId": "api_stats_overview_api_v1_stats_overview_get",
+        "operationId": "api_v2_stats_overview_api_v2_stats_overview_get",
         "responses": {
           "200": {
             "content": {
@@ -1093,7 +1573,7 @@
             "description": "Server error"
           }
         },
-        "summary": "Api.Stats.Overview",
+        "summary": "Api.V2.Stats.Overview",
         "tags": [
           "stats"
         ]

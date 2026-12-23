@@ -40,9 +40,9 @@ Architecture, conventions and the full command list are in `CLAUDE.md`.
 
 ## API Endpoints
 
-The full client contract (body shapes, field rules, idempotency, compression, response codes, the event names the dashboard reads) is [docs/event-format.md](docs/event-format.md). This section is a summary. The generated contract is [openapi.json](openapi.json), held to the v1 baseline in `openapi/v1.json` by `make api-contract`.
+The full client contract (body shapes, field rules, idempotency, compression, response codes, the event names the dashboard reads) is [docs/event-format.md](docs/event-format.md). This section is a summary. The generated contract is [openapi.json](openapi.json), held to each version's baseline in `openapi/` by `make api-contract`.
 
-Every JSON answer under `/api/v1` is `{"data": …}`, and every error `{"error": "<CODE>", "message": "…", "errors": [], "request_id": …}`.
+The API has two versions over the same data. `/api/v1` is the one the iOS SDK uses. `/api/v2` serves the same routes with every answer as `{"data": …}` and every error as `{"error": "<CODE>", "message": "…", "errors": [], "request_id": …}`.
 
 ### Core Endpoints
 

@@ -8,7 +8,6 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Request, Response
-from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message
@@ -23,23 +22,9 @@ from app.core.rate_limiter import (
     limit_headers,
 )
 from app.core.request_route import route_template
-from app.utils.exception_handlers import http_exception_handler
+from app.utils.v1_errors import refuse
 
 logger = logging.getLogger(__name__)
-
-
-async def _refuse(
-    request: Request,
-    status_code: int,
-    message: str,
-    headers: dict[str, str] | None = None,
-) -> Response:
-    """A refusal answered from a middleware, in the app's one error model: an HTTPException raised
-    there reaches no exception handler, so the emitted one is called for it."""
-    return await http_exception_handler(
-        request,
-        HTTPException(status_code=status_code, detail=message, headers=headers),
-    )
 
 
 class InflatedTooLarge(Exception):
@@ -114,12 +99,12 @@ class LoggingMiddleware(BaseHTTPMiddleware):
                         "Compressed body inflates past the size limit",
                         extra={"body_size": len(body)},
                     )
-                    return await _refuse(request, 413, "Decompressed body too large")
+                    return await refuse(request, 413, "Decompressed body too large")
                 if decoded is None:
                     logger.warning(
                         "Undecodable deflate body", extra={"body_size": len(body)}
                     )
-                    return await _refuse(request, 400, "Invalid compressed data")
+                    return await refuse(request, 400, "Invalid compressed data")
                 body_for_processing, legacy = decoded
                 logger.debug(
                     "Request decompressed",
@@ -248,7 +233,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
         if not allowed:
-            return await _refuse(
+            return await refuse(
                 request,
                 429,
                 "Rate limit exceeded",
@@ -263,7 +248,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 "Client disconnected during request processing",
                 extra={"client_ip": client_ip, "route": route_template(request)},
             )
-            return await _refuse(request, 499, "Client closed request")
+            return await refuse(request, 499, "Client closed request")
 
         # A 429 another limit answered carries its own window; never overwrite it with the IP's.
         if ip_metadata.get("allowed") and response.status_code != 429:
@@ -355,7 +340,7 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                         "max_size": self.max_size,
                     },
                 )
-                return await _refuse(
+                return await refuse(
                     request,
                     413,
                     f"Request body too large: at most {self.max_size} bytes",
@@ -377,7 +362,7 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                                 "max_size": self.max_size,
                             },
                         )
-                        return await _refuse(
+                        return await refuse(
                             request,
                             413,
                             f"Request body too large: at most {self.max_size} bytes",
@@ -390,7 +375,7 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                     extra={"bytes_read": body_size},
                 )
                 # Return early with a 499 Client Closed Request status
-                return await _refuse(request, 499, "Client closed request")
+                return await refuse(request, 499, "Client closed request")
 
             # Store the body for later use
             body = b"".join(body_chunks)
