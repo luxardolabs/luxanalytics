@@ -280,7 +280,7 @@ make prod-release
 - **Host**: the prod node behind an ssh jump host — `PROD_NODE` / `PROD_JUMP` in `Makefile.local` (an older `PROD_HOST=user@node` still works)
 - **Path**: `/opt/luxardolabs/luxanalytics`
 - **Registry**: builds go to the private fleet registry `$(REGISTRY)/luxardolabs/luxanalytics` (host in `Makefile.local`); releases are promoted to `ghcr.io/luxardolabs/luxanalytics`, and prod runs `${REGISTRY}/luxardolabs/luxanalytics:${TAG}` with `REGISTRY=ghcr.io` and `TAG` set in `deploy/prod/.env.prod`
-- **Nginx**: Reverse proxy config at `deploy/prod/analytics.luxardolabs.com.conf`
+- **Nginx**: the source of truth is `conf.d/analytics.luxardolabs.com.conf` in the `nginx-ovh` repo (its CLAUDE.md is the procedure); `deploy/prod/analytics.luxardolabs.com.conf` is a copy: change `nginx-ovh` first, then copy it here
 - **Compose**: the ONE `compose.yml` (repo root) — `make prod-sync` / `prod-deploy` send it and `deploy/prod/.env.prod` (installed as the node's `.env`) and `PROD_FILES` (`scripts/backup.sh`), checksummed, and nothing else. The app's `env_file` is `${APP_ENV_FILE}` (`.env.dev` in dev, `.env` on the node, `test-suite.env` in the suite); environments differ only by their env file (template `.env.example`), the dev-only nginx is the `dev` profile, compose never builds
 - **Image**: one per release (`IMAGES := app`). The backup service is the stock `postgres:16-alpine` with `scripts/backup.sh` bind-mounted; the deploy sends the script (`PROD_FILES`)
 - **Migrations**: the deploy runs `alembic upgrade head` once (`DEV_MIGRATE` / `PROD_MIGRATE`); the app's start never migrates (`repo.migrations_run_at_deploy`). The lifespan's first statement is the emitted db-wait (`app/db/db_wait.py`); readiness answers from its `database_ready`

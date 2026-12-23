@@ -205,7 +205,7 @@ make release && make release-public && make prod-deploy   # or: make prod-releas
 make prod-health / prod-ps / prod-logs / prod-version
 ```
 
-If `make prod-deploy` ends with `DEPLOY NOT LIVE … 502` while every container is healthy, run `make prod-nginx`: nginx resolves the app's name only when it loads its config, so it can still hold the address of the container the deploy replaced.
+nginx looks the app's address up again every 10 seconds, so the deploy's live check can meet a 502 in the first seconds after the app restarts. If `make prod-deploy` ends with `DEPLOY NOT LIVE … 502` while every container is healthy, run `make prod-health` again after 10 seconds. The nginx config's source of truth is `conf.d/analytics.luxardolabs.com.conf` in the `nginx-ovh` repository; the file in `deploy/prod/` is a copy, so change `nginx-ovh` first.
 
 **Rolling back.** To a release on the prod-deploy block that knows the database's revision: `make prod-deploy VERSION=<older> PROD_MIGRATE=`. To a release that does not know it, the schema goes down first, because that release cannot start on a revision it lacks (up to 2026.11.1 the app ran `alembic upgrade head` itself at start and exited on any failure). Back to 2026.11.1, from this release (migration 013):
 
