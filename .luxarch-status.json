@@ -3352,15 +3352,15 @@
       },
       {
         "rule": "repo.hooks_current",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.164.0",
-        "violations": 1,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "Re-run `luxarch --emit hooks > <scratch>/install_hooks.py`, then `python3 <scratch>/install_hooks.py`. It overwrites `.claude/hooks/` from the pinned image and merges the wiring, so this is the whole fix whatever the drift \u2014 a hand-edit, a hook the set has since gained, or a retired one still sitting there. NEVER hand-edit a hook to clear this: the next re-emit discards the edit, and the whole point of emitting them is that every repo runs the byte-identical set. If a hook is WRONG for your repo, escalate it \u2014 a local edit fixes it for one repo and leaves the other thirty broken.",
+        "fix": "",
         "example": ""
       },
       {
@@ -3950,20 +3950,20 @@
       }
     ],
     "summary": {
-      "PASS": 83,
-      "FAIL": 2,
+      "PASS": 84,
+      "FAIL": 1,
       "XFAIL": 0,
       "XPASS": 0,
       "INERT": 6
     }
   },
   "summary": {
-    "PASS": 255,
-    "FAIL": 4,
+    "PASS": 256,
+    "FAIL": 3,
     "XFAIL": 0,
     "XPASS": 0,
     "INERT": 43
   },
-  "commit": "179a8f3f672807abebac56d378511fdeca677b9d",
-  "generated_at": "2026-12-23T17:47:45Z"
+  "commit": "edf44d9b718cca95860ce852d0b234eba75f8c71",
+  "generated_at": "2026-12-23T18:44:38Z"
 }
