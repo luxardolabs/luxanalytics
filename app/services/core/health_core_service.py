@@ -1,5 +1,4 @@
-"""HealthCoreService — liveness (the running build, no I/O) and the readiness report (pool and Redis,
-bounded); the database decision is the route's, through the emitted db-wait's database_ready."""
+"""HealthCoreService — the readiness report on the stores (pool and Redis, bounded); the database decision is the route's, through the emitted db-wait's database_ready."""
 
 import asyncio
 import logging
@@ -13,9 +12,7 @@ from app.core.telemetry import create_service_span, record_exception_in_span
 from app.crud.health_crud import pool_counters
 from app.schemas.health_schema import (
     DatabaseHealth,
-    LivenessResponse,
     PoolStats,
-    ReadinessResponse,
     RedisHealth,
 )
 
@@ -29,24 +26,13 @@ _redis_client_creations: set[asyncio.Task[Redis | None]] = set()
 
 
 class HealthCoreService:
-    async def readiness(self) -> ReadinessResponse:
-        """The ready report, once the route's db-wait ping has answered: the pool counters and
+    async def stores(self) -> tuple[DatabaseHealth, RedisHealth]:
+        """The stores' report, once the route's db-wait ping has answered: the pool counters and
         Redis's PING (bounded; reported, never gated on)."""
-        with create_service_span("HealthCoreService", "readiness"):
-            return ReadinessResponse(
-                status="ready",
-                database=DatabaseHealth(status="healthy", pool=_pool_stats()),
-                redis=await self._redis_health(),
-            )
-
-    def liveness(self) -> LivenessResponse:
-        """The running build, from settings only."""
-        with create_service_span("HealthCoreService", "liveness"):
-            return LivenessResponse(
-                status="ok",
-                version=settings.APP_VERSION,
-                build_commit=settings.BUILD_COMMIT,
-                build_timestamp=settings.BUILD_TIMESTAMP,
+        with create_service_span("HealthCoreService", "stores"):
+            return (
+                DatabaseHealth(status="healthy", pool=_pool_stats()),
+                await self._redis_health(),
             )
 
     async def _redis_health(self) -> RedisHealth:

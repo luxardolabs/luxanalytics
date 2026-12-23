@@ -61,26 +61,10 @@
     },
     {
       "rule": "secret.githooks_wired",
-      "status": "FAIL",
+      "status": "PASS",
       "since": "0.10.0",
-      "violations": 3,
-      "sites": [
-        {
-          "path": "hooks/pre-commit",
-          "line": null,
-          "detail": "hooks/pre-commit is not the hook this luxlint emits (the commit identity gate and the staged secret scan): a hand-edited or older copy can scan nothing and still pass a token check. Re-run `luxlint --emit-hooks | sh` and commit hooks/."
-        },
-        {
-          "path": "hooks/pre-push",
-          "line": null,
-          "detail": "hooks/pre-push is not the hook this luxlint emits (the secret scan of what each push publishes, the last net before anything goes public): a hand-edited or older copy can scan nothing and still pass a token check. Re-run `luxlint --emit-hooks | sh` and commit hooks/."
-        },
-        {
-          "path": "hooks/commit-msg",
-          "line": null,
-          "detail": "hooks/commit-msg is not the hook this luxlint emits (the scan of the commit MESSAGE, which is published with the commit): a hand-edited or older copy can scan nothing and still pass a token check. Re-run `luxlint --emit-hooks | sh` and commit hooks/."
-        }
-      ],
+      "violations": 0,
+      "sites": [],
       "deferred": false
     },
     {
@@ -215,13 +199,13 @@
     }
   ],
   "summary": {
-    "PASS": 20,
-    "FAIL": 1,
+    "PASS": 21,
+    "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
     "INERT": 2
   },
   "mypy": "separate: `luxlint --mypy` ([mypy].baseline ratchet)",
-  "commit": "dbb97c8b4fed7b4486c4fe9b50a5adc0af94f4ae",
-  "generated_at": "2026-12-23T08:59:31Z"
+  "commit": "1ac13809cbe69c78575d53fae3e0817e6ff6c43d",
+  "generated_at": "2026-12-23T09:37:38Z"
 }

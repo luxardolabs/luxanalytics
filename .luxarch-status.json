@@ -958,15 +958,15 @@
         },
         {
           "rule": "fw.no_template_logic",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.12.0",
-          "violations": 0,
+          "violations": 2,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "",
+          "fix": "Move the computation into the view service and pass the finished value to the template (the view assembles state; the template renders it). See --playbook template-logic.",
           "example": ""
         },
         {
@@ -1036,15 +1036,15 @@
         },
         {
           "rule": "fw.no_dynamic_column_sort",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.29.0",
-          "violations": 1,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Map sort keys to columns via an allowlist (dict/enum; unknown key \u2192 safe default) \u2014 never a bare getattr(Model, sort_by), and never a key spliced into `text()` / `literal_column()`. For a GENERIC field accessor (a base-crud get_by_field(field_name=\u2026)), the fleet's answer is a named method per field on the concrete crud \u2014 `select(Model).where(Model.code == code)`, which mypy type-checks and which 12 of 13 fleet base_cruds do instead of a dynamic accessor. If a generic primitive is genuinely wanted, narrow the key's domain before resolving it (membership-test it against `sqlalchemy.inspect(self.model).columns`, `Model.__table__.c`, or a container of string literals; unknown key \u2192 raise) \u2014 that shape is recognised and passes. 'Every caller passes a literal today' is not a fix: the primitive still accepts any string, so the next caller is the defect. See --playbook pagination \u00a7'Safe sort in the crud' and \u00a7'A generic field accessor'.",
+          "fix": "",
           "example": ""
         },
         {
@@ -1322,15 +1322,15 @@
         },
         {
           "rule": "fw.no_passthrough_view_service",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.78.0",
-          "violations": 0,
+          "violations": 2,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "",
+          "fix": "A view service is the WEB SEAM: shape inputs (form\u2192DTO), assemble template context, convert the core result to a response schema (e.g. `return PageResponse.model_validate(core_result)`). A method whose whole body is `return await core.same(*args, **kwargs)` \u2014 or the hand-named thread-through \u2014 does NO view work: router\u2192view\u2192core is satisfied only nominally while the presentation lives in core (a hollow green \u2014 the import contract stays green while the layering is inverted). Fix: do the conversion/assembly in the view; keep only business logic in core. If the operation needs no web shaping, the view still owns the response (render the HTMX fragment / build the DTO), it never just relays. See --doc ARCHITECTURE and --playbook view-seam.",
           "example": ""
         },
         {
@@ -1764,15 +1764,15 @@
         },
         {
           "rule": "fw.asserter_current",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.188.0",
-          "violations": 3,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Re-emit and re-paste the marked block \u2014 `luxarch --emit <slug>` \u2014 KEEPING your EDIT-THIS settings (APP_IMPORT / EXEMPT / EXPECT_5XX and the like). Each revision adds a loud-fail net that exists because an earlier version certified something it should not have; a hand-edited or trimmed body silently drops those nets.",
+          "fix": "",
           "example": ""
         },
         {
@@ -1894,15 +1894,15 @@
         },
         {
           "rule": "fw.rate_limit_enforced",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.231.0",
-          "violations": 0,
+          "violations": 1,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "",
+          "fix": "Make the limiter refuse: raise (e.g. slowapi's RateLimitExceeded mapped to a 429 with Retry-After) or return a 429 when the budget is spent. Or replace the hand-rolled limiter with the sanctioned one (--doc FLEET-RATE-LIMIT-STANDARD).",
           "example": ""
         },
         {
@@ -2182,15 +2182,15 @@
         },
         {
           "rule": "fw.test_sessions_isolated",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.304.0",
-          "violations": 1,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Adopt the shipped harness, `luxarch --emit test-db-bound`, in its own conftest.py one directory above the tests, with TEST_DB_SESSION_FACTORY naming the app's sessionmaker. It runs every test in one rolled-back transaction that every session the app opens joins (routes, background jobs, importers of the factory), so delete the overrides and patches: the repo's own `db` fixture is `async with AsyncSessionLocal() as s: yield s`, its `client` uses the app as it is, and a test that must really commit requests `real_commits`. See --playbook test-isolation",
+          "fix": "",
           "example": ""
         },
         {
@@ -2403,15 +2403,15 @@
         },
         {
           "rule": "fw.compose_app_healthcheck_ready",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.376.0",
-          "violations": 1,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Point the app's healthcheck (compose `healthcheck.test` and the Dockerfile `HEALTHCHECK`) at a readiness route that answers from the emitted db-wait asset's `database_ready(async_session_maker)` (`luxarch --emit db-wait > app/db/db_wait.py`) and raises a 503 when it is not ok, through the emitted probe (`test: [\"CMD\", \"python\", \"-I\", \"-S\", \"/app/scripts/healthcheck.py\", \"http\", \"/health/ready\"]`, `luxarch --emit healthcheck`), and keep the liveness route and its commit-naming response for `make smoke`. Never disable the healthcheck on a service of the app image. See --playbook compose-hygiene, \"The app healthcheck probes readiness\".",
+          "fix": "",
           "example": ""
         },
         {
@@ -2429,16 +2429,16 @@
         },
         {
           "rule": "fw.lifespan_waits_for_database",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.378.0",
-          "violations": 1,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Emit db-wait and call wait_for_database: `luxarch --emit db-wait > app/db/db_wait.py`, then make `await wait_for_database(async_session_maker)` the first statement of the lifespan (only logging may come before it), directly in its body, before migrations, seeds, jobs, caches and anything else the app starts. Edit only the asset's EDIT THIS settings (deadline, interval, per-try bound). Delete the repo's own wait. See --doc FLEET-BUILD-DEPLOY-STANDARD, \"The app waits for its database\".",
-          "example": "# \u2717 the repo's own wait (unbounded, or awaited through a cancelled try's shielded close)\nasync def lifespan(app: FastAPI) -> AsyncIterator[None]:\n    await wait_for_database()      # app/main.py's own loop around engine.connect()\n    await run_migrations()\n    yield\n\n# \u2713 the emitted asset, first\nfrom app.db.db_wait import wait_for_database\n\nasync def lifespan(app: FastAPI) -> AsyncIterator[None]:\n    await wait_for_database(async_session_maker)\n    await run_migrations()\n    yield\n"
+          "fix": "",
+          "example": ""
         },
         {
           "rule": "fw.soft_delete_mixin",
@@ -2494,67 +2494,67 @@
         },
         {
           "rule": "fw.api_contract_spec",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.379.0",
-          "violations": 6,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Commit the API's contract and gate it: paste `luxarch --emit api-contract` below the build core in the Makefile and add `api-contract` to CHECK_LEGS; run `make openapi` and commit `openapi.json` beside the app; run `make api-baseline V=v<N>` for each API version and commit `openapi/v<N>.json`, each version's routers mounted at `/api/v<N>`. The leg fails when the committed spec is not what the code generates (FastAPI's app.openapi()) and when the code breaks a version's baseline (oasdiff breaking, --fail-on ERR): ship a breaking change as the next version, app/api/v<N+1>/.",
+          "fix": "",
           "example": ""
         },
         {
           "rule": "fw.api_contract_envelope",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.379.0",
-          "violations": 7,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Answer every JSON route with the envelope: `luxarch --emit api-envelope > app/schemas/envelope_schema.py`, then `response_model=DataResponse[<Schema>]` (a page: `DataResponse[PaginatedResponse[<Item>]]`), the handler returning `DataResponse(data=...)`, never a response object (a status or header goes on the route or an injected `response: Response`). A subclass of the envelope adds nothing that changes its serialisation. Wrapping changes the body every consumer decodes, so for a version consumers already read, ship it as the next version (app/api/v<N+1>/) and retire the old one when they have moved. An OAuth 2.0 token endpoint and OpenID Connect UserInfo answer the protocol's own body instead: `luxarch --emit oauth2-token > app/schemas/oauth2_schema.py`, then `response_model=TokenResponse` / `response_model=UserInfoResponse` from it (--playbook api-contract, \"Protocol endpoints\").",
+          "fix": "",
           "example": ""
         },
         {
           "rule": "fw.api_contract_errors",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.379.0",
-          "violations": 12,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Shape every error with the emitted handler: `luxarch --emit exception-handler` (v7 or later, `--update <its path>` renews it), then in the module that builds the app, `app = FastAPI(..., responses=ERROR_RESPONSES)` (`ERROR_RESPONSES` from the api-envelope asset) and `install_error_handlers(app)` right after it. Remove every other exception handler (`add_exception_handler`, `@app.exception_handler`, `exception_handlers=`, a write to an app's `exception_handlers`) and every JSON answer a middleware builds: a domain error is raised as `HTTPException(status_code=..., detail=\"<message>\")` at the router, and the handler answers it, slowapi's 429 and a request's 422 with the one error model. An app that also serves web pages moves its own web answers (a branded 403/404 page, the sign-in redirect on a 401, an HTMX rate-limit toast) into the handler's `EDIT THIS` region `web_error(request, exc, status)` (v8 or later), which answers every HTTP error and 429 off the `/api` paths. An app that counts its errors does it in the region `on_error(request, exc, status, route)` (v12 or later), which the handler calls for every answer it builds, the `/api` ones included.",
+          "fix": "",
           "example": ""
         },
         {
           "rule": "fw.api_contract_paths",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.379.0",
-          "violations": 1,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Name the resource, never the caller: `/api/v1/orders`, not `/api/v1/ios/orders` or `/api/v1/<consumer>-sync`. A caller-shaped answer is a resource of its own (`/api/v1/order-summaries`) or a query parameter (`?fields=`), served to every consumer alike. Declare who calls the API once, as a fact: `[api] consumers = [\"<name>\", ...]` in .luxarch.toml (an empty list when no one does yet). A path and a router prefix are string literals, so the path a route serves can be read.",
+          "fix": "",
           "example": ""
         },
         {
           "rule": "fw.stylesheet_built_by_tailwind",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.387.0",
-          "violations": 4,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "A web app's CSS comes from the fleet's Tailwind pipeline: write it in `app/static/css/input.css` (utility classes in the markup; component classes with `@apply`; plain CSS rules are fine there too), let package.json's `\"build:css\": \"tailwindcss -i app/static/css/input.css -o app/static/css/app.css --minify\"` compile it, build it in the image (`luxarch --emit css-stage`), and link `app.css` from every layout. Move a hand-written stylesheet's rules, and a `<style>` block's, into `input.css` (or `@import` the file from it) and drop the raw `<link>`. A downloaded library's stylesheet lives under `static/**/vendor/`. See luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, 'Generated CSS and JS'.",
+          "fix": "",
           "example": ""
         },
         {
@@ -2585,15 +2585,15 @@
         },
         {
           "rule": "obs.method_span",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.10.0",
-          "violations": 0,
+          "violations": 2,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "",
+          "fix": "Wrap the body in create_service_span(\"<ClassName>\", \"<operation>\", ...), or decorate it with a repo decorator whose definition opens create_service_span (recognised automatically). Private methods that await are real steps \u2014 trace them too.",
           "example": ""
         },
         {
@@ -2754,12 +2754,13 @@
         }
       ],
       "summary": {
-        "PASS": 164,
-        "FAIL": 10,
+        "PASS": 170,
+        "FAIL": 4,
         "XFAIL": 0,
         "XPASS": 0,
         "INERT": 37
-      }
+      },
+      "unrendered_bodies": 69
     }
   ],
   "shared": {
@@ -2883,15 +2884,15 @@
       },
       {
         "rule": "repo.python_bytecode_compiled",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.376.0",
-        "violations": 1,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "Add, as the last RUN before `USER` (after the app's code is copied): `RUN python -m compileall -q -j 0 $(python -c 'import sysconfig; p = sysconfig.get_paths(); print(p[\"stdlib\"], p[\"purelib\"])') || true; python -m compileall -q -j 0 /app`. It compiles the standard library and the installed packages as `pip install` does, reporting a file that does not compile without failing on it, then the app's own code, whose failure fails the build. Poetry and uv install without compiling, the python image ships its standard library without bytecode, and a non-root runtime user cannot write `__pycache__`, so without it every process the container starts recompiles its imports. See --playbook python-bytecode.",
+        "fix": "",
         "example": ""
       },
       {
@@ -2903,9 +2904,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "unjudged": [
-          "docker/backup/Dockerfile"
-        ],
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2937,15 +2936,15 @@
       },
       {
         "rule": "repo.fleet_skills_present",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.245.0",
-        "violations": 1,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "Emit each into `.claude/skills/<name>/SKILL.md` (`luxarch --emit <name>-skill`) and commit them. `/fleet-start` opens a session (and resumes one after a compact) from LuxPM; `/wrap-up` closes out work with evidence (tests, every red in touched files, docs, gate, LuxPM); `/adversarial` attacks a change before it is called done; `/pin-bump` upgrades the guards and re-emits what moved; `/escalate` files a guard escalation the fleet way; `/luxpm-audit` triages the whole LuxPM backlog; `/owner-decisions` asks the owner each waiting question with its evidence and recommendation; `/release` cuts an app release; `/adversarial-audit` attacks the whole platform slice by slice, from `--sweep attack-surface`. Never hand-edit one: re-emit to update, and `repo.emitted_assets_current` tells you when.",
+        "fix": "",
         "example": ""
       },
       {
@@ -3002,15 +3001,15 @@
       },
       {
         "rule": "repo.log_fields_explicit",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.269.0",
-        "violations": 3,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "Name every field at the call site: `logger.info(\"evt\", extra={\"order_id\": o.id, \"status\": s})`, directives (`exc_info=True`) on the call itself, identifiers rather than whole objects, and a caught error as `\"error_type\": type(e).__name__` with `exc_info=True`, never `str(e)` (`luxarch --sweep log-error-text` prints a patch for most sites). A splat, a mapping built elsewhere or a `model_dump()` can carry personal data no reviewer sees; the redactor is the backstop, not the control. No exceptions. See --playbook logging.",
+        "fix": "",
         "example": ""
       },
       {
@@ -3041,15 +3040,15 @@
       },
       {
         "rule": "repo.guard_images_run_through_guard_run",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.389.0",
-        "violations": 2,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "Run the guard as the guard-run block does: `@$(GUARD_RUN) $(LUXLINT)` (lint), `@$(GUARD_RUN) $(LUXLINT) --mypy`, `@$(GUARD_RUN) $(LUXARCH)`, `@$(GUARD_RUN) $(LUXAUDIT)`, with the guard's own arguments after the image (`@$(GUARD_RUN) $(LUXLINT) --format`). `$(GUARD_RUN)` already mounts the checkout at /repo, caps the container at HEAVY_MEMORY and labels it for the land queue; drop the recipe's own `docker run --rm -v \u2026` words. Paste the block above the recipes with `luxarch --emit guard-run` when the Makefile has none. A `guard-version-check` recipe is the emitted block: `luxarch --emit guard-version-check --update Makefile` puts it in place of a hand-written one. See --doc FLEET-MAKEFILE-STANDARD (the guard-run block) and --playbook guard-run.",
+        "fix": "",
         "example": ""
       },
       {
@@ -3158,15 +3157,15 @@
       },
       {
         "rule": "repo.emitted_assets_current",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.208.0",
-        "violations": 33,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "re-emit the asset and re-apply it \u2014 `luxarch --emit <slug>` \u2014 KEEPING your EDIT-THIS settings (registry, app import, exemptions). A revision exists because the previous version was wrong in a way that mattered: 0.207.0's image block could not produce a valid docker tag at all, and the repos still on the older text cannot build. Presence is not currency; the marker line is how this is checked, so do not edit it.",
+        "fix": "",
         "example": ""
       },
       {
@@ -3340,22 +3339,22 @@
       },
       {
         "rule": "repo.hooks_wired",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.154.0",
-        "violations": 9,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "Install the canonical set: `luxarch --emit hooks > <scratch>/install_hooks.py`, then `python3 <scratch>/install_hooks.py` (writes .claude/hooks/ and MERGES the wiring into .claude/settings.json \u2014 your other settings survive). Never hand-write or hand-edit them: eleven repos each grew a divergent copy of the same rule hooks. Re-run to update after a pin bump. The hooks enforce what a file-scanning guard CANNOT judge \u2014 who made an edit (an agent adding `[rules.deferred]`), the command (identity override, silenced `git add`, `rm -rf`), and the turn (unlogged/unpushed work).",
+        "fix": "",
         "example": ""
       },
       {
         "rule": "repo.hooks_current",
         "status": "FAIL",
         "since": "0.164.0",
-        "violations": 67,
+        "violations": 1,
         "crashed": false,
         "deferred": false,
         "inert": false,
@@ -3366,26 +3365,26 @@
       },
       {
         "rule": "repo.allowlist_wellformed",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.165.0",
-        "violations": 3,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "An evidence carve-out is an ARRAY of tables \u2014 DOUBLE brackets:\n          [[allowlist.auth_public]]\n          path = \"/health\"\n          evidence = \"<why this is genuinely public>\"\n          added = \"YYYY-MM-DD\"\nSingle brackets (`[allowlist.auth_public]`) still PARSE and then suppress NOTHING \u2014 the carve-out is silently inert and the finding you thought you waived is either still red or about to come back. And every row needs `evidence`: a bare waiver is forbidden everywhere else in the fleet (the site-waiver idiom requires a reason, `[rules.deferred]` requires a line), so it is forbidden here too. Say what makes the case genuinely exceptional, not that it is.\nEvery exception row (an allowlist row, a `[rules.deferred]` entry, a declared fact such as `[observability].exempt_reason`) carries the day it was written, `added = \"YYYY-MM-DD\"`, and a deferral is a table: `\"<rule>\" = { reason = \"<why; the tracker issue>\", added = \"YYYY-MM-DD\" }`. `luxarch --stamp-exceptions` prints the patch with each row's real date from git; apply it (a stamp alone asks the owner nothing). See --playbook exceptions-review.",
+        "fix": "",
         "example": ""
       },
       {
         "rule": "repo.exceptions_reviewed",
-        "status": "INERT",
+        "status": "PASS",
         "since": "0.380.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
-        "inert": true,
-        "inert_reason": "3 exception row(s) in .luxarch.toml carry no readable `added` date, so their age is unknown (repo.allowlist_wellformed reds them). Stamp them: `luxarch --stamp-exceptions`",
+        "inert": false,
+        "inert_reason": "",
         "unjudged": [],
         "fix": "",
         "example": ""
@@ -3470,15 +3469,15 @@
       },
       {
         "rule": "repo.compose_conventions",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.37.0",
-        "violations": 3,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "ONE compose.yml per repo \u2014 rename with `git mv compose.yaml compose.yml` (env differences in .env.<env>, no per-env overlay files); every image built OUTSIDE compose (no build:); the app image is ${REGISTRY}/luxardolabs/<repo>:${TAG:?} (never :latest/${TAG:-latest}; bare <repo>:local only for an offline local build); the test image is `image: ${TEST_IMAGE}` and another image the repo builds to verify with is `image: <name>:${TEST_TAG}`, never a :test tag (literal, through a variable, a default or the committed .env) and never one a recipe builds, retags or runs: `$(TEST_IMAGE)` / `<name>:$(TEST_TAG)` there; a committed .env.example; every container_name <repo>_-prefixed. Guard images untouched. See --doc FLEET-BUILD-DEPLOY-STANDARD.",
+        "fix": "",
         "example": ""
       },
       {
@@ -3594,9 +3593,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "unjudged": [
-          "compose.yml"
-        ],
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3628,15 +3625,15 @@
       },
       {
         "rule": "repo.compose_file_mounts_fail_closed",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.390.0",
-        "violations": 1,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "--playbook compose-hygiene",
+        "fix": "",
         "example": ""
       },
       {
@@ -3745,15 +3742,15 @@
       },
       {
         "rule": "repo.test_suite_parallel",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.390.0",
-        "violations": 1,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "Delete the TEST_WORKERS line: the block's `auto` runs one worker per CPU and 800 MiB the suite container may use, never more than the test Redis has databases. Each worker has its own database, its own Redis database and its own process. The remedy for each reason a suite was held back (one shared database, one Redis, one bucket, state in the process, no pytest-xdist) is in the playbook, \"Parallel runs\"",
+        "fix": "",
         "example": ""
       },
       {
@@ -3953,20 +3950,20 @@
       }
     ],
     "summary": {
-      "PASS": 70,
-      "FAIL": 13,
+      "PASS": 81,
+      "FAIL": 3,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 8
+      "INERT": 7
     }
   },
   "summary": {
-    "PASS": 234,
-    "FAIL": 23,
+    "PASS": 251,
+    "FAIL": 7,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 45
+    "INERT": 44
   },
-  "commit": "dbb97c8b4fed7b4486c4fe9b50a5adc0af94f4ae",
-  "generated_at": "2026-12-23T08:59:31Z"
+  "commit": "1ac13809cbe69c78575d53fae3e0817e6ff6c43d",
+  "generated_at": "2026-12-23T09:37:38Z"
 }

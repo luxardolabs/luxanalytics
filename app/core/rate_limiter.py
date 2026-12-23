@@ -466,17 +466,8 @@ class StaticRateLimiter(RateLimiter):
         )
 
 
-def too_many_requests(
-    error: str, metadata: dict[str, Any], limit: int
-) -> HTTPException:
-    """The one 429 every limit answers, the IP limit (RateLimitMiddleware) and the ingest and app
-    limits alike; the emitted exception handler shapes its body."""
-    return HTTPException(
-        status_code=429, detail=error, headers=_limit_headers(metadata, limit)
-    )
-
-
-def _limit_headers(metadata: dict[str, Any], limit: int) -> dict[str, str]:
+def limit_headers(metadata: dict[str, Any], limit: int) -> dict[str, str]:
+    """What every 429 says about its limit, the IP limit's and the ingest and app limits' alike."""
     return {
         "X-RateLimit-Limit": str(limit),
         "X-RateLimit-Remaining": "0",
@@ -496,7 +487,7 @@ class AppRateLimitExceeded(HTTPException):
         error: str = "App rate limit exceeded",
     ) -> None:
         super().__init__(
-            status_code=429, detail=error, headers=_limit_headers(metadata, limit)
+            status_code=429, detail=error, headers=limit_headers(metadata, limit)
         )
         self.metadata = metadata
         self.limit = limit

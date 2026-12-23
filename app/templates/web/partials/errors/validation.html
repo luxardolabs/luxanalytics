@@ -1,3 +1,3 @@
 {# Swapped into the failing HTMX target by static/js/htmx-error-swap.js (HX-Error-Swap: true), or into #htmx-error-region when the request swaps nothing. #}
 {% from "macros/layout.html" import alert_banner %}
-{{ alert_banner("The request was refused: " ~ (errors | map(attribute="loc") | unique | join(", ")) ~ " is not a value this page accepts. Change the filter and try again.", variant="warning") }}
+{{ alert_banner("The request was refused: " ~ (errors | join(", ", attribute="loc")) ~ " is not a value this page accepts. Change the filter and try again.", variant="warning") }}

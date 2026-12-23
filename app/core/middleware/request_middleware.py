@@ -20,7 +20,7 @@ from app.core.rate_limiter import (
     RateLimiter,
     StaticRateLimiter,
     address_identifier,
-    too_many_requests,
+    limit_headers,
 )
 from app.core.request_route import route_template
 from app.utils.exception_handlers import http_exception_handler
@@ -28,12 +28,17 @@ from app.utils.exception_handlers import http_exception_handler
 logger = logging.getLogger(__name__)
 
 
-async def _refuse(request: Request, status_code: int, message: str) -> Response:
+async def _refuse(
+    request: Request,
+    status_code: int,
+    message: str,
+    headers: dict[str, str] | None = None,
+) -> Response:
     """A refusal answered from a middleware, in the app's one error model: an HTTPException raised
     there reaches no exception handler, so the emitted one is called for it."""
     return await http_exception_handler(
         request,
-        HTTPException(status_code=status_code, detail=message),
+        HTTPException(status_code=status_code, detail=message, headers=headers),
     )
 
 
@@ -232,19 +237,23 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # check: wrapping call_next in it routed every exception the app raised into the
         # Redis fallback, which swallowed it and ran the request a second time.
         try:
-            rejection, ip_metadata = await self._redis_decision(
+            allowed, ip_metadata = await self._redis_decision(
                 limiter, client_ip, budget_key
             )
         except Exception:
             # A Redis outage is handled and logged inside the limiter; what reaches here is a bug.
             logger.exception("Request limit check failed, using in-memory fallback")
-            rejection, ip_metadata = (
-                await self._memory_decision(limiter, client_ip, budget_key),
-                {},
+            allowed, ip_metadata = await self._memory_decision(
+                limiter, client_ip, budget_key
             )
 
-        if rejection is not None:
-            return await http_exception_handler(request, rejection)
+        if not allowed:
+            return await _refuse(
+                request,
+                429,
+                "Rate limit exceeded",
+                limit_headers(ip_metadata, limiter.requests_per_window),
+            )
 
         try:
             response = await call_next(request)
@@ -268,8 +277,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def _redis_decision(
         self, limiter: RateLimiter, client_ip: str, budget_key: str
-    ) -> tuple[HTTPException | None, dict[str, Any]]:
-        """The IP limit: the 429 to answer, or None to proceed."""
+    ) -> tuple[bool, dict[str, Any]]:
+        """The IP limit: whether to proceed, and the limiter's metadata."""
         ip_allowed, ip_metadata = await limiter.is_allowed(budget_key)
 
         if not ip_allowed:
@@ -280,20 +289,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     "retry_after": ip_metadata.get("retry_after"),
                 },
             )
-            return too_many_requests(
-                "Rate limit exceeded",
-                ip_metadata,
-                limit=limiter.requests_per_window,
-            ), ip_metadata
+            return False, ip_metadata
 
         # The per-device and per-app limits are not decided here: they need the authenticated app
         # and the parsed batch (app.core.rate_limiter.enforce_ingest_limits, enforce_app_rate_limit).
-        return None, ip_metadata
+        return True, ip_metadata
 
     async def _memory_decision(
         self, limiter: RateLimiter, client_ip: str, budget_key: str
-    ) -> HTTPException | None:
-        """In-memory IP limit for when Redis is unavailable: the 429 to answer, or None to proceed."""
+    ) -> tuple[bool, dict[str, Any]]:
+        """In-memory IP limit for when Redis is unavailable: whether to proceed, and when to retry."""
         now = datetime.now(UTC)
         window_start = now - timedelta(seconds=limiter.window_seconds)
         budget_key = f"{limiter.key_prefix}:{budget_key}"
@@ -315,16 +320,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         "requests_count": len(self.requests[budget_key]),
                     },
                 )
-                return too_many_requests(
-                    "Rate limit exceeded",
-                    {"retry_after": limiter.window_seconds},
-                    limit=limiter.requests_per_window,
-                )
+                return False, {"retry_after": limiter.window_seconds}
 
             # Add current request
             self.requests[budget_key].append(now)
 
-        return None
+        return True, {}
 
 
 class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
