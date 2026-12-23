@@ -234,3 +234,30 @@ async def test_an_unexpected_error_in_each_version(
     }
     assert v1 == (500, released)
     assert v2 == (500, {**released, "errors": []})
+
+
+async def test_v2_overview_without_a_session_answers_as_documented(
+    client: AsyncClient,
+) -> None:
+    """docs/event-format.md: v2 gives v1's status, and every refusal in the one error model."""
+    v1 = await client.get("/api/v1/stats/overview")
+    v2 = await client.get("/api/v2/stats/overview")
+    assert v2.status_code == v1.status_code
+    assert v2.headers["location"] == "/login?next=/api/v2/stats/overview"
+    assert set(v2.json()) == {"error", "message", "errors", "request_id"}
+
+
+async def test_v2_refusals_are_the_one_error_model(
+    client: AsyncClient, sample_app: App
+) -> None:
+    r = await client.post("/api/v2/events/public", content=json.dumps({}))
+    assert (r.status_code, r.json()["error"]) == (401, "UNAUTHORIZED")
+    r = await client.get("/api/v2/events/public")
+    assert (r.status_code, r.json()["error"], r.headers["allow"]) == (
+        405,
+        "METHOD_NOT_ALLOWED",
+        "POST",
+    )
+    for accept in ({"Accept": "text/html"}, {"HX-Request": "true"}):
+        r = await client.get("/api/v2/nope", headers=accept)
+        assert (r.status_code, r.json()["error"]) == (404, "NOT_FOUND")

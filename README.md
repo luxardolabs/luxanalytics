@@ -53,7 +53,7 @@ The API has two versions over the same data. `/api/v1` is the one the iOS SDK us
 - `GET /health/ready` - Readiness, the container healthcheck's route: 200 while the database answers `SELECT 1` within 1.5 s, else 503; the body reports the database (with pool counters) and Redis
 - `GET /metrics` - Prometheus scrape (process, GC and `db_pool_*` series)
 
-`/health`, `/health/ready` and `/metrics` are internal: the production nginx answers 404 for all three, so scrape and probe them from inside the network.
+`/health` is public. `/health/ready` and `/metrics` are internal: the production nginx answers 404 for both, so scrape and probe them from inside the network.
 
 ### Event Collection API
 
