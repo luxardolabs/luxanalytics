@@ -2,10 +2,10 @@
   "guard": "luxaudit",
   "guard_version": "0.24.0",
   "repo": "/repo",
-  "packages": 148,
+  "packages": 80,
   "source": "poetry.lock, package-lock.json",
   "summary": {
-    "PASS": 148,
+    "PASS": 0,
     "FAIL": 11,
     "XFAIL": 0
   },
@@ -17,6 +17,10 @@
   "deptry_drift": "",
   "by_public_version": [],
   "warnings": [],
+  "error": "poetry.lock: osv: requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='api.osv.dev', port=443): Read timed out. (read timeout=15)",
+  "errors": [
+    "poetry.lock: osv: requests.exceptions.ReadTimeout: HTTPSConnectionPool(host='api.osv.dev', port=443): Read timed out. (read timeout=15)"
+  ],
   "image": {
     "ref": "luxardolabs/luxanalytics:2026.12.0",
     "inert": false,
@@ -152,6 +156,6 @@
     "expired": [],
     "unjudged": []
   },
-  "commit": "6f31327a04bdad101d05b6c7641ed74b6c1703a6",
-  "generated_at": "2026-12-23T10:54:59Z"
+  "commit": "179a8f3f672807abebac56d378511fdeca677b9d",
+  "generated_at": "2026-12-23T17:47:45Z"
 }
