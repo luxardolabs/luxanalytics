@@ -1,6 +1,6 @@
 """The error answers of /api/v1, in the shapes its released clients (the iOS SDK) already receive, and
-the models its OpenAPI document gives them. Every other path is answered by the emitted handler: the
-one error model on /api/v2, a page or partial on the web routes."""
+the models its OpenAPI document gives them. /api/v2 is answered by the emitted handler, in the one
+error model; so are the web routes' 422 and 500 (a page or a partial)."""
 
 import json
 from typing import Any
@@ -14,17 +14,20 @@ from fastapi.exception_handlers import (
 )
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
+from starlette.datastructures import MutableHeaders
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.rate_limiter import AppRateLimitExceeded
 from app.utils.exception_handlers import (
+    ERROR_HEADERS,
     general_exception_handler,
     http_exception_handler,
     validation_exception_handler,
 )
 
-V1_PREFIX = "/api/v1/"
+V2_PREFIX = "/api/v2"
 
 
 class V1Detail(BaseModel):
@@ -45,15 +48,22 @@ V1_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _path(request: Request) -> str:
+def _below_root(scope: Scope) -> str:
     """The path below the app's root path."""
-    path = str(request.scope.get("path") or "")
-    return path.removeprefix(str(request.scope.get("root_path") or ""))
+    path = str(scope.get("path") or "")
+    return path.removeprefix(str(scope.get("root_path") or ""))
 
 
-def is_v1(request: Request) -> bool:
-    """A path of the first API version."""
-    return _path(request).startswith(V1_PREFIX)
+def _is_v2(scope: Scope) -> bool:
+    """A path of the second API version."""
+    path = _below_root(scope)
+    return path == V2_PREFIX or path.startswith(f"{V2_PREFIX}/")
+
+
+def _is_released_api(scope: Scope) -> bool:
+    """An `/api` path of any version but the second."""
+    path = _below_root(scope)
+    return (path == "/api" or path.startswith("/api/")) and not _is_v2(scope)
 
 
 async def refuse(
@@ -63,9 +73,9 @@ async def refuse(
     headers: dict[str, str] | None = None,
 ) -> Response:
     """A refusal answered from a middleware, where a raised HTTPException reaches no exception
-    handler. `/api/v2` gets the one error model; v1 and the web routes `{"error": message}`, with a
+    handler. `/api/v2` gets the one error model, every other path `{"error": message}` with a
     limit's wait beside it as `retry_after`."""
-    if _path(request).startswith("/api/") and not is_v1(request):
+    if _is_v2(request.scope):
         return await http_exception_handler(
             request,
             HTTPException(status_code=status_code, detail=message, headers=headers),
@@ -79,7 +89,7 @@ async def refuse(
 async def _http_error(request: Request, exc: Exception) -> Response:
     if not isinstance(exc, HTTPException):
         raise exc
-    if not is_v1(request):
+    if _is_v2(request.scope):
         return await http_exception_handler(request, exc)
     if isinstance(exc, AppRateLimitExceeded):
         return await refuse(
@@ -91,24 +101,70 @@ async def _http_error(request: Request, exc: Exception) -> Response:
 async def _validation_error(request: Request, exc: Exception) -> Response:
     if not isinstance(exc, RequestValidationError):
         raise exc
-    if not is_v1(request):
-        return await validation_exception_handler(request, exc)
-    return await fastapi_validation_handler(request, exc)
+    if _is_released_api(request.scope):
+        return await fastapi_validation_handler(request, exc)
+    return await validation_exception_handler(request, exc)
 
 
 async def _unexpected_error(request: Request, exc: Exception) -> Response:
-    """v1's 500 has no `errors` list; the emitted handler logs and answers both versions."""
+    """v1's 500 has no `errors` list and only the error answer's own headers; the emitted handler
+    logs both versions' and answers the rest."""
     response = await general_exception_handler(request, exc)
-    if not is_v1(request):
+    if not _is_released_api(request.scope):
         return response
     body = json.loads(bytes(response.body))
     del body["errors"]
-    headers = {k: v for k, v in response.headers.items() if k != "content-length"}
-    return JSONResponse(status_code=response.status_code, content=body, headers=headers)
+    return JSONResponse(
+        status_code=response.status_code, content=body, headers=ERROR_HEADERS
+    )
 
 
 def install_v1_errors(app: FastAPI) -> None:
-    """After install_error_handlers, whose handlers these hand every path but v1's to."""
+    """After install_error_handlers, whose handlers these hand /api/v2 to."""
     app.add_exception_handler(Exception, _unexpected_error)
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
+
+
+_PAST_THE_GUARDS = "luxanalytics.past_the_guards"
+
+
+class PastTheGuards:
+    """Just inside the Host and cross-site guards: marks a request they let through, so
+    PlainGuardRefusals can tell their refusal from an answer of the app's."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        scope[_PAST_THE_GUARDS] = True
+        await self.app(scope, receive, send)
+
+
+class PlainGuardRefusals:
+    """Outside the Host and cross-site guards: on /api/v1 their refusal is the plain text its
+    released clients receive, where the guards write the one error model on every API path."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not _is_released_api(scope):
+            await self.app(scope, receive, send)
+            return
+        start: Message = {}
+
+        async def plain(message: Message) -> None:
+            if scope.get(_PAST_THE_GUARDS):
+                await send(message)
+            elif message["type"] == "http.response.start":
+                start.update(message)  # sent with the body, whose length it states
+            else:
+                text = json.loads(message["body"])["message"].encode()
+                headers = MutableHeaders(raw=list(start["headers"]))
+                headers["content-type"] = "text/plain; charset=utf-8"
+                headers["content-length"] = str(len(text))
+                await send({**start, "headers": headers.raw})
+                await send({"type": "http.response.body", "body": text})
+
+        await self.app(scope, receive, plain)

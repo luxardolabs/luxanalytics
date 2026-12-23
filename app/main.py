@@ -43,7 +43,12 @@ from app.models import App, Device, Event  # noqa: F401
 from app.schemas.envelope_schema import ERROR_RESPONSES
 from app.schemas.event_schema import INGEST_BODY_COMPONENTS
 from app.utils.exception_handlers import install_error_handlers
-from app.utils.v1_errors import V1_ERROR_RESPONSES, install_v1_errors
+from app.utils.v1_errors import (
+    V1_ERROR_RESPONSES,
+    PastTheGuards,
+    PlainGuardRefusals,
+    install_v1_errors,
+)
 from app.web.routers import router as web_router
 from app.web.templates import error_templates
 
@@ -179,7 +184,8 @@ def create_application() -> FastAPI:
     app.include_router(api_v2_router, prefix="/api/v2")
 
     # Middleware. Starlette's add_middleware PREPENDS, so the LAST one added is the OUTERMOST.
-    # Effective order, outer -> inner: AllowedHosts, SameOrigin, SecurityHeaders, CORS, RateLimit,
+    # Effective order, outer -> inner: PlainGuardRefusals, AllowedHosts, SameOrigin, PastTheGuards,
+    # SecurityHeaders, CORS, RateLimit,
     # Logging, Session. Host validation and the cross-site refusal (login CSRF,
     # FLEET-AUTH-SESSION-STANDARD §5) run before anything else touches the request and answer with
     # their own strict headers; every layer inside them is covered by SecurityHeaders.
@@ -213,6 +219,7 @@ def create_application() -> FastAPI:
     # Outside CORS, the rate limit and logging, so their refusals and a preflight carry the page
     # policy; inside the two refusers below, which answer with a stricter policy of their own.
     app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(PastTheGuards)
     # The SDK ingest routes authenticate by HMAC or DSN, never by a cookie, so a cross-site POST
     # there carries no victim's session: a WebView client (CORS_ORIGINS) posts with its own Origin.
     app.add_middleware(
@@ -229,11 +236,13 @@ def create_application() -> FastAPI:
             app.url_path_for("system.health_ready"),
         ),
     )
+    # /api/v1 keeps the plain-text refusals of the two guards above.
+    app.add_middleware(PlainGuardRefusals)
 
     # The canonical exception handler renders its error page/partial through this instance.
     app.state.templates = error_templates
-    # Every error answer: the one error model on /api (v1 aside, below), an HTML partial or page on the web routes. On
-    # the app and on every sub-app mounted on it (after the mounts above).
+    # Every error answer: the one error model on /api/v2, an HTML partial or page on the web routes.
+    # On the app and on every sub-app mounted on it (after the mounts above).
     install_error_handlers(app, headers=apply_security_headers)
     # /api/v1 keeps the error bodies its released clients receive.
     install_v1_errors(app)
