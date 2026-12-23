@@ -6,7 +6,7 @@
   "source": "poetry.lock, package-lock.json",
   "summary": {
     "PASS": 148,
-    "FAIL": 11,
+    "FAIL": 0,
     "XFAIL": 0
   },
   "vulnerable": [],
@@ -18,14 +18,14 @@
   "by_public_version": [],
   "warnings": [],
   "image": {
-    "ref": "luxardolabs/luxanalytics:2026.12.0",
+    "ref": "luxardolabs/luxanalytics:2026.12.1",
     "inert": false,
     "inert_reason": "",
     "error": "",
     "not_released": [],
     "os": [
       {
-        "image": "luxardolabs/luxanalytics:2026.12.0",
+        "image": "luxardolabs/luxanalytics:2026.12.1",
         "declared": "luxardolabs/luxanalytics:{version}",
         "title": "luxanalytics",
         "family": "debian",
@@ -33,118 +33,7 @@
         "eosl": false
       }
     ],
-    "vulnerable": [
-      {
-        "package": "python",
-        "installed": "3.14.10",
-        "vuln_id": "CVE-2026-119170",
-        "severity": "HIGH",
-        "layer": "lang",
-        "path": "usr/local/lib/libpython3.14.so.1.0",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "3.14.11"
-      },
-      {
-        "package": "libc-bin",
-        "installed": "2.41-12+deb13u5",
-        "vuln_id": "CVE-2026-136270",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "2.41-12+deb13u6"
-      },
-      {
-        "package": "libc6",
-        "installed": "2.41-12+deb13u5",
-        "vuln_id": "CVE-2026-136270",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "2.41-12+deb13u6"
-      },
-      {
-        "package": "libssl3t64",
-        "installed": "3.5.9-1~deb13u1",
-        "vuln_id": "CVE-2026-107494",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "3.5.10-1~deb13u1"
-      },
-      {
-        "package": "libssl3t64",
-        "installed": "3.5.9-1~deb13u1",
-        "vuln_id": "CVE-2026-124709",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "3.5.10-1~deb13u1"
-      },
-      {
-        "package": "login.defs",
-        "installed": "1:4.17.4-2+deb13u1",
-        "vuln_id": "CVE-2026-150246",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "1:4.17.5-0+deb13u1"
-      },
-      {
-        "package": "openssl",
-        "installed": "3.5.9-1~deb13u1",
-        "vuln_id": "CVE-2026-107494",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "3.5.10-1~deb13u1"
-      },
-      {
-        "package": "openssl",
-        "installed": "3.5.9-1~deb13u1",
-        "vuln_id": "CVE-2026-124709",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "3.5.10-1~deb13u1"
-      },
-      {
-        "package": "openssl-provider-legacy",
-        "installed": "3.5.9-1~deb13u1",
-        "vuln_id": "CVE-2026-107494",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "3.5.10-1~deb13u1"
-      },
-      {
-        "package": "openssl-provider-legacy",
-        "installed": "3.5.9-1~deb13u1",
-        "vuln_id": "CVE-2026-124709",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "3.5.10-1~deb13u1"
-      },
-      {
-        "package": "passwd",
-        "installed": "1:4.17.4-2+deb13u1",
-        "vuln_id": "CVE-2026-150246",
-        "severity": "HIGH",
-        "layer": "os",
-        "path": "",
-        "image": "luxardolabs/luxanalytics:2026.12.0",
-        "fix": "1:4.17.5-0+deb13u1"
-      }
-    ],
+    "vulnerable": [],
     "deferred": []
   },
   "ignore_rows": {
@@ -152,6 +41,6 @@
     "expired": [],
     "unjudged": []
   },
-  "commit": "edf44d9b718cca95860ce852d0b234eba75f8c71",
-  "generated_at": "2026-12-23T18:44:38Z"
+  "commit": "3db31a04a03b83ee39ac3fc9c7ca87f2fad76619",
+  "generated_at": "2026-12-23T20:21:29Z"
 }
