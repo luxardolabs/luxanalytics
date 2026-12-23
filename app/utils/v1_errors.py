@@ -28,6 +28,7 @@ from app.utils.exception_handlers import (
 )
 
 V2_PREFIX = "/api/v2"
+CLIENT_CLOSED_REQUEST = 499
 
 
 class V1Detail(BaseModel):
@@ -49,9 +50,12 @@ V1_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
 
 
 def _below_root(scope: Scope) -> str:
-    """The path below the app's root path."""
+    """The path below the app's root path (a mount's own `root_path` also holds the mount's)."""
     path = str(scope.get("path") or "")
-    return path.removeprefix(str(scope.get("root_path") or ""))
+    root = scope.get("app_root_path", scope.get("root_path"))
+    if not root:
+        return path
+    return "/" + path.removeprefix(str(root)).lstrip("/")
 
 
 def _is_v2(scope: Scope) -> bool:
@@ -74,12 +78,14 @@ async def refuse(
 ) -> Response:
     """A refusal answered from a middleware, where a raised HTTPException reaches no exception
     handler. `/api/v2` gets the one error model, every other path `{"error": message}` with a
-    limit's wait beside it as `retry_after`."""
+    limit's wait beside it as `retry_after`, or no body when the client has gone."""
     if _is_v2(request.scope):
         return await http_exception_handler(
             request,
             HTTPException(status_code=status_code, detail=message, headers=headers),
         )
+    if status_code == CLIENT_CLOSED_REQUEST:
+        return Response(status_code=status_code)
     body: dict[str, object] = {"error": message}
     if headers and "Retry-After" in headers:
         body["retry_after"] = int(headers["Retry-After"])
@@ -155,10 +161,13 @@ class PlainGuardRefusals:
         start: Message = {}
 
         async def plain(message: Message) -> None:
-            if scope.get(_PAST_THE_GUARDS):
+            if message["type"] == "http.response.start":
+                kind = MutableHeaders(raw=list(message["headers"])).get("content-type")
+                if not scope.get(_PAST_THE_GUARDS) and kind == "application/json":
+                    start.update(message)  # sent with the body, whose length it states
+                    return
+            if not start:  # the app's own answer, or a guard's redirect
                 await send(message)
-            elif message["type"] == "http.response.start":
-                start.update(message)  # sent with the body, whose length it states
             else:
                 text = json.loads(message["body"])["message"].encode()
                 headers = MutableHeaders(raw=list(start["headers"]))

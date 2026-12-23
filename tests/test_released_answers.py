@@ -10,12 +10,14 @@ import time
 import zlib
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from sqlalchemy.exc import OperationalError
+from starlette.requests import Request
 
 from app.core.config import settings
 from app.main import create_application
 from app.models.app_model import App
+from app.utils.v1_errors import refuse
 from tests import fake_db_engine
 
 pytestmark = pytest.mark.db
@@ -124,6 +126,70 @@ async def test_not_ready_answers_as_released(
     )
     r = await client.get("/health/ready", headers={"Accept": accept})
     assert (r.status_code, r.json()) == (503, {"detail": "Database unavailable"})
+
+
+# --- the Host guard's www redirect, and paths below a mount ---
+
+
+async def _ask(host: str, method: str, path: str) -> Response:
+    """One request to an app that serves `www.shop.example`, as a server would answer it."""
+    transport = ASGITransport(app=create_application(), raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="https://localhost") as client:
+        return await client.request(
+            method, path, headers={"Host": host}, content=json.dumps(EVENT)
+        )
+
+
+@pytest.fixture
+def serves_www(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "ALLOWED_HOSTS", ["www.shop.example"])
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/api/v1/events/42"),
+        ("POST", "/api/v1/events/public"),
+        ("GET", "/api/v1/stats/overview"),
+        ("HEAD", "/api/v1/nope"),
+    ],
+)
+async def test_the_bare_domain_is_redirected_to_www_as_released(
+    serves_www: None, method: str, path: str
+) -> None:
+    """The Host guard answers `shop.example` with a 307 to the served `www.shop.example`, with an
+    empty body: 2026.12.0 sends it on every path."""
+    r = await _ask("shop.example", method, path)
+    assert (r.status_code, r.headers.get("location"), r.text) == (
+        307,
+        f"https://www.shop.example{path}",
+        "",
+    )
+
+
+@pytest.mark.parametrize("path", ["/api/v2/events/42", "/login", "/health"])
+async def test_control_the_bare_domain_is_redirected_elsewhere(
+    serves_www: None, path: str
+) -> None:
+    r = await _ask("shop.example", "GET", path)
+    assert (r.status_code, r.headers["location"]) == (
+        307,
+        f"https://www.shop.example{path}",
+    )
+
+
+async def test_control_a_refused_host_beside_it_is_plain_text(serves_www: None) -> None:
+    r = await _ask("evil.example", "POST", "/api/v1/events/42")
+    assert (r.status_code, r.text) == (400, "Invalid host header")
+
+
+@pytest.mark.parametrize("path", ["/static/x", "/static/api/v1/x", "/static/api/v2/x"])
+async def test_a_missing_static_file_answers_as_released(
+    client: AsyncClient, path: str
+) -> None:
+    """A mount moves the request's root path, so `/static/api/v2/x` reads as `/api/v2/x`."""
+    r = await client.get(path, headers={"Accept": "application/json"})
+    assert (r.status_code, r.json()) == (404, {"detail": "Not Found"})
 
 
 # --- v2 -----------------------------------------------------------------------------------------
@@ -235,3 +301,19 @@ async def test_v2_cross_site_exemption_is_ingest_only(
         assert r.status_code == 200
         r = await client.post(f"/api/{version}/stats/overview", headers=EVIL)
         assert r.status_code == 403
+
+
+async def test_a_refused_host_below_a_root_path_of_slash_answers_as_released() -> None:
+    transport = ASGITransport(app=create_application(), root_path="/")
+    async with AsyncClient(transport=transport, base_url="https://evil.example") as ac:
+        r = await ac.get("/api/v1/events/public")
+    assert (r.status_code, r.text) == (400, "Invalid host header")
+
+
+@pytest.mark.parametrize(("version", "empty"), [("v1", True), ("v2", False)])
+async def test_a_client_that_went_away_gets_the_versions_own_499(
+    version: str, empty: bool
+) -> None:
+    scope = {"type": "http", "path": f"/api/{version}/events/", "headers": []}
+    r = await refuse(Request({**scope, "app": create_application()}), 499, "gone")
+    assert (r.status_code, bytes(r.body) == b"") == (499, empty)
