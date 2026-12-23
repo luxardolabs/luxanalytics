@@ -67,10 +67,13 @@ async def test_one_ips_concurrent_http_burst_is_limited(limited: None) -> None:
 
 
 async def test_a_burst_wider_than_the_connection_pool_is_still_limited(
-    limited: None,
+    limited: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """More requests in flight than the pool has connections wait for one, rather than fail over
     to the in-memory window: that is a second, empty budget of the same size."""
+    # The pool is the subject, not how fast a busy machine opens its connections.
+    slow_connect = "?socket_connect_timeout=10&socket_timeout=10"
+    monkeypatch.setattr(settings, "REDIS_URL", f"{settings.REDIS_URL}{slow_connect}")
     limiter = rate_limiter.IPRateLimiter()
 
     results = await asyncio.gather(

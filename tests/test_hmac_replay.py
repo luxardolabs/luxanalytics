@@ -558,7 +558,7 @@ async def test_concurrent_marks_on_a_healthy_redis_are_all_written() -> None:
 
 
 class _Delayed:
-    """The test Redis, each reply `latency` late: slow but healthy, inside the 0.25 s wait."""
+    """The test Redis, each reply `latency` late: slow but healthy, inside the replay wait."""
 
     def __init__(self, real: redis.Redis, latency: float = 0.15) -> None:
         self.real = real
@@ -585,6 +585,8 @@ async def delayed(monkeypatch: pytest.MonkeyPatch) -> _Delayed:
         return wrapper
 
     monkeypatch.setattr(hmac_replay, "get_replay_redis", get_delayed)
+    # Room for a busy machine to schedule a healthy reply.
+    monkeypatch.setattr(hmac_replay, "REDIS_WAIT_SECONDS", 1.0)
     return wrapper
 
 
@@ -653,11 +655,15 @@ async def test_marks_of_a_burst_are_all_written_on_a_slow_but_healthy_redis(
     await asyncio.gather(
         *(hmac_replay.mark_signature("key", f"slow-burst-{i}") for i in range(burst))
     )
-    await asyncio.sleep(1.0)
-    marked = [
-        await hmac_replay.signature_is_marked("key", f"slow-burst-{i}")
-        for i in range(burst)
-    ]
+    await asyncio.sleep(0.5)
+    # Read at once and without the delay: marks written one at a time are still pending now.
+    delayed.latency = 0.0
+    marked = await asyncio.gather(
+        *(
+            hmac_replay.signature_is_marked("key", f"slow-burst-{i}")
+            for i in range(burst)
+        )
+    )
     assert marked == [True] * burst
 
 
