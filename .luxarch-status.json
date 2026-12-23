@@ -958,15 +958,15 @@
         },
         {
           "rule": "fw.no_template_logic",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.12.0",
-          "violations": 2,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Move the computation into the view service and pass the finished value to the template (the view assembles state; the template renders it). See --playbook template-logic.",
+          "fix": "",
           "example": ""
         },
         {
@@ -1322,15 +1322,15 @@
         },
         {
           "rule": "fw.no_passthrough_view_service",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.78.0",
-          "violations": 2,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "A view service is the WEB SEAM: shape inputs (form\u2192DTO), assemble template context, convert the core result to a response schema (e.g. `return PageResponse.model_validate(core_result)`). A method whose whole body is `return await core.same(*args, **kwargs)` \u2014 or the hand-named thread-through \u2014 does NO view work: router\u2192view\u2192core is satisfied only nominally while the presentation lives in core (a hollow green \u2014 the import contract stays green while the layering is inverted). Fix: do the conversion/assembly in the view; keep only business logic in core. If the operation needs no web shaping, the view still owns the response (render the HTMX fragment / build the DTO), it never just relays. See --doc ARCHITECTURE and --playbook view-seam.",
+          "fix": "",
           "example": ""
         },
         {
@@ -1894,15 +1894,15 @@
         },
         {
           "rule": "fw.rate_limit_enforced",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.231.0",
-          "violations": 1,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Make the limiter refuse: raise (e.g. slowapi's RateLimitExceeded mapped to a 429 with Retry-After) or return a 429 when the budget is spent. Or replace the hand-rolled limiter with the sanctioned one (--doc FLEET-RATE-LIMIT-STANDARD).",
+          "fix": "",
           "example": ""
         },
         {
@@ -2507,28 +2507,28 @@
         },
         {
           "rule": "fw.api_contract_envelope",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.379.0",
-          "violations": 0,
+          "violations": 5,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "",
+          "fix": "Answer every JSON route with the envelope: `luxarch --emit api-envelope > app/schemas/envelope_schema.py`, then `response_model=DataResponse[<Schema>]` (a page: `DataResponse[PaginatedResponse[<Item>]]`), the handler returning `DataResponse(data=...)`, never a response object (a status or header goes on the route or an injected `response: Response`). A subclass of the envelope adds nothing that changes its serialisation. Wrapping changes the body every consumer decodes, so for a version consumers already read, ship it as the next version (app/api/v<N+1>/) and retire the old one when they have moved. An OAuth 2.0 token endpoint and OpenID Connect UserInfo answer the protocol's own body instead: `luxarch --emit oauth2-token > app/schemas/oauth2_schema.py`, then `response_model=TokenResponse` / `response_model=UserInfoResponse` from it (--playbook api-contract, \"Protocol endpoints\").",
           "example": ""
         },
         {
           "rule": "fw.api_contract_errors",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.379.0",
-          "violations": 0,
+          "violations": 2,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "",
+          "fix": "Shape every error with the emitted handler: `luxarch --emit exception-handler` (v7 or later, `--update <its path>` renews it), then in the module that builds the app, `app = FastAPI(..., responses=ERROR_RESPONSES)` (`ERROR_RESPONSES` from the api-envelope asset) and `install_error_handlers(app)` right after it. Remove every other exception handler (`add_exception_handler`, `@app.exception_handler`, `exception_handlers=`, a write to an app's `exception_handlers`) and every JSON answer a middleware builds: a domain error is raised as `HTTPException(status_code=..., detail=\"<message>\")` at the router, and the handler answers it, slowapi's 429 and a request's 422 with the one error model. An app that also serves web pages moves its own web answers (a branded 403/404 page, the sign-in redirect on a 401, an HTMX rate-limit toast) into the handler's `EDIT THIS` region `web_error(request, exc, status)` (v8 or later), which answers every HTTP error and 429 off the `/api` paths. An app that counts its errors does it in the region `on_error(request, exc, status, route)` (v12 or later), which the handler calls for every answer it builds, the `/api` ones included.",
           "example": ""
         },
         {
@@ -2585,15 +2585,15 @@
         },
         {
           "rule": "obs.method_span",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.10.0",
-          "violations": 2,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Wrap the body in create_service_span(\"<ClassName>\", \"<operation>\", ...), or decorate it with a repo decorator whose definition opens create_service_span (recognised automatically). Private methods that await are real steps \u2014 trace them too.",
+          "fix": "",
           "example": ""
         },
         {
@@ -2754,8 +2754,8 @@
         }
       ],
       "summary": {
-        "PASS": 170,
-        "FAIL": 4,
+        "PASS": 172,
+        "FAIL": 2,
         "XFAIL": 0,
         "XPASS": 0,
         "INERT": 37
@@ -3958,12 +3958,12 @@
     }
   },
   "summary": {
-    "PASS": 251,
-    "FAIL": 7,
+    "PASS": 253,
+    "FAIL": 5,
     "XFAIL": 0,
     "XPASS": 0,
     "INERT": 44
   },
-  "commit": "1ac13809cbe69c78575d53fae3e0817e6ff6c43d",
-  "generated_at": "2026-12-23T09:37:38Z"
+  "commit": "2ffa6299dafa61baf044cc961f03348602f0e674",
+  "generated_at": "2026-12-23T10:20:52Z"
 }

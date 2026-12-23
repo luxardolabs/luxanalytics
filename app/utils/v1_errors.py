@@ -2,6 +2,7 @@
 the models its OpenAPI document gives them. Every other path is answered by the emitted handler: the
 one error model on /api/v2, a page or partial on the web routes."""
 
+import json
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -18,6 +19,7 @@ from starlette.responses import JSONResponse, Response
 
 from app.core.rate_limiter import AppRateLimitExceeded
 from app.utils.exception_handlers import (
+    general_exception_handler,
     http_exception_handler,
     validation_exception_handler,
 )
@@ -94,7 +96,19 @@ async def _validation_error(request: Request, exc: Exception) -> Response:
     return await fastapi_validation_handler(request, exc)
 
 
+async def _unexpected_error(request: Request, exc: Exception) -> Response:
+    """v1's 500 has no `errors` list; the emitted handler logs and answers both versions."""
+    response = await general_exception_handler(request, exc)
+    if not is_v1(request):
+        return response
+    body = json.loads(bytes(response.body))
+    del body["errors"]
+    headers = {k: v for k, v in response.headers.items() if k != "content-length"}
+    return JSONResponse(status_code=response.status_code, content=body, headers=headers)
+
+
 def install_v1_errors(app: FastAPI) -> None:
     """After install_error_handlers, whose handlers these hand every path but v1's to."""
+    app.add_exception_handler(Exception, _unexpected_error)
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)

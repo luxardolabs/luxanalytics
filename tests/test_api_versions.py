@@ -2,15 +2,18 @@
 SDK) receive, /api/v2 the envelope and the one error model, over the same events."""
 
 import base64
+import hashlib
+import hmac
 import json
 import time
 from typing import Any
 
 import pytest
-from httpx import AsyncClient
+from httpx import ASGITransport, AsyncClient
 
 from app.core import rate_limiter
 from app.core.config import settings
+from app.main import create_application
 from app.models.app_model import App
 
 pytestmark = pytest.mark.db
@@ -184,3 +187,50 @@ async def test_the_stats_overview_in_each_version(
     v2 = (await dashboard_client.get("/api/v2/stats/overview")).json()
     assert set(v1) == {"total_events", "unique_users", "top_events", "hours"}
     assert v2 == {"data": v1}
+
+
+async def test_a_signed_event_in_each_version(
+    client: AsyncClient,
+) -> None:
+    """The HMAC route takes the same signed request in both versions."""
+    key_id, secret = "test_app", "test-only-hmac-secret"
+    body = json.dumps(EVENT).encode()
+    timestamp = str(int(time.time()))
+    signature = hmac.new(
+        secret.encode(), body + timestamp.encode(), hashlib.sha256
+    ).hexdigest()
+    headers = {
+        "X-Key-ID": key_id,
+        "X-Timestamp": timestamp,
+        "X-HMAC-Signature": signature,
+    }
+
+    v1 = await client.post("/api/v1/events/", content=body, headers=headers)
+    v2 = await client.post("/api/v2/events/", content=body, headers=headers)
+
+    assert (v1.status_code, v2.status_code) == (200, 200)
+    assert v1.json()["events_received"] == 1
+    assert set(v2.json()) == {"data"}
+    assert v2.json()["data"]["status"] == "success"
+
+
+async def test_an_unexpected_error_in_each_version(
+    sample_app: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(*_: object) -> None:
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr(
+        "app.services.core.event_core_service.enforce_ingest_limits", fail
+    )
+    transport = ASGITransport(app=create_application(), raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="https://localhost") as client:
+        v1 = await _post(client, "v1", sample_app, EVENT)
+        v2 = await _post(client, "v2", sample_app, EVENT)
+    released = {
+        "error": "INTERNAL_ERROR",
+        "message": "An unexpected error occurred",
+        "request_id": None,
+    }
+    assert v1 == (500, released)
+    assert v2 == (500, {**released, "errors": []})
