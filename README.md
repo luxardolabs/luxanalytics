@@ -205,6 +205,8 @@ make release && make release-public && make prod-deploy   # or: make prod-releas
 make prod-health / prod-ps / prod-logs / prod-version
 ```
 
+If `make prod-deploy` ends with `DEPLOY NOT LIVE … 502` while every container is healthy, run `make prod-nginx`: nginx resolves the app's name only when it loads its config, so it can still hold the address of the container the deploy replaced.
+
 **Rolling back.** To a release on the prod-deploy block that knows the database's revision: `make prod-deploy VERSION=<older> PROD_MIGRATE=`. To a release that does not know it, the schema goes down first, because that release cannot start on a revision it lacks (up to 2026.11.1 the app ran `alembic upgrade head` itself at start and exited on any failure). Back to 2026.11.1, from this release (migration 013):
 
 1. `make prod-backup`.
