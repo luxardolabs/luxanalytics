@@ -1,4 +1,0 @@
-- API clients: `/api/v1` is unchanged. `/api/v2` is new: the same routes, each success as `{"data": …}` and each error as `{"error", "message", "errors", "request_id"}`.
-- Self-hosters: the backup service runs `postgres:16-alpine` with `scripts/backup.sh` from the checkout; `luxanalytics-backup` is not used. 2026.12.0's backup profile names that image, which is not published.
-- Log searches: "Malformed authorization header" and "Redis close failed during shutdown" carry `error_type` in place of `error`.
-- The deploy sends `scripts/backup.sh` beside `compose.yml` (`PROD_FILES`) and runs the backup service on `postgres:16-alpine`; no GHCR package beyond the app's is needed.
