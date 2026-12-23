@@ -2522,7 +2522,7 @@
           "rule": "fw.api_contract_errors",
           "status": "FAIL",
           "since": "0.379.0",
-          "violations": 2,
+          "violations": 3,
           "crashed": false,
           "deferred": false,
           "inert": false,
@@ -3964,6 +3964,6 @@
     "XPASS": 0,
     "INERT": 44
   },
-  "commit": "2ffa6299dafa61baf044cc961f03348602f0e674",
-  "generated_at": "2026-12-23T10:20:52Z"
+  "commit": "6f31327a04bdad101d05b6c7641ed74b6c1703a6",
+  "generated_at": "2026-12-23T10:54:59Z"
 }
