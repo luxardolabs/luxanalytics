@@ -1,4 +1,4 @@
-# luxarch:same-origin asset v8 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit same-origin`.
+# luxarch:same-origin asset v11 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit same-origin`.
 """The app refuses a cross-site POST: the one cross-site guard (FLEET-AUTH-SESSION-STANDARD §5).
 
 Emitted by ``luxarch --emit same-origin``. Drop it in at ``app/core/same_origin.py``; it is enforced
@@ -40,8 +40,9 @@ scope's is used). An unsafe-method request (POST, PUT, PATCH, DELETE) is refused
 * ``Origin`` is ``null``, is not a serialized origin, names a host the app does not serve
   (``*.example.com`` admits that domain's subdomains), or is ``http://`` while the request itself
   arrived over https; every value of a repeated header is judged; or
-* there is no ``Origin`` and ``Sec-Fetch-Site`` does not say ``same-origin`` (or ``none``, the user
-  typed it), and ``Referer`` is not this site by the same test.
+* there is no ``Origin``, ``Sec-Fetch-Site`` does not say ``same-origin`` (or ``none``, the user
+  typed it), and a ``Referer`` is present and is not this site by the same test (a request with none
+  of the three passes: see the last paragraph).
 
 v2: a site is a scheme and a host. v1 compared the host only, so ``Origin: http://<this host>`` passed
 on an https app: a network attacker serving plain http to a browser that sends no ``Sec-Fetch-Site``
@@ -91,6 +92,16 @@ middleware, so its refusal never passes through that one (v5). A refused websock
 the same 403 where the server supports the ASGI denial-response extension, and is otherwise closed
 with 1008 before it is accepted (the server then answers a bare 403).
 
+On the JSON API, the refusal is the API's own error body (v9). ``api-envelope`` publishes
+``ErrorResponse`` for every 4XX on every route, so on an ``/api`` path (``/api`` or below ``/api/``,
+under the proxy's root path: the exception handler's own test) the 403 is ``application/json``
+``{"error": "FORBIDDEN", "message": "Cross-site request refused", "errors": [], "request_id": ...}``,
+with the same headers. ``request_id`` is the request's id as the exception handler reads it (v10):
+``request.state.request_id``, set by a request-id middleware that runs outside this one, kept only when
+it is 1-64 characters of ``A-Za-z0-9._:-`` (``"(unrecognised request id)"`` otherwise), and ``null``
+when no middleware outside set one. Nothing else on the request's state is read. Every other path,
+and every handshake, keeps the plain-text refusal.
+
 A request with neither header (a webhook, a server-to-server call, a CLI) is not a browser carrying a
 victim's cookies and passes. An endpoint that a third party must POST to from its own page (an OAuth
 provider's ``response_mode=form_post`` callback) is listed in ``cross_site_paths``; such a route has
@@ -107,7 +118,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from urllib.parse import urlsplit
 
-from starlette.responses import PlainTextResponse
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 _UNSAFE = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -134,6 +145,7 @@ REFUSAL_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
 }
+_REFUSED = "Cross-site request refused"
 # A serialized origin, as a browser sends it: scheme, host, optional port, nothing else
 _ORIGIN = re.compile(
     r"^(https?)://([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::([1-9][0-9]{0,4}))?$",
@@ -313,6 +325,38 @@ def is_cross_site(
     )
 
 
+def _is_api(scope: Scope) -> bool:
+    """An `/api` path, or one under `/api/`, below the proxy's root path: the exception handler's
+    own test. `/apiary` is not one, and a sub-app mounted at `/api` is."""
+    path = str(scope.get("path") or "")
+    base = scope.get("app_root_path")
+    root = str(scope.get("root_path") or "") if base is None else str(base)
+    # The ASGI path holds the app's root path, which ends where a path segment does: "/ap" is no part
+    # of "/api", and one written "/" or "/stos/" leaves the path below it its leading slash.
+    below = root.rstrip("/")
+    if path == below or path.startswith(below + "/"):
+        path = path[len(below) :]
+    if root.endswith("/"):
+        path = "/" + path.lstrip("/")
+    return path == "/api" or path.startswith("/api/")
+
+
+# The exception handler's own test of a request id: one it cannot vouch for is named, never echoed
+_REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+_UNTRUSTED_ID = "(unrecognised request id)"
+
+
+def _request_id(scope: Scope) -> str | None:
+    """The request's id as the exception handler reads it: `request.state.request_id`, which
+    Starlette keeps in the scope's `state`."""
+    state = scope.get("state")
+    value = state.get("request_id") if isinstance(state, dict) else None
+    if value is None:
+        return None
+    text = str(value)
+    return text if _REQUEST_ID.fullmatch(text) else _UNTRUSTED_ID
+
+
 _OWN_PORTS_REFUSED = (
     "own_ports takes the port numbers the site is publicly served on, as a list of ints "
     "(not None, not empty, not a string)"
@@ -410,7 +454,7 @@ class SameOriginMiddleware:
                     await send(
                         {
                             "type": "websocket.http.response.body",
-                            "body": b"Cross-site request refused",
+                            "body": _REFUSED.encode(),
                         }
                     )
                     return
@@ -424,9 +468,23 @@ class SameOriginMiddleware:
             and not self._exempt(scope["path"])
             and self._cross_site(scope)
         ):
-            response = PlainTextResponse(
-                "Cross-site request refused", status_code=403, headers=REFUSAL_HEADERS
-            )
+            # on the JSON API, the API's one error body (`ErrorResponse` in the api-envelope asset)
+            response: Response
+            if _is_api(scope):
+                response = JSONResponse(
+                    {
+                        "error": "FORBIDDEN",
+                        "message": _REFUSED,
+                        "errors": [],
+                        "request_id": _request_id(scope),
+                    },
+                    status_code=403,
+                    headers=REFUSAL_HEADERS,
+                )
+            else:
+                response = PlainTextResponse(
+                    _REFUSED, status_code=403, headers=REFUSAL_HEADERS
+                )
             await response(scope, receive, send)
             return
         await self.app(scope, receive, send)

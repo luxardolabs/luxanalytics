@@ -1,4 +1,4 @@
-# luxarch:telemetry asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit telemetry`.
+# luxarch:telemetry asset v7 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit telemetry`.
 """The fleet's ONE tracing setup: an OpenTelemetry provider configured from the standard `OTEL_*`
 environment, the span helpers the `obs.*` rules name, redaction at the exporter, and trace ids on log
 lines.
@@ -74,11 +74,20 @@ exported with the span's route template in place of its path (`/auth/magic/S3CR3
 from the plain ASGI middleware is named from its method, its own route and the middleware's suffix alone:
 `GET /auth/magic/{token}`, `GET` with no route, and `GET http send` on a child, which holds no route. Any other
 span keeps the name it was given, with its raw path replaced: FastAPIInstrumentor names its spans from the route
-already, and a span an app names after a host (`evil.example /x`) keeps that first word.
+already, and a span an app names after a host (`evil.example /x`) keeps that first word. The method in a
+request span's name is what the client wrote, and under `OTEL_PYTHON_INSTRUMENTATION_HTTP_CAPTURE_ALL_METHODS`
+the instrumentation keeps any method a client sends: a request span from the ASGI middleware, FastAPIInstrumentor
+or StarletteInstrumentor, and its children, keeps a first word that is a standard method (GET HEAD POST PUT
+PATCH DELETE OPTIONS TRACE CONNECT) or a route, and is named `HTTP` otherwise (v7).
 The route is the instrumentation's: FastAPIInstrumentor on FastAPI before 0.137.2 reports a `Host`
 route's raw path as its route, so that path is exported as written. Query values are always dropped, keys kept
 (`?page=REDACTED&token=REDACTED`), and a key is caller-chosen text, so one that is not a short plain name is
 dropped too (`qkey.plain` is a plain name, whatever it holds); user:password and fragments are never exported.
+A path attribute (`url.path`, `http.target`) is templated whole and keeps no query (v7): an ASGI server's path
+is percent-decoded, so a `?` in it may be one the client encoded (`/x%3Fname=1`): what follows it is path
+text, never query keys. A server span's URL keeps the keys of its `url.query` alone, the query string as the
+client sent it; the instrumentation rebuilds the URL from the decoded path and query, so its own `?` and `&`
+may be the client's, and with no `url.query` (the old semantic conventions) the URL keeps no query.
 On a server span the host is the caller's `Host` header, and an instrumentor records it on a request a
 trusted-host check refused, so the host and port attributes and the URL's host are replaced, on the span and its
 events and links; the service's name is on the resource. A client span keeps its host, which the app chose,
@@ -94,7 +103,8 @@ attributes, which `obs.entity_id_forwarded` already requires. A value that canno
 whole, and never costs the batch its other spans.
 
 Free text (an exception's message and stack trace, the status description, a captured header, and the
-caller's `http.user_agent` / `user_agent.original`, `http.request.method_original`, and `client.address` /
+caller's `http.user_agent` / `user_agent.original`, `http.request.method_original` (and `http.method` /
+`http.request.method` under `OTEL_PYTHON_INSTRUMENTATION_HTTP_CAPTURE_ALL_METHODS`), and `client.address` /
 `net.peer.ip` behind a proxy-headers server) is exported as written, exactly as the logging module writes it: pass `configure_tracing(redact=scrub)`,
 the same `Redactor` `configure_logging(redact=)` takes, and one scrubber serves logs and traces. It sees
 span attributes, event attributes and the status description; a redactor that raises fails closed (the
@@ -260,6 +270,14 @@ _HOST_KEYS = frozenset(
 )
 # The instrumentation that names a span after the raw request, when it runs as plain middleware
 _ASGI_SCOPE = "opentelemetry.instrumentation.asgi"
+# The instrumentations that name a request span `<method> <route>` (`<route>` for a websocket) and its
+# children `<that name> http send`: every word is the app's route but the method, which the client wrote
+_ROUTE_NAMED_SCOPES = frozenset(
+    {
+        "opentelemetry.instrumentation.fastapi",
+        "opentelemetry.instrumentation.starlette",
+    }
+)
 _HTTP_METHODS = frozenset(
     {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT"}
 )
@@ -922,9 +940,12 @@ def _template_path(path: str, route: str | None) -> str:
     return path if path in ("", "/") else f"/{_REDACTED}"
 
 
-def _template_url(url: str, route: str | None, hide_host: bool = False) -> str:
+def _template_url(
+    url: str, route: str | None, hide_host: bool = False, query: str | None = None
+) -> str:
     """`url` as scheme, host, port, the route template and the query's keys: nothing a caller wrote.
-    `hide_host`: the host is the caller's too."""
+    `hide_host`: the host is the caller's too. `query`: the keys come from this query string instead
+    of the URL's (a server span's: its URL is rebuilt from the percent-decoded path and query)."""
     parts = urlsplit(url)
     host = _REDACTED if hide_host else parts.hostname or ""
     if ":" in host:
@@ -932,8 +953,8 @@ def _template_url(url: str, route: str | None, hide_host: bool = False) -> str:
     port = None if hide_host else parts.port
     netloc = f"{host}:{port}" if port is not None else host
     path = _template_path(parts.path, route)
-    query = _keys_only(parts.query)
-    return urlunsplit((parts.scheme, netloc, path, query, ""))
+    keys = _keys_only(parts.query if query is None else query)
+    return urlunsplit((parts.scheme, netloc, path, keys, ""))
 
 
 def _templated(
@@ -941,7 +962,10 @@ def _templated(
     route: str | None,
     hide_host: bool = False,
     hidden: frozenset[str] = _HOST_KEYS,
+    query: str | None = None,
 ) -> dict[str, Any]:
+    """`attributes` with templates for values. `query`: a server span's own query string, the one
+    source of its URL's query keys."""
     out = dict(attributes)
     out.pop(_USER_HOST, None)
     for key, value in out.items():
@@ -952,11 +976,10 @@ def _templated(
             continue
         try:
             if key in _URL_KEYS:
-                out[key] = _template_url(value, route, hide_host)
+                out[key] = _template_url(value, route, hide_host, query)
             elif key in _PATH_KEYS:
-                path, question, query = value.partition("?")
-                templated = _template_path(path, route)
-                out[key] = f"{templated}?{_keys_only(query)}" if question else templated
+                # whole: a `?` in a decoded path may be one the client encoded
+                out[key] = _template_path(value, route)
             elif key in _QUERY_KEYS:
                 out[key] = _keys_only(value)
         except ValueError:
@@ -1105,7 +1128,7 @@ def _raw_paths(attributes: Mapping[str, Any]) -> set[str]:
             if key in _URL_KEYS:
                 paths.add(urlsplit(value).path)
             elif key in _PATH_KEYS:
-                paths.add(value.partition("?")[0])
+                paths.update((value, value.partition("?")[0]))
         except ValueError:
             continue
     return {p for p in paths if p not in ("", "/")}
@@ -1128,6 +1151,15 @@ def _asgi_name(name: str, route: str | None) -> str:
     suffix = _ASGI_SUFFIX.search(name)
     parts = [method, route, suffix.group(1) if suffix else None]
     return " ".join(p for p in parts if p)
+
+
+def _method_word(name: str) -> str:
+    """A request span's name with its first word kept when it is a standard method or a route (a
+    websocket span's), and `HTTP` otherwise: the method is what the client wrote."""
+    first, space, rest = name.partition(" ")
+    if first in _HTTP_METHODS or first.startswith("/"):
+        return name
+    return f"HTTP{space}{rest}"
 
 
 def _hosts_of(attributes: Mapping[str, Any], hidden: frozenset[str]) -> set[str]:
@@ -1209,9 +1241,17 @@ def _redacted_span(
     hidden = _HOST_KEYS | _PEER_KEYS if user_host else _HOST_KEYS
     hosts = _hosts_of(raw, hidden) if user_host else set()
 
+    # a server span's URL takes its query keys from the query string the client sent, or none
+    own_query = raw.get("url.query")
+    query = (
+        (own_query if isinstance(own_query, str) else "")
+        if span.kind is SpanKind.SERVER
+        else None
+    )
+
     def tpl(attributes: Mapping[str, Any], at_route: str | None) -> dict[str, Any]:
         return _host_text_withheld(
-            _templated(attributes, at_route, hide_host, hidden), hosts
+            _templated(attributes, at_route, hide_host, hidden, query), hosts
         )
 
     scope = span.instrumentation_scope
@@ -1221,6 +1261,8 @@ def _redacted_span(
         name = _templated_name(span.name, raw, route)
         if hide_host and not (route and route in name):
             name = _without_host(name, raw, hidden)
+        if _route_named_request(span):
+            name = _method_word(name)
     status = span.status
     description = status.description
     # a user-chosen host is in the text of an error about the call (`... for url 'https://<host>/'`)
@@ -1267,11 +1309,26 @@ def _redacted_span(
     )
 
 
+def _route_named_request(span: ReadableSpan) -> bool:
+    """A request span, or one of its children, from an instrumentation that names it `<method>
+    <route>`: not its other spans (FastAPIInstrumentor's `BackgroundTask <function>`)."""
+    scope = span.instrumentation_scope
+    return (
+        scope is not None
+        and scope.name in _ROUTE_NAMED_SCOPES
+        and (span.kind is SpanKind.SERVER or _ASGI_SUFFIX.search(span.name) is not None)
+    )
+
+
 def _span_withheld(span: ReadableSpan, reason: str) -> ReadableSpan:
-    """`span` with nothing it carried: the first word of its name (an HTTP method, a service span's
-    name), its timing, kind, status code and the reason."""
+    """`span` with nothing it carried: the first word of its name (an HTTP method, `HTTP` for a
+    method the client wrote, a service span's name), its timing, kind, status code and the reason."""
+    first = span.name.partition(" ")[0]
+    scope = span.instrumentation_scope
+    if (scope is not None and scope.name == _ASGI_SCOPE) or _route_named_request(span):
+        first = first if first in _HTTP_METHODS else "HTTP"
     return ReadableSpan(
-        name=span.name.partition(" ")[0],
+        name=first,
         context=span.context,
         parent=span.parent,
         resource=span.resource,

@@ -233,7 +233,7 @@ async def test_a_flooding_device_is_refused_without_costing_the_others(
 
     assert flood == [200] * LIMIT + [429]
     assert refused.status_code == 429
-    assert refused.json()["error"] == "Device rate limit exceeded"
+    assert refused.json()["message"] == "Device rate limit exceeded"
     assert refused.headers["X-RateLimit-Limit"] == str(LIMIT)
     assert (other_dsn, other_signed) == (200, 200)
 
@@ -380,7 +380,9 @@ async def test_every_rate_limit_answers_the_same_429(
         ip_429 = await ac.get("/login", headers={"X-Forwarded-For": "198.51.100.250"})
 
     assert (app_429.status_code, ip_429.status_code) == (429, 429)
-    assert set(app_429.json()) == set(ip_429.json()) == {"error", "retry_after"}
+    assert app_429.json()["error"] == "TOO_MANY_REQUESTS"
+    assert app_429.json()["message"] == "App rate limit exceeded"
+    assert ip_429.json() == {"detail": "Rate limit exceeded"}  # a web path
     for r in (app_429, ip_429):
         assert r.headers["Retry-After"]
         assert r.headers["X-RateLimit-Limit"] == str(LIMIT)
@@ -591,7 +593,7 @@ async def test_a_repeated_event_id_in_a_batch_is_counted_once(
         )
 
     assert r.status_code == 200, r.text
-    assert r.json()["duplicates"] == 4
+    assert r.json()["data"]["duplicates"] == 4
 
 
 @pytest.mark.parametrize(

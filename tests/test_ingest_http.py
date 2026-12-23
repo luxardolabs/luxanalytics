@@ -31,7 +31,7 @@ async def test_a_valid_event_is_accepted(
         f"/api/v1/events/{PROJECT}", json=EVENT, headers=_dsn_auth()
     )
     assert response.status_code == 200
-    assert response.json()["events_received"] == 1
+    assert response.json()["data"]["events_received"] == 1
 
 
 @pytest.mark.db
@@ -42,7 +42,7 @@ async def test_a_batch_is_accepted(client: AsyncClient, sample_app: object) -> N
         headers=_dsn_auth(),
     )
     assert response.status_code == 200
-    assert response.json()["events_received"] == 2
+    assert response.json()["data"]["events_received"] == 2
 
 
 @pytest.mark.db

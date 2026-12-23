@@ -1,17 +1,24 @@
-# luxarch:db-wait asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit db-wait`.
+# luxarch:db-wait asset v3 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit db-wait`.
 """How the app waits on its database: once at startup, and on every readiness probe.
 
 Emitted by ``luxarch --emit db-wait``. Drop it in at ``app/db/db_wait.py``; the standard
 is ``luxarch --doc FLEET-BUILD-DEPLOY-STANDARD`` "The app waits for its database",
 enforced by ``fw.lifespan_waits_for_database``. Edit only the EDIT THIS settings below.
 
+Both ping through the app's session factory (``async_session_maker``, the one ``get_db`` opens
+its sessions from), never a connection of their own: a ping is a session's connection, so it runs
+wherever the app's sessions run, the test-db-bound plugin's rolled-back test transaction included.
+Pass a factory bound to the app's engine: one the app binds on first use is passed as its
+accessor's call (``database_ready(get_session_maker())``).
+
 Startup: the first statement of the lifespan (only logging before it), before anything else runs.
 
+    from app.db.database import async_session_maker
     from app.db.db_wait import wait_for_database
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        await wait_for_database(engine)
+        await wait_for_database(async_session_maker)
         ...  # migrations, seeds, caches: the database answers by now
         yield
 
@@ -21,13 +28,22 @@ Readiness: the route the container's healthcheck probes.
 
     @router.get("/ready", name="health.ready")
     async def readiness() -> HealthStatus:
-        ready = await database_ready(engine)
+        ready = await database_ready(async_session_maker)
         if not ready.ok:
             logger.warning("readiness: %s", ready.reason)
             raise HTTPException(status_code=503, detail=ready.detail)
         return HealthStatus(status="ok", commit=settings.build_commit)
 
 What each part is for:
+
+- **The session factory, not the engine** (v2). v1 pinged through ``engine.connect()``: a connection
+  no session holds. Under the test-db-bound plugin every connection but the test's own is refused
+  and fails the run, so a suite that requested the readiness route failed whole. A session's
+  connection is the one the app's own code uses, in production and in the test's transaction.
+  Each ping is a session in a transaction of its own (``session.begin()``), so a factory built
+  with ``autobegin=False`` pings too. An engine (v1's call) still works, through a session factory
+  db-wait builds over it, but the rules red it: under test-db-bound its session is not the test's.
+  A factory bound to no engine yet is a readiness ``error`` and a failed start, each naming the fix.
 
 - **One deadline, every try bounded at ``min(per_try, remaining)``.** A database that
   accepts and never answers fails the start at the deadline instead of hanging it
@@ -40,6 +56,10 @@ What each part is for:
   ``asyncio.wait_for`` wait for that cancellation, so the start failed up to 2 s past
   its deadline and a stalled readiness ping took 30 s against a 2 s probe. Here the
   wait returns at the bound, and the abandoned task finishes its close on its own.
+- **Every try's and ping's outcome is read when it ends** (v3), whatever its caller is doing then.
+  A request cancelled in the one loop turn between its ping failing and its resuming (a probe client
+  that went away, a lifespan cancelled at shutdown) still leaves the error read, so asyncio logs no
+  ``Task exception was never retrieved`` when the next probe replaces the ping.
 - **What is retried:** a refused or reset connection, a DNS failure and a timeout
   (``OSError``), a connection failure with no SQLSTATE, and the server's
   ``57P01``/``57P02``/``57P03`` (shutting down, crashed, starting up), ``53300`` (too
@@ -68,11 +88,11 @@ import asyncio
 import logging
 from collections.abc import Coroutine
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from sqlalchemy import literal, select
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, async_sessionmaker
 from sqlalchemy.pool import QueuePool
 
 logger = logging.getLogger(__name__)
@@ -128,12 +148,19 @@ def _forget(task: asyncio.Task[None]) -> None:
         task.exception()  # retrieved, so asyncio never logs it as unretrieved
 
 
+def _start(coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+    """Run ``coro`` as a task whose outcome is read when it ends, so a caller cancelled
+    before it reads the outcome leaves no exception unretrieved."""
+    task: asyncio.Task[None] = asyncio.ensure_future(coro)
+    task.add_done_callback(_forget)
+    return task
+
+
 def _abandon(task: asyncio.Task[None]) -> None:
     """Cancel the task and stop waiting for it: its cancellation (a shielded close)
-    finishes in the background."""
+    finishes in the background, held in ``_ABANDONED`` until it does."""
     task.cancel()
     _ABANDONED.add(task)
-    task.add_done_callback(_forget)
 
 
 async def _bounded(
@@ -141,7 +168,7 @@ async def _bounded(
 ) -> tuple[asyncio.Task[None], bool]:
     """Run ``coro`` as a task for at most ``seconds``. Returns the task and whether it
     finished; one that did not is cancelled and abandoned, never awaited."""
-    task: asyncio.Task[None] = asyncio.ensure_future(coro)
+    task = _start(coro)
     try:
         await asyncio.wait({task}, timeout=max(seconds, 0.0))
     finally:
@@ -195,15 +222,48 @@ def _describe(exc: BaseException, engine: AsyncEngine) -> str:
     return f"{text}: {first[:_MESSAGE_CHARS]}" if first else text
 
 
-async def _ping(engine: AsyncEngine, phase: list[str] | None = None) -> None:
-    async with engine.connect() as conn:
+# The factory db-wait builds over an engine it is handed (v1's call): one per engine, so its pings
+# are shared as a factory's are.
+_ENGINE_FACTORIES: dict[int, async_sessionmaker[Any]] = {}
+
+Target = async_sessionmaker[Any] | AsyncEngine
+
+
+def _resolve(target: Target) -> tuple[async_sessionmaker[Any], AsyncEngine] | str:
+    """The session factory to ping through and the engine behind it, or why there is none: a
+    factory bound to no engine yet (bound on first use, or unbound again by a shutdown). An
+    engine (v1's call) gets a session factory of its own over it."""
+    if isinstance(target, AsyncEngine):
+        made = _ENGINE_FACTORIES.get(id(target))
+        if made is None or made.kw.get("bind") is not target:
+            made = _ENGINE_FACTORIES[id(target)] = async_sessionmaker(target)
+        return made, target
+    kw = getattr(target, "kw", None)
+    bind = kw.get("bind") if isinstance(kw, dict) else None
+    if isinstance(bind, AsyncConnection):
+        return target, bind.engine
+    if bind is not None and hasattr(bind, "sync_engine"):
+        return target, cast("AsyncEngine", bind)
+    return (
+        f"the session factory handed to db-wait ({type(target).__name__}) is bound to no "
+        "engine: pass the app's bound factory, or call the accessor that binds it at the call "
+        "(`database_ready(get_session_maker())`)"
+    )
+
+
+async def _ping(
+    sessions: async_sessionmaker[Any], phase: list[str] | None = None
+) -> None:
+    # its own transaction, begun explicitly: a factory with autobegin=False pings too
+    async with sessions() as session, session.begin():
+        conn = await session.connection()
         if phase is not None:
             phase[0] = "statement"
         await conn.execute(select(literal(1)))
 
 
 async def wait_for_database(
-    engine: AsyncEngine,
+    target: Target,
     *,
     deadline: float = DEADLINE_SECONDS,
     interval: float = INTERVAL_SECONDS,
@@ -212,6 +272,11 @@ async def wait_for_database(
     """Return once the database answers ``SELECT 1``; raise ``DatabaseWaitError`` when
     it has not within ``deadline`` seconds, or refuses the app outright. Each try gets
     ``min(per_try, remaining)`` seconds and tries are ``interval`` seconds apart."""
+    resolved = _resolve(target)
+    if isinstance(resolved, str):
+        logger.error("database wait cannot start: %s", resolved)
+        raise DatabaseWaitError(resolved)
+    sessions, engine = resolved
     loop = asyncio.get_running_loop()
     end = loop.time() + deadline
     url = engine.url
@@ -220,7 +285,7 @@ async def wait_for_database(
     while (remaining := end - loop.time()) > 0:
         attempt += 1
         bound = min(per_try, remaining)
-        task, finished = await _bounded(_ping(engine), bound)
+        task, finished = await _bounded(_ping(sessions), bound)
         error = task.exception() if finished else None
         if finished and error is None:
             logger.info(
@@ -305,13 +370,17 @@ def _stuck(ping: _Ping, seconds: float, now: float) -> Readiness:
 
 
 async def database_ready(
-    engine: AsyncEngine, *, timeout: float = READY_TIMEOUT_SECONDS
+    target: Target, *, timeout: float = READY_TIMEOUT_SECONDS
 ) -> Readiness:
-    """Ping the database through the app's pool within ``timeout`` seconds, never
-    longer, and say why when it is not ready."""
+    """Ping the database through a session of the app's factory within ``timeout``
+    seconds, never longer, and say why when it is not ready."""
+    resolved = _resolve(target)
+    if isinstance(resolved, str):
+        return Readiness(False, "error", "Database unavailable", resolved, 0.0)
+    sessions, engine = resolved
     loop = asyncio.get_running_loop()
     now = loop.time()
-    ping = _PINGS.get(id(engine))
+    ping = _PINGS.get(id(sessions))
     if ping is not None and not ping.task.done() and ping.abandoned:
         return _stuck(
             ping, 0.0, now
@@ -319,9 +388,12 @@ async def database_ready(
     if ping is None or ping.task.done():
         phase = ["connect"]
         ping = _Ping(
-            asyncio.ensure_future(_ping(engine, phase)), now, _pool_full(engine), phase
+            _start(_ping(sessions, phase)),
+            now,
+            _pool_full(engine),
+            phase,
         )
-        _PINGS[id(engine)] = ping
+        _PINGS[id(sessions)] = ping
     # else a concurrent probe's ping is in flight: share it, within this probe's own timeout
     try:
         await asyncio.wait({ping.task}, timeout=max(timeout, 0.0))

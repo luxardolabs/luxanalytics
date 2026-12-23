@@ -23,7 +23,7 @@ async def engine(real_commits: None) -> AsyncIterator[AsyncEngine]:
     """An engine of the test's own: the measurement instruments THIS engine. Its connections are not
     the app's sessions, so the test runs outside the rolled-back transaction (`real_commits`); it only
     reads."""
-    built = create_async_engine(os.environ["TEST_DATABASE_URL"])
+    built = create_async_engine(os.environ["DATABASE_URL"])
     yield built
     SQLAlchemyInstrumentor().uninstrument()
     await built.dispose()
@@ -55,7 +55,7 @@ async def test_instrumentation_left_on_earlier_cannot_blind_the_measurement(
 ) -> None:
     """Something earlier in the session (an app built with OTEL on) left the instrumentor on, for
     another engine: the measurement must still see this engine's statements (adversarial pass 6)."""
-    earlier = create_async_engine(os.environ["TEST_DATABASE_URL"])
+    earlier = create_async_engine(os.environ["DATABASE_URL"])
     instrument_database(earlier, tracer_provider=TracerProvider())
     try:
         assert "SELECT 42" in await _statements_recorded(engine)

@@ -33,11 +33,11 @@ async def _no_client() -> None:
 
 
 def _database_answers(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Readiness reports Redis only once the database has answered (db-wait's ping on the route's
-    engine): an engine that answers, so these tests read Redis's part alone."""
+    """Readiness reports Redis only once the database has answered (db-wait's ping through the route's
+    session factory): a factory that answers, so these tests read Redis's part alone."""
     monkeypatch.setattr(
-        sys.modules["app.api.v1.routers.system_router"],
-        "async_engine",
+        sys.modules["app.web.routers.health_router"],
+        "AsyncSessionLocal",
         fake_db_engine.answers(),
     )
 

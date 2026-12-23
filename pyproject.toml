@@ -68,6 +68,8 @@ pytest-asyncio = ">=0.24"
 httpx = "^0.28"
 # coverage.py: `make test` (luxarch --emit test-block) runs it directly with branch coverage.
 coverage = ">=7.16"
+# The suite runs on workers (the test block's `auto`), each with its own database and Redis database.
+pytest-xdist = ">=3.9"
 
 
 [build-system]

@@ -111,11 +111,9 @@ async def _migrate(engine: AsyncEngine, revision: str) -> None:
 async def _start_app_on(engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> None:
     """The app's real lifespan startup (and shutdown) against `engine`."""
     monkeypatch.setattr(main_module, "async_engine", engine)
-    monkeypatch.setattr(
-        database_module,
-        "AsyncSessionLocal",
-        async_sessionmaker(engine, expire_on_commit=False),
-    )
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    for module in (main_module, database_module):
+        monkeypatch.setattr(module, "AsyncSessionLocal", sessions)
 
     async def _noop() -> None:
         return None

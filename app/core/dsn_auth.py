@@ -36,7 +36,9 @@ async def extract_app_from_dsn(
         decoded = base64.b64decode(authorization.removeprefix("Basic ")).decode("utf-8")
     except (ValueError, UnicodeDecodeError) as e:
         # b64decode raises binascii.Error (a ValueError); .decode raises UnicodeDecodeError.
-        logger.warning("Malformed authorization header", extra={"error": str(e)})
+        logger.warning(
+            "Malformed authorization header", extra={"error_type": type(e).__name__}
+        )
         raise HTTPException(status_code=401, detail="Invalid authorization") from e
 
     # The format is "public_id:" with an empty password. Postgres text cannot hold a NUL, so a
@@ -103,7 +105,9 @@ async def verify_project_dsn(
         decoded = base64.b64decode(authorization.removeprefix("Basic ")).decode("utf-8")
     except (ValueError, UnicodeDecodeError) as e:
         # b64decode raises binascii.Error (a ValueError); .decode raises UnicodeDecodeError.
-        logger.warning("Malformed authorization header", extra={"error": str(e)})
+        logger.warning(
+            "Malformed authorization header", extra={"error_type": type(e).__name__}
+        )
         raise HTTPException(status_code=401, detail="Invalid authorization") from e
 
     auth_public_id = decoded.split(":")[0]

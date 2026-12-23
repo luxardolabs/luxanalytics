@@ -16,6 +16,7 @@ from typing import Any
 import redis.asyncio as redis
 from redis.exceptions import RedisError
 from redis.exceptions import TimeoutError as RedisTimeoutError
+from starlette.exceptions import HTTPException
 
 from app.core.config import settings
 from app.core.redis_client import OUTAGE_LOG_INTERVAL, get_redis_client
@@ -465,10 +466,28 @@ class StaticRateLimiter(RateLimiter):
         )
 
 
-class AppRateLimitExceeded(Exception):
-    """An authenticated app, one of its devices, or the client's address is over its budget;
-    app_rate_limit_exceeded_handler (beside the IP limit, in request_middleware) answers it with
-    the same 429, carrying `error`."""
+def too_many_requests(
+    error: str, metadata: dict[str, Any], limit: int
+) -> HTTPException:
+    """The one 429 every limit answers, the IP limit (RateLimitMiddleware) and the ingest and app
+    limits alike; the emitted exception handler shapes its body."""
+    return HTTPException(
+        status_code=429, detail=error, headers=_limit_headers(metadata, limit)
+    )
+
+
+def _limit_headers(metadata: dict[str, Any], limit: int) -> dict[str, str]:
+    return {
+        "X-RateLimit-Limit": str(limit),
+        "X-RateLimit-Remaining": "0",
+        "X-RateLimit-Reset": str(metadata.get("reset", 0)),
+        "Retry-After": str(metadata.get("retry_after") or 60),
+    }
+
+
+class AppRateLimitExceeded(HTTPException):
+    """An authenticated app, one of its devices, or the client's address is over its budget: a 429
+    with the limit's own window, carrying `error` as its message."""
 
     def __init__(
         self,
@@ -476,7 +495,9 @@ class AppRateLimitExceeded(Exception):
         limit: int,
         error: str = "App rate limit exceeded",
     ) -> None:
-        super().__init__(error)
+        super().__init__(
+            status_code=429, detail=error, headers=_limit_headers(metadata, limit)
+        )
         self.metadata = metadata
         self.limit = limit
         self.error = error

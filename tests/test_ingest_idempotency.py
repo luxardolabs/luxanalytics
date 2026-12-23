@@ -36,7 +36,7 @@ async def _post(
         f"/api/v1/events/{PROJECT}", json={"events": events}, headers=_dsn_auth()
     )
     assert response.status_code == 200, response.text
-    body: dict[str, object] = response.json()
+    body: dict[str, object] = response.json()["data"]
     return body
 
 

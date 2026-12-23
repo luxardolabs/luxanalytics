@@ -68,10 +68,10 @@ COPY scripts/healthcheck.py ./scripts/healthcheck.py
 # file's mode from the build context, so a 0600 file in a checkout would be unreadable and a 0666 one
 # writable: set both. The app writes nothing to disk (logs go to stdout), so it owns no directory here.
 RUN chmod -R a+rX,go-w /app && useradd -m -u 1000 luxanalytics
-# Bytecode for the installed packages and the app (repo.python_bytecode_compiled): Poetry installs
-# without compiling and the runtime user cannot write __pycache__, so every process would recompile
-# its imports. A package file that does not compile is skipped, as pip does; the app's must compile.
-RUN python -m compileall -q -j 0 "$(python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" || true; python -m compileall -q -j 0 /app
+# Bytecode for the standard library, the installed packages and the app
+# (repo.python_bytecode_compiled): the base image ships none, Poetry installs without compiling and
+# the runtime user cannot write __pycache__, so every process would recompile its imports. A package file that does not compile is skipped, as pip does; the app's must compile.
+RUN python -m compileall -q -j 0 $(python -c 'import sysconfig; p = sysconfig.get_paths(); print(p["stdlib"], p["purelib"])') || true; python -m compileall -q -j 0 /app
 USER luxanalytics
 
 # Readiness: 2xx only while the database answers (fw.compose_app_healthcheck_ready).
@@ -97,7 +97,7 @@ CMD ["python", "-m", "app.server_main"]
 
 # ---- test: the SHIPPED layers + the dev group, from the same lock ----
 # FROM production, putting back what production stripped (FLEET-BUILD-DEPLOY-STANDARD, "Lint &
-# test images"). Built LOCALLY by `make test` (bare luxanalytics:test, never pushed); source is
+# test images"). Built LOCALLY by `make test` (tagged per checkout, never pushed); source is
 # over-mounted at run time. Root, so the over-mounted checkout's ownership doesn't matter.
 FROM production AS test
 USER root

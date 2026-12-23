@@ -1,4 +1,4 @@
-# luxarch:soft-delete asset v1 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit soft-delete`.
+# luxarch:soft-delete asset v2 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit soft-delete`.
 """Soft delete, one mechanism: every ORM statement hides soft-deleted rows unless it opts in.
 
 Emitted by ``luxarch --emit soft-delete``. Drop it in beside the module that builds the app's
@@ -94,18 +94,17 @@ class SoftDeleteMixin:
 def live_unique(
     name: str,
     *columns: str | ColumnElement[Any] | TextClause,
-    where: str | ColumnElement[bool] | TextClause | None = None,
+    where: ColumnElement[bool] | TextClause | None = None,
     **dialect_kw: Any,
 ) -> Index:
     """A unique natural key over live rows only, for a soft-deletable model's ``__table_args__``.
 
     A column is a name or an expression (``text("lower(email)")`` keeps a case-insensitive key).
-    ``where`` narrows the key further and is ANDed with the live-rows predicate (``"email_key <> ''"``).
+    ``where`` narrows the key further and is ANDed with the live-rows predicate: an expression the model
+    writes (``text("email_key <> ''")``, ``Model.kind == "x"``), never a string handed in.
     Dialect options pass through (``postgresql_nulls_not_distinct=True``)."""
     live: ColumnElement[bool] | TextClause = text(LIVE_ROWS)
-    if isinstance(where, str):
-        live = text(f"{LIVE_ROWS} AND ({where})")
-    elif where is not None:
+    if where is not None:
         live = and_(text(LIVE_ROWS), where)
     return Index(
         name,

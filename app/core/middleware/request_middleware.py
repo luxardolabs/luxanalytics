@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Request, Response
-from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message
@@ -16,15 +16,25 @@ from starlette.types import ASGIApp, Message
 from app.core.client_ip import client_ip_from_request
 from app.core.config import settings
 from app.core.rate_limiter import (
-    AppRateLimitExceeded,
     IPRateLimiter,
     RateLimiter,
     StaticRateLimiter,
     address_identifier,
+    too_many_requests,
 )
 from app.core.request_route import route_template
+from app.utils.exception_handlers import http_exception_handler
 
 logger = logging.getLogger(__name__)
+
+
+async def _refuse(request: Request, status_code: int, message: str) -> Response:
+    """A refusal answered from a middleware, in the app's one error model: an HTTPException raised
+    there reaches no exception handler, so the emitted one is called for it."""
+    return await http_exception_handler(
+        request,
+        HTTPException(status_code=status_code, detail=message),
+    )
 
 
 class InflatedTooLarge(Exception):
@@ -99,20 +109,12 @@ class LoggingMiddleware(BaseHTTPMiddleware):
                         "Compressed body inflates past the size limit",
                         extra={"body_size": len(body)},
                     )
-                    return JSONResponse(
-                        status_code=413,
-                        content={"error": "Decompressed body too large"},
-                    )
+                    return await _refuse(request, 413, "Decompressed body too large")
                 if decoded is None:
-                    # A client error, answered as one: an HTTPException raised from a
-                    # middleware reaches no exception handler and becomes a 500.
                     logger.warning(
                         "Undecodable deflate body", extra={"body_size": len(body)}
                     )
-                    return JSONResponse(
-                        status_code=400,
-                        content={"error": "Invalid compressed data"},
-                    )
+                    return await _refuse(request, 400, "Invalid compressed data")
                 body_for_processing, legacy = decoded
                 logger.debug(
                     "Request decompressed",
@@ -183,31 +185,6 @@ class LoggingMiddleware(BaseHTTPMiddleware):
             raise
 
 
-def too_many_requests(error: str, metadata: dict[str, Any], limit: int) -> JSONResponse:
-    """The one 429 every limit answers: the IP limit (RateLimitMiddleware) and the per-device and
-    per-app limits (app_rate_limit_exceeded_handler)."""
-    retry_after = metadata.get("retry_after") or 60
-    return JSONResponse(
-        status_code=429,
-        content={"error": error, "retry_after": retry_after},
-        headers={
-            "X-RateLimit-Limit": str(limit),
-            "X-RateLimit-Remaining": "0",
-            "X-RateLimit-Reset": str(metadata.get("reset", 0)),
-            "Retry-After": str(retry_after),
-        },
-    )
-
-
-async def app_rate_limit_exceeded_handler(
-    request: Request, exc: Exception
-) -> JSONResponse:
-    """The per-app and per-device limits' refusal (rate_limiter raises it after authentication)."""
-    if not isinstance(exc, AppRateLimitExceeded):
-        raise exc
-    return too_many_requests(exc.error, exc.metadata, exc.limit)
-
-
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Redis-based distributed rate limiting with in-memory fallback."""
 
@@ -267,7 +244,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
         if rejection is not None:
-            return rejection
+            return await http_exception_handler(request, rejection)
 
         try:
             response = await call_next(request)
@@ -277,7 +254,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 "Client disconnected during request processing",
                 extra={"client_ip": client_ip, "route": route_template(request)},
             )
-            return Response(status_code=499)
+            return await _refuse(request, 499, "Client closed request")
 
         # A 429 another limit answered carries its own window; never overwrite it with the IP's.
         if ip_metadata.get("allowed") and response.status_code != 429:
@@ -291,8 +268,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def _redis_decision(
         self, limiter: RateLimiter, client_ip: str, budget_key: str
-    ) -> tuple[Response | None, dict[str, Any]]:
-        """The IP limit: a 429 response, or None to proceed."""
+    ) -> tuple[HTTPException | None, dict[str, Any]]:
+        """The IP limit: the 429 to answer, or None to proceed."""
         ip_allowed, ip_metadata = await limiter.is_allowed(budget_key)
 
         if not ip_allowed:
@@ -315,8 +292,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def _memory_decision(
         self, limiter: RateLimiter, client_ip: str, budget_key: str
-    ) -> Response | None:
-        """In-memory IP limit for when Redis is unavailable: a 429 response, or None to proceed."""
+    ) -> HTTPException | None:
+        """In-memory IP limit for when Redis is unavailable: the 429 to answer, or None to proceed."""
         now = datetime.now(UTC)
         window_start = now - timedelta(seconds=limiter.window_seconds)
         budget_key = f"{limiter.key_prefix}:{budget_key}"
@@ -338,8 +315,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         "requests_count": len(self.requests[budget_key]),
                     },
                 )
-                # A response, not HTTPException: raised from a middleware it reaches no
-                # exception handler and the client gets a 500.
                 return too_many_requests(
                     "Rate limit exceeded",
                     {"retry_after": limiter.window_seconds},
@@ -379,13 +354,10 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                         "max_size": self.max_size,
                     },
                 )
-                return JSONResponse(
-                    status_code=413,
-                    content={
-                        "error": "Request body too large",
-                        "max_size": self.max_size,
-                        "your_size": content_length,
-                    },
+                return await _refuse(
+                    request,
+                    413,
+                    f"Request body too large: at most {self.max_size} bytes",
                 )
 
         # For requests without Content-Length, check during streaming
@@ -404,12 +376,10 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                                 "max_size": self.max_size,
                             },
                         )
-                        return JSONResponse(
-                            status_code=413,
-                            content={
-                                "error": "Request body too large",
-                                "max_size": self.max_size,
-                            },
+                        return await _refuse(
+                            request,
+                            413,
+                            f"Request body too large: at most {self.max_size} bytes",
                         )
                     body_chunks.append(chunk)
             except ClientDisconnect:
@@ -419,7 +389,7 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
                     extra={"bytes_read": body_size},
                 )
                 # Return early with a 499 Client Closed Request status
-                return Response(status_code=499)
+                return await _refuse(request, 499, "Client closed request")
 
             # Store the body for later use
             body = b"".join(body_chunks)

@@ -1,8 +1,7 @@
 """A refused (422) request is answered for the client that made it: the web routes answer HTML
-that names the refused parameter and never echoes the value; /api keeps its JSON."""
+that names the refused parameter and never echoes the value; /api answers the one JSON error model."""
 
 import base64
-import json
 
 import pytest
 from httpx import AsyncClient
@@ -53,26 +52,28 @@ async def test_a_refused_path_value_is_html_too(
 
 
 @pytest.mark.db
-async def test_a_refused_app_selection_toasts_and_does_not_swap_the_select(
+async def test_a_refused_app_selection_is_an_error_the_client_shows_in_its_error_region(
     dashboard_client: AsyncClient,
 ) -> None:
-    # The nav select posts with hx-swap="none", but htmx-error-swap.js writes an error body into
-    # the request's target whenever HX-Error-Swap is set: that would replace the select's options.
+    # The nav select posts with hx-swap="none": htmx-error-swap.js leaves the select alone and shows
+    # the partial in the layout's #htmx-error-region.
     response = await dashboard_client.post(
         "/set-app-context",
         data={"app_id": "a\x00b"},
         headers={**HX, "HX-Target": "nav-app-select"},
     )
     assert response.status_code == 422
-    assert "hx-error-swap" not in response.headers
-    toast = json.loads(response.headers["hx-trigger"])["showtoast"]
-    assert toast["type"] == "error"
-    assert toast["message"]
-    assert "a\x00b" not in response.headers["hx-trigger"]
+    assert response.headers["hx-error-swap"] == "true"
+    assert "app_id" in response.text
+    assert "a\x00b" not in response.text
+    page = await dashboard_client.get("/dashboard/overview")
+    assert 'id="htmx-error-region"' in page.text
 
 
 @pytest.mark.db
-async def test_the_api_keeps_its_json(client: AsyncClient, sample_app: object) -> None:
+async def test_the_api_answers_the_one_error_model(
+    client: AsyncClient, sample_app: object
+) -> None:
     token = base64.b64encode(b"test_public_id_12345678901:").decode()
     response = await client.post(
         "/api/v1/events/1234567890123456",
@@ -82,4 +83,6 @@ async def test_the_api_keeps_its_json(client: AsyncClient, sample_app: object) -
     assert response.status_code == 422
     assert response.headers["content-type"].startswith("application/json")
     assert "hx-error-swap" not in response.headers
-    assert isinstance(response.json()["detail"], list)
+    body = response.json()
+    assert set(body) == {"error", "message", "errors", "request_id"}
+    assert body["message"] == "Invalid event data: name: missing"

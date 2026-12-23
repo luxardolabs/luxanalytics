@@ -73,4 +73,4 @@ async def test_an_existing_app_with_another_app_id_shape_stays_usable(
         headers={"Authorization": f"Basic {token}"},
     )
     assert ingest.status_code == 200
-    assert ingest.json()["events_received"] == 1
+    assert ingest.json()["data"]["events_received"] == 1

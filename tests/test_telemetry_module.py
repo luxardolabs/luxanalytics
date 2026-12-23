@@ -142,6 +142,7 @@ def test_attributes_and_events_land_on_the_current_span(
     assert [event.name for event in span.events] == ["rendered"]
 
 
+@pytest.mark.usefixtures("span_exporter")
 def test_trace_ids_exist_inside_a_span_and_not_outside() -> None:
     assert current_trace_ids() is None
     with create_service_span("AppCoreService", "get_app"):
@@ -162,6 +163,7 @@ def test_configuring_again_returns_the_provider_already_installed(
     assert first is not None
 
 
+@pytest.mark.usefixtures("span_exporter")
 def test_the_app_withholds_exception_text_from_the_start() -> None:
     assert configure_tracing("x", version="1", exception_text="withhold") is not None
 

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code when working with this repository.
 
-<!-- luxarch:claude-pointer asset v16 - DO NOT edit this marker line; it is how repo.claude_pointer_present knows your copy is current. Re-emit with `luxarch --emit claude-pointer`. -->
+<!-- luxarch:claude-pointer asset v19 - DO NOT edit this marker line; it is how repo.claude_pointer_present knows your copy is current. Re-emit with `luxarch --emit claude-pointer`. -->
 
 ## How to work here (fleet conduct — read the standard, not just this block)
 
@@ -20,15 +20,17 @@ This file provides guidance to Claude Code when working with this repository.
 
 - **Ask** — deleting anything; changing scope; a deferral/allowlist/exemption; publishing outward (pushing another repo, a force-push, a history rewrite); a genuine product fork where the choice is taste, not correctness.
 - **Do it** — aligning code to a ratified standard or a guard red; anything you have evidence for that is reversible in one commit. The standard already decided; say what you did.
-- **Work what you find.** A finding in the work at hand is fixed in that change, with its test; the only other routes are `/escalate` for another repo's guard or emitted asset and one question to the owner, never a follow-up issue, `dropped`, a stated limit or a self-parked `on_hold` (the conduct standard, "Work what you find; never defer it").
+- **Work what you find.** A finding you can fix is fixed in that change, with its test; the only other routes are `/escalate` for another repo's guard or emitted asset and, when it is the owner's call, its own issue filed at once `on_hold` with `waiting_on: "owner: <the question?>"`; never filed `todo` for later, `dropped`, a stated limit, a self-parked `on_hold` or left in chat (the conduct standard, "Work what you find; never defer it").
 
-**Work the guard reds in `luxarch --plan` order. Never ask which family or sweep is next.** The order is decided. An escalation covers ONE site: its family keeps going.
+**Your mandate is one objective unless the owner, or this repo's orchestrator session for them, delegates a queue.** It ends delivered (through `/wrap-up`), blocked, or with a decision needed: report it, then stop. "Continue", "do it" and "yes" grant nothing new (the conduct standard, "Mandate and completion").
+
+**Under a queue mandate, work the guard reds in `luxarch --plan` order. Never ask which family or sweep is next.** The order is decided. An escalation covers ONE site: its family keeps going.
 
 **Check one rule or one file with a targeted run, never a filtered full scan.** `luxarch --rule <id>` runs only the matching rules (exact or substring, repeatable). `luxarch --path <file>` (repeatable: name every file you touched in one run) runs only the per-file rules, on those files alone, in seconds, and says how many whole-tree rules it left out; `--rule <id> --path <file>` shows one rule's sites in that file. The whole repo's per-rule counts are in `.luxarch-status.json` (`make status`). A full scan piped into `grep`, `head` or `tail` is denied by the emitted `targeted-guard-run` hook.
 
 **An owner hold is exactly as wide as the owner said.** "Hold off on X" excludes X and nothing else. It is not permission to pause, ask, or check in about anything outside X. Skip the held family, say so in one line, and keep burning down the rest.
 
-**End every turn that worked guard reds with `reds: N (was M)`**, plus the held families by name. A turn that ends on a question while N > 0, outside an ask-class, is the failure this block exists to stop.
+**Under a queue mandate, end every turn that worked guard reds with `reds: N (was M)`**, plus the held families by name. A queue turn that ends on a question while N > 0, outside an ask-class, is the failure this block exists to stop.
 
 When you do ask: **one decision per message**, the evidence that makes it answerable, your recommendation stated as one, and a question answerable in one word. **A recommendation that ends in a menu is not a recommendation** — if you rejected the alternatives, re-offering them asks the owner to redo your analysis.
 
@@ -83,9 +85,12 @@ app/
 ├── api/v1/routers/          # API endpoints (HMAC/DSN auth)
 │   ├── events_router.py     # Event ingestion
 │   └── stats_router.py      # Stats JSON API
+│                            # Every JSON answer is DataResponse[…], every error the one ErrorResponse; the spec is openapi.json
 ├── web/routers/             # Dashboard web routes
 │   ├── dashboard_router.py  # All dashboard pages + HTMX partials
 │   ├── apps_router.py       # App management with slider panels
+│   ├── health_router.py     # /health and /health/ready: the probes, outside the versioned API
+│   ├── system_router.py     # /, /set-app-context, /metrics
 │   └── auth_router.py       # Login/logout
 ├── web/
 │   ├── templates.py         # Shared Jinja2 templates instance (globals: version, static_version)
@@ -115,6 +120,7 @@ app/
 │   ├── device_model.py      # Device table: one row per (app_id, device_id) install, upserted on ingest
 │   └── app_model.py         # App registration (public_id, project_id)
 ├── schemas/
+│   ├── envelope_schema.py   # Emitted (luxarch --emit api-envelope): DataResponse, ErrorResponse
 │   ├── event_schema.py      # Event Pydantic schemas
 │   └── app_schema.py        # App Pydantic schemas
 ├── crud/
@@ -157,7 +163,9 @@ make logs             # Tail all logs
 make logs-app         # Tail app logs only
 make shell            # Bash into app container
 make shell-db         # psql into database
-make test             # THE suite (luxarch --emit test-block): isolated compose stack (db-test, redis-test), branch coverage, ratchet [test].coverage_min
+make test             # THE suite (luxarch --emit test-block): isolated compose stack (db-test, redis-test), a worker per CPU with its own database and Redis database, branch coverage, ratchet [test].coverage_min
+make openapi          # Regenerate openapi.json from the code (commit it; a VERSION bump changes it)
+make api-contract     # openapi.json is current, and v1 breaks nothing in openapi/v1.json (a gate leg)
 make db-verify        # Migrate an EMPTY DB to head and diff it against the models
 make db-drift         # Compare the dev stack's database with the models, read-only (exit 1 drift, 2 refused; DB_DRIFT_CONTAINER)
 make migrate          # Run Alembic migrations
@@ -272,11 +280,11 @@ make prod-release
 - **Path**: `/opt/luxardolabs/luxanalytics`
 - **Registry**: builds go to the private fleet registry `$(REGISTRY)/luxardolabs/luxanalytics` (host in `Makefile.local`); releases are promoted to `ghcr.io/luxardolabs/luxanalytics`, and prod runs `${REGISTRY}/luxardolabs/luxanalytics:${TAG}` with `REGISTRY=ghcr.io` and `TAG` set in `deploy/prod/.env.prod`
 - **Nginx**: Reverse proxy config at `deploy/prod/analytics.luxardolabs.com.conf`
-- **Compose**: the ONE `compose.yml` (repo root) — `make prod-sync` / `prod-deploy` send it and `deploy/prod/.env.prod` (installed as the node's `.env`) and nothing else: no service bind-mounts a tracked file. The app's `env_file` is `${APP_ENV_FILE}` (`.env.dev` in dev, `.env` on the node, `test-suite.env` in the suite); environments differ only by their env file (template `.env.example`), the dev-only nginx is the `dev` profile, compose never builds
-- **Images**: two per release, one VERSION (`IMAGES := app backup`): the app, and `luxanalytics-backup` (alpine with the PostgreSQL 16 client and `scripts/backup.sh`, `docker/backup/Dockerfile`)
+- **Compose**: the ONE `compose.yml` (repo root) — `make prod-sync` / `prod-deploy` send it and `deploy/prod/.env.prod` (installed as the node's `.env`) and `PROD_FILES` (`scripts/backup.sh`), checksummed, and nothing else. The app's `env_file` is `${APP_ENV_FILE}` (`.env.dev` in dev, `.env` on the node, `test-suite.env` in the suite); environments differ only by their env file (template `.env.example`), the dev-only nginx is the `dev` profile, compose never builds
+- **Image**: one per release (`IMAGES := app`). The backup service is the stock `postgres:16-alpine` with `scripts/backup.sh` bind-mounted; the deploy sends the script (`PROD_FILES`)
 - **Migrations**: the deploy runs `alembic upgrade head` once (`DEV_MIGRATE` / `PROD_MIGRATE`); the app's start never migrates (`repo.migrations_run_at_deploy`). The lifespan's first statement is the emitted db-wait (`app/db/db_wait.py`); readiness answers from its `database_ready`
 - **Port mapping**: 4000:4000 (no mental remapping)
-- **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`, baked into the backup image): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. Events are never deleted (owner ruling)
+- **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`, bind-mounted): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. Events are never deleted (owner ruling)
 
 ## Environment Variables
 

@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.378.1",
+  "guard_version": "0.390.0",
   "repo": "/repo",
   "targets": [
     {
@@ -16,6 +16,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -28,6 +29,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -40,6 +42,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -52,6 +55,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -64,6 +68,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -76,6 +81,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -88,6 +94,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -100,6 +107,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -112,6 +120,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -124,6 +133,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -136,6 +146,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -148,6 +159,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -160,6 +172,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -172,6 +185,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -184,6 +198,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -196,6 +211,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare the repo's cascading-delete call patterns to enforce that web routers enqueue them instead of running them inside the request; until then nothing is searched.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -208,6 +224,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -220,6 +237,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -232,6 +250,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -244,6 +263,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -256,6 +276,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -268,6 +289,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -280,6 +302,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -292,6 +315,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -304,6 +328,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -316,6 +341,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -328,6 +354,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -340,6 +367,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -352,6 +380,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -364,6 +393,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "list this repo's enums under [enums].declared to enforce they live in the enum module. See --playbook enum-typing.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -376,6 +406,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "list enums that must carry member labels under [enums].labelled to enforce it. See --playbook enum-typing.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -388,6 +419,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no `Mapped[UUID]` column parsed under models/ (6 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -400,6 +432,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -412,6 +445,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -424,6 +458,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no [hypertables] declaration and no `create_hypertable(...)` anywhere in the repo, so no aggregate is over a hypertable.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -436,6 +471,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -448,6 +484,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -460,6 +497,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -472,6 +510,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -484,6 +523,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -496,6 +536,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -508,6 +549,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -520,6 +562,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -532,6 +575,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -544,6 +588,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "half the fleet enforces layering via luxarch's AST rules, not import-linter. Set [importlinter].required = true ONLY if this repo also uses import-linter; then this rule verifies the [tool.importlinter] block exists (the run is the in-repo lint-imports tail).",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -556,6 +601,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -568,6 +614,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -580,6 +627,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -592,6 +640,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -604,6 +653,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -616,6 +666,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -628,6 +679,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -640,6 +692,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -652,6 +705,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -664,6 +718,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -676,6 +731,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -688,6 +744,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -700,6 +757,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -712,6 +770,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -724,6 +783,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -736,6 +796,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -748,6 +809,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -760,6 +822,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "the fleet logging module (app/core/logging_config.py) is installed: a colliding `extra=` key is written under `attributes` by its own name instead of raising",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -772,6 +835,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare packages + their boundary files under [restricted].imports to enforce them; until then this rule has nothing to check.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -784,6 +848,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare call patterns + their boundary files under [restricted].calls to enforce them; until then this rule has nothing to check.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -796,6 +861,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare [rbac].admin_url_patterns and [rbac].require_names to enforce that admin-tier mutating routes carry an RBAC dependency; until then this rule does not run.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -808,6 +874,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare [field_wiring] specs (class + fields + accessors) to enforce that UI/config-driving fields are actually read by the pipeline; until then this rule has nothing to check.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -820,6 +887,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -832,6 +900,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -844,6 +913,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -856,6 +926,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -868,6 +939,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -880,6 +952,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -892,6 +965,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -904,6 +978,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "set [tenant].column to the tenant FK (e.g. organization_id) to enable per-tenant query scoping; until then this rule does not run. See --playbook tenant-scoped.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -916,6 +991,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -928,6 +1004,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -940,6 +1017,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "list this repo's enums under [enums].declared to enforce enum columns round-trip to the enum (not raw str). See --playbook enum-typing.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -952,6 +1030,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -964,6 +1043,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "Map sort keys to columns via an allowlist (dict/enum; unknown key \u2192 safe default) \u2014 never a bare getattr(Model, sort_by), and never a key spliced into `text()` / `literal_column()`. For a GENERIC field accessor (a base-crud get_by_field(field_name=\u2026)), the fleet's answer is a named method per field on the concrete crud \u2014 `select(Model).where(Model.code == code)`, which mypy type-checks and which 12 of 13 fleet base_cruds do instead of a dynamic accessor. If a generic primitive is genuinely wanted, narrow the key's domain before resolving it (membership-test it against `sqlalchemy.inspect(self.model).columns`, `Model.__table__.c`, or a container of string literals; unknown key \u2192 raise) \u2014 that shape is recognised and passes. 'Every caller passes a literal today' is not a fix: the primitive still accepts any string, so the next caller is the defect. See --playbook pagination \u00a7'Safe sort in the crud' and \u00a7'A generic field accessor'.",
           "example": ""
         },
@@ -976,6 +1056,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -988,6 +1069,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1000,6 +1082,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1012,6 +1095,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1024,6 +1108,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1036,6 +1121,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1048,6 +1134,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1060,6 +1147,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1072,18 +1160,20 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.no_orphan_pages",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.54.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "this app renders a page by a computed name (a non-literal TemplateResponse), so an unreferenced page can't be proven dead. Orphan detection runs only when every render uses a literal template name.",
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1096,6 +1186,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare [tenant].column and the [tenant.auth] role markers to turn on the static cross-tenant reachability analysis; until then it does not run. See --playbook tenant-scoped.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1108,6 +1199,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1120,6 +1212,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1132,6 +1225,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1144,6 +1238,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1156,6 +1251,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1168,6 +1264,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1180,6 +1277,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1192,6 +1290,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1204,6 +1303,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1216,6 +1316,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1228,18 +1329,20 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.no_orphan_partials",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.79.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "this app renders a template by a non-literal TemplateResponse, or includes one by a computed name with no pinnable literal prefix ({% include some_var %}), so an unreferenced partial can't be proven dead. (A computed include WITH a literal prefix \u2014 {% include 'x/' ~ v %}, or a var set to one \u2014 is scoped to that subtree, not a global stand-down.) Run `--sweep orphan-templates` to LIST the no-static-reference partials for review (NOT a clearance).",
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1252,6 +1355,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1264,6 +1368,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1276,6 +1381,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "list the feature-gate dependency factories in [features].gate_names (e.g. require_feature) to flag a state-changing route whose ONLY authorization is a feature flag (feature-enabled is not permission \u2014 a mutating route needs a role gate or an ownership scope). See --playbook route-auth.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1288,6 +1394,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "set [features].registry = 'app.core.features:Feature' \u2014 the canonical closed set \u2014 to enforce that every feature-key literal is a declared member (a typo silently locks everyone out of a surface, or hides a page). ADR-001 for feature keys. See --playbook route-auth.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1300,6 +1407,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1312,6 +1420,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1324,6 +1433,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1336,6 +1446,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no crud class defines an `__init__`, so no construction pattern is declared here",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1348,6 +1459,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1360,6 +1472,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1372,6 +1485,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1384,6 +1498,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1396,6 +1511,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1408,6 +1524,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1420,6 +1537,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1432,6 +1550,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1444,6 +1563,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1456,6 +1576,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1468,6 +1589,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1480,6 +1602,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1492,6 +1615,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1504,6 +1628,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1516,6 +1641,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1528,6 +1654,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1540,6 +1667,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1552,6 +1680,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1564,6 +1693,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1576,6 +1706,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1588,6 +1719,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1600,6 +1732,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1612,6 +1745,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1624,19 +1758,21 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.asserter_current",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.188.0",
-          "violations": 0,
+          "violations": 3,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
-          "fix": "",
+          "unjudged": [],
+          "fix": "Re-emit and re-paste the marked block \u2014 `luxarch --emit <slug>` \u2014 KEEPING your EDIT-THIS settings (APP_IMPORT / EXEMPT / EXPECT_5XX and the like). Each revision adds a loud-fail net that exists because an earlier version certified something it should not have; a hand-edited or trimmed body silently drops those nets.",
           "example": ""
         },
         {
@@ -1648,6 +1784,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1660,6 +1797,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare [rbac].require_names (the same list the route-level RBAC rules use) to enforce that a mutating core method taking a `user` actually checks that user's permission. Until then this rule does not run.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1672,6 +1810,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare [components].destructive (the macros that delete/reindex/revoke) and [rbac].require_names (what a permission check looks like here) to enforce that a destructive control is rendered only inside a permission conditional. The image cannot infer either: a macro NAME does not tell you whether it destroys, and every repo spells its permission check differently. Until both are declared this rule does not run.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1684,6 +1823,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "declare [[authz.signature]] rows (`prefix` + `require_dep`) to enforce that a route under a surface carries THAT surface's dependency. `fw.admin_endpoints_rbac` asks whether any gate exists; this asks whether it is the right one \u2014 a bare CurrentUser on /admin is a gate and not an admin gate. Until rows are declared this rule does not run.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1696,6 +1836,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1708,6 +1849,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1720,6 +1862,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1732,6 +1875,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "opt-in \u2014 N/A until [surfaces].admin and [surfaces].tenant name the two surfaces' template roots (read: admin=[], tenant=[]). Each is a path prefix, or a list of them, relative to the web templates dir (`admin = \"pages/admin/\"`, `tenant = [\"pages/\", \"partials/\"]`); the admin root may sit inside the tenant one. A repo with an operator surface and a customer surface should declare them",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1744,6 +1888,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1756,18 +1901,22 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.rate_limit_key_unspoofable",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.278.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no key read here is client-chosen, but whom nginx believes about the client's address could not be decided: nginx `set_real_ip_from 172.30.0.2 with real_ip_header X-Forwarded-For` trusts 172.30.0.2, which may be the gateway the docker daemon's address pool hands network `luxardolabs` in `compose.yml`, the networks of a `docker run` whose options this reading cannot parse (no static read sees that pool): pin the network's subnet (ipam.config) so its gateway is a committed fact",
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [
+            "."
+          ],
           "fix": "",
           "example": ""
         },
@@ -1780,6 +1929,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1792,6 +1942,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1804,6 +1955,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1816,6 +1968,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1828,6 +1981,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1840,6 +1994,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1852,6 +2007,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1864,6 +2020,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1876,6 +2033,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1888,6 +2046,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1900,6 +2059,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1912,6 +2072,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1924,6 +2085,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1936,6 +2098,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no code claims a single-use record (no check-then-write on a row, no marker write) \u2014 nothing to judge",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1948,6 +2111,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1960,6 +2124,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1972,6 +2137,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1984,6 +2150,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -1996,6 +2163,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2008,19 +2176,21 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "a read/derive app proves its reads hold against dirty data only through the adversarial sweep, and it is off here. To turn it ON: set [adversarial].enabled = true, then emit `adversarial`, `adversarial-invariants` and `adversarial-sweep` (this rule then enforces they are wired). See --doc FLEET-ADVERSARIAL-TESTING-STANDARD.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.test_sessions_isolated",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.304.0",
-          "violations": 0,
+          "violations": 1,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
-          "fix": "",
+          "unjudged": [],
+          "fix": "Adopt the shipped harness, `luxarch --emit test-db-bound`, in its own conftest.py one directory above the tests, with TEST_DB_SESSION_FACTORY naming the app's sessionmaker. It runs every test in one rolled-back transaction that every session the app opens joins (routes, background jobs, importers of the factory), so delete the overrides and patches: the repo's own `db` fixture is `async with AsyncSessionLocal() as s: yield s`, its `client` uses the app as it is, and a test that must really commit requests `real_commits`. See --playbook test-isolation",
           "example": ""
         },
         {
@@ -2032,6 +2202,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2044,6 +2215,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2056,6 +2228,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2068,6 +2241,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2080,6 +2254,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2092,6 +2267,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "target does not declare api_only = true \u2014 no attestation to check",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2104,6 +2280,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2116,6 +2293,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "the rule reads every model column whose type is (or SQLAlchemy infers) an Enum. See --playbook enum-typing.",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2128,6 +2306,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2140,6 +2319,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].neutral`) to hold its templates to them; off until then",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2152,6 +2332,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].hues_in`) to hold its templates to them; off until then",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2164,6 +2345,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].text_floor`) to hold its templates to them; off until then",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2176,6 +2358,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].flat`) to hold its templates to them; off until then",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2188,6 +2371,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].figure_filters`) to hold its templates to them; off until then",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2200,6 +2384,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].closed_vocab_macros`) to hold its templates to them; off until then",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2212,19 +2397,21 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no [design] table declared: declare `[design].chart_palette = \"<module>:<NAME>\"` to hold chart colours to one constant; off until then",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.compose_app_healthcheck_ready",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.376.0",
-          "violations": 0,
+          "violations": 1,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
-          "fix": "",
+          "unjudged": [],
+          "fix": "Point the app's healthcheck (compose `healthcheck.test` and the Dockerfile `HEALTHCHECK`) at a readiness route that answers from the emitted db-wait asset's `database_ready(async_session_maker)` (`luxarch --emit db-wait > app/db/db_wait.py`) and raises a 503 when it is not ok, through the emitted probe (`test: [\"CMD\", \"python\", \"-I\", \"-S\", \"/app/scripts/healthcheck.py\", \"http\", \"/health/ready\"]`, `luxarch --emit healthcheck`), and keep the liveness route and its commit-naming response for `make smoke`. Never disable the healthcheck on a service of the app image. See --playbook compose-hygiene, \"The app healthcheck probes readiness\".",
           "example": ""
         },
         {
@@ -2236,20 +2423,22 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.lifespan_waits_for_database",
-          "status": "PASS",
+          "status": "FAIL",
           "since": "0.378.0",
-          "violations": 0,
+          "violations": 1,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
-          "fix": "",
-          "example": ""
+          "unjudged": [],
+          "fix": "Emit db-wait and call wait_for_database: `luxarch --emit db-wait > app/db/db_wait.py`, then make `await wait_for_database(async_session_maker)` the first statement of the lifespan (only logging may come before it), directly in its body, before migrations, seeds, jobs, caches and anything else the app starts. Edit only the asset's EDIT THIS settings (deadline, interval, per-try bound). Delete the repo's own wait. See --doc FLEET-BUILD-DEPLOY-STANDARD, \"The app waits for its database\".",
+          "example": "# \u2717 the repo's own wait (unbounded, or awaited through a cancelled try's shielded close)\nasync def lifespan(app: FastAPI) -> AsyncIterator[None]:\n    await wait_for_database()      # app/main.py's own loop around engine.connect()\n    await run_migrations()\n    yield\n\n# \u2713 the emitted asset, first\nfrom app.db.db_wait import wait_for_database\n\nasync def lifespan(app: FastAPI) -> AsyncIterator[None]:\n    await wait_for_database(async_session_maker)\n    await run_migrations()\n    yield\n"
         },
         {
           "rule": "fw.soft_delete_mixin",
@@ -2260,6 +2449,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2272,6 +2462,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2284,6 +2475,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2296,6 +2488,98 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.api_contract_spec",
+          "status": "FAIL",
+          "since": "0.379.0",
+          "violations": 6,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
+          "fix": "Commit the API's contract and gate it: paste `luxarch --emit api-contract` below the build core in the Makefile and add `api-contract` to CHECK_LEGS; run `make openapi` and commit `openapi.json` beside the app; run `make api-baseline V=v<N>` for each API version and commit `openapi/v<N>.json`, each version's routers mounted at `/api/v<N>`. The leg fails when the committed spec is not what the code generates (FastAPI's app.openapi()) and when the code breaks a version's baseline (oasdiff breaking, --fail-on ERR): ship a breaking change as the next version, app/api/v<N+1>/.",
+          "example": ""
+        },
+        {
+          "rule": "fw.api_contract_envelope",
+          "status": "FAIL",
+          "since": "0.379.0",
+          "violations": 7,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
+          "fix": "Answer every JSON route with the envelope: `luxarch --emit api-envelope > app/schemas/envelope_schema.py`, then `response_model=DataResponse[<Schema>]` (a page: `DataResponse[PaginatedResponse[<Item>]]`), the handler returning `DataResponse(data=...)`, never a response object (a status or header goes on the route or an injected `response: Response`). A subclass of the envelope adds nothing that changes its serialisation. Wrapping changes the body every consumer decodes, so for a version consumers already read, ship it as the next version (app/api/v<N+1>/) and retire the old one when they have moved. An OAuth 2.0 token endpoint and OpenID Connect UserInfo answer the protocol's own body instead: `luxarch --emit oauth2-token > app/schemas/oauth2_schema.py`, then `response_model=TokenResponse` / `response_model=UserInfoResponse` from it (--playbook api-contract, \"Protocol endpoints\").",
+          "example": ""
+        },
+        {
+          "rule": "fw.api_contract_errors",
+          "status": "FAIL",
+          "since": "0.379.0",
+          "violations": 12,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
+          "fix": "Shape every error with the emitted handler: `luxarch --emit exception-handler` (v7 or later, `--update <its path>` renews it), then in the module that builds the app, `app = FastAPI(..., responses=ERROR_RESPONSES)` (`ERROR_RESPONSES` from the api-envelope asset) and `install_error_handlers(app)` right after it. Remove every other exception handler (`add_exception_handler`, `@app.exception_handler`, `exception_handlers=`, a write to an app's `exception_handlers`) and every JSON answer a middleware builds: a domain error is raised as `HTTPException(status_code=..., detail=\"<message>\")` at the router, and the handler answers it, slowapi's 429 and a request's 422 with the one error model. An app that also serves web pages moves its own web answers (a branded 403/404 page, the sign-in redirect on a 401, an HTMX rate-limit toast) into the handler's `EDIT THIS` region `web_error(request, exc, status)` (v8 or later), which answers every HTTP error and 429 off the `/api` paths. An app that counts its errors does it in the region `on_error(request, exc, status, route)` (v12 or later), which the handler calls for every answer it builds, the `/api` ones included.",
+          "example": ""
+        },
+        {
+          "rule": "fw.api_contract_paths",
+          "status": "FAIL",
+          "since": "0.379.0",
+          "violations": 1,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
+          "fix": "Name the resource, never the caller: `/api/v1/orders`, not `/api/v1/ios/orders` or `/api/v1/<consumer>-sync`. A caller-shaped answer is a resource of its own (`/api/v1/order-summaries`) or a query parameter (`?fields=`), served to every consumer alike. Declare who calls the API once, as a fact: `[api] consumers = [\"<name>\", ...]` in .luxarch.toml (an empty list when no one does yet). A path and a router prefix are string literals, so the path a route serves can be read.",
+          "example": ""
+        },
+        {
+          "rule": "fw.stylesheet_built_by_tailwind",
+          "status": "FAIL",
+          "since": "0.387.0",
+          "violations": 4,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
+          "fix": "A web app's CSS comes from the fleet's Tailwind pipeline: write it in `app/static/css/input.css` (utility classes in the markup; component classes with `@apply`; plain CSS rules are fine there too), let package.json's `\"build:css\": \"tailwindcss -i app/static/css/input.css -o app/static/css/app.css --minify\"` compile it, build it in the image (`luxarch --emit css-stage`), and link `app.css` from every layout. Move a hand-written stylesheet's rules, and a `<style>` block's, into `input.css` (or `@import` the file from it) and drop the raw `<link>`. A downloaded library's stylesheet lives under `static/**/vendor/`. See luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, 'Generated CSS and JS'.",
+          "example": ""
+        },
+        {
+          "rule": "fw.session_layer_canonical",
+          "status": "INERT",
+          "since": "0.388.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": true,
+          "inert_reason": "opt-in ([auth].session_layer unset): no app is required to move its sign-in onto the emitted layer. A target that has adopted the emitted set sets `[auth] session_layer = true` to have it judged here. NOT a clearance: the app's own sign-in is not read.",
+          "unjudged": [],
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.views_open_no_session",
+          "status": "PASS",
+          "since": "0.389.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2308,6 +2592,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2320,6 +2605,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2332,6 +2618,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2344,6 +2631,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no route handler annotates a parameter with matches `CurrentUser` \u2014 set `[observability.markers].current_user_type` to the name this repo actually uses (or leave the baked default if it is already correct). A marker that matches nothing cannot certify anything",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2356,6 +2644,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2368,6 +2657,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no outbound client found to judge: no module constructs or calls an outbound client (httpx, requests, aiohttp, urllib3, botocore/boto3, aiobotocore/aioboto3, grpc, the OpenAI/Anthropic SDKs) and none follows the `*_client_service.py` naming \u2014 NOT a clearance: nothing was read",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2380,6 +2670,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2392,6 +2683,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no function is decorated with matches `scheduled_job` \u2014 set `[observability.markers].job_decorator` to the name this repo actually uses (or leave the baked default if it is already correct). A marker that matches nothing cannot certify anything",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2404,6 +2696,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2416,6 +2709,7 @@
           "deferred": false,
           "inert": true,
           "inert_reason": "no route handler both annotates and calls matches `CurrentUser + enrich_span_from_user` \u2014 set `[observability.markers].current_user_type/enrich_user_fn` to the name this repo actually uses (or leave the baked default if it is already correct). A marker that matches nothing cannot certify anything",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2428,6 +2722,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2440,6 +2735,7 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         },
@@ -2452,16 +2748,17 @@
           "deferred": false,
           "inert": false,
           "inert_reason": "",
+          "unjudged": [],
           "fix": "",
           "example": ""
         }
       ],
       "summary": {
         "PASS": 164,
-        "FAIL": 1,
+        "FAIL": 10,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 39
+        "INERT": 37
       }
     }
   ],
@@ -2476,6 +2773,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2488,6 +2786,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2500,6 +2799,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2512,6 +2812,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2524,6 +2825,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2536,6 +2838,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2548,6 +2851,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2560,6 +2864,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2572,19 +2877,21 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.python_bytecode_compiled",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.376.0",
-        "violations": 0,
+        "violations": 1,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "Add, as the last RUN before `USER` (after the app's code is copied): `RUN python -m compileall -q -j 0 $(python -c 'import sysconfig; p = sysconfig.get_paths(); print(p[\"stdlib\"], p[\"purelib\"])') || true; python -m compileall -q -j 0 /app`. It compiles the standard library and the installed packages as `pip install` does, reporting a file that does not compile without failing on it, then the app's own code, whose failure fails the build. Poetry and uv install without compiling, the python image ships its standard library without bytecode, and a non-root runtime user cannot write `__pycache__`, so without it every process the container starts recompiles its imports. See --playbook python-bytecode.",
         "example": ""
       },
       {
@@ -2596,6 +2903,9 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [
+          "docker/backup/Dockerfile"
+        ],
         "fix": "",
         "example": ""
       },
@@ -2608,6 +2918,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2620,19 +2931,21 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.fleet_skills_present",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.245.0",
-        "violations": 0,
+        "violations": 1,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "Emit each into `.claude/skills/<name>/SKILL.md` (`luxarch --emit <name>-skill`) and commit them. `/fleet-start` opens a session (and resumes one after a compact) from LuxPM; `/wrap-up` closes out work with evidence (tests, every red in touched files, docs, gate, LuxPM); `/adversarial` attacks a change before it is called done; `/pin-bump` upgrades the guards and re-emits what moved; `/escalate` files a guard escalation the fleet way; `/luxpm-audit` triages the whole LuxPM backlog; `/owner-decisions` asks the owner each waiting question with its evidence and recommendation; `/release` cuts an app release; `/adversarial-audit` attacks the whole platform slice by slice, from `--sweep attack-surface`. Never hand-edit one: re-emit to update, and `repo.emitted_assets_current` tells you when.",
         "example": ""
       },
       {
@@ -2644,6 +2957,33 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.land_queue_declared",
+        "status": "INERT",
+        "since": "0.388.1",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": true,
+        "inert_reason": "`[agents] roles` declares 0 role(s): one agent lands one branch at a time, so no queue is needed",
+        "unjudged": [],
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.agent_roles_declared",
+        "status": "INERT",
+        "since": "0.389.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": true,
+        "inert_reason": "no native app tree with its own CLAUDE.md below the root (luxios's block, an Xcode project or a Swift package): one agent works here",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2656,19 +2996,21 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.log_fields_explicit",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.269.0",
-        "violations": 0,
+        "violations": 3,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "Name every field at the call site: `logger.info(\"evt\", extra={\"order_id\": o.id, \"status\": s})`, directives (`exc_info=True`) on the call itself, identifiers rather than whole objects, and a caught error as `\"error_type\": type(e).__name__` with `exc_info=True`, never `str(e)` (`luxarch --sweep log-error-text` prints a patch for most sites). A splat, a mapping built elsewhere or a `model_dump()` can carry personal data no reviewer sees; the redactor is the backstop, not the control. No exceptions. See --playbook logging.",
         "example": ""
       },
       {
@@ -2680,6 +3022,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2692,7 +3035,21 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.guard_images_run_through_guard_run",
+        "status": "FAIL",
+        "since": "0.389.0",
+        "violations": 2,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "unjudged": [],
+        "fix": "Run the guard as the guard-run block does: `@$(GUARD_RUN) $(LUXLINT)` (lint), `@$(GUARD_RUN) $(LUXLINT) --mypy`, `@$(GUARD_RUN) $(LUXARCH)`, `@$(GUARD_RUN) $(LUXAUDIT)`, with the guard's own arguments after the image (`@$(GUARD_RUN) $(LUXLINT) --format`). `$(GUARD_RUN)` already mounts the checkout at /repo, caps the container at HEAVY_MEMORY and labels it for the land queue; drop the recipe's own `docker run --rm -v \u2026` words. Paste the block above the recipes with `luxarch --emit guard-run` when the Makefile has none. A `guard-version-check` recipe is the emitted block: `luxarch --emit guard-version-check --update Makefile` puts it in place of a hand-written one. See --doc FLEET-MAKEFILE-STANDARD (the guard-run block) and --playbook guard-run.",
         "example": ""
       },
       {
@@ -2704,6 +3061,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2716,6 +3074,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2728,6 +3087,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2740,6 +3100,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2752,6 +3113,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2764,6 +3126,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2776,6 +3139,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2788,42 +3152,46 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.emitted_assets_current",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.208.0",
-        "violations": 0,
+        "violations": 33,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "re-emit the asset and re-apply it \u2014 `luxarch --emit <slug>` \u2014 KEEPING your EDIT-THIS settings (registry, app import, exemptions). A revision exists because the previous version was wrong in a way that mattered: 0.207.0's image block could not produce a valid docker tag at all, and the repos still on the older text cannot build. Presence is not currency; the marker line is how this is checked, so do not edit it.",
         "example": ""
       },
       {
         "rule": "repo.luxpm_receipt_current",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.211.0",
-        "violations": 0,
+        "violations": 1,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "re-issue it and commit the text VERBATIM: `luxpm_issue_sync_receipt` for this project, written to `.luxpm-receipt`. Editing any byte invalidates the signature, which is the point \u2014 the counts are the TRACKER's statement, not the repo's. If it names a different repository_url it was copied from a sibling and attests nothing about this one.",
         "example": ""
       },
       {
         "rule": "repo.luxpm_backlog_triaged",
-        "status": "PASS",
+        "status": "INERT",
         "since": "0.252.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
-        "inert": false,
-        "inert_reason": "",
+        "inert": true,
+        "inert_reason": "`.luxpm-receipt` is stale or undated (issued 2026-12-01T13:56:07+00:00) \u2014 the backlog counts are only trusted from a verified receipt (`repo.luxpm_receipt_current` says what to fix). NOT a clearance",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2836,6 +3204,7 @@
         "deferred": false,
         "inert": true,
         "inert_reason": "this run is WRITING the status files (`make status`), so the files on disk are the ones it is replacing \u2014 judging them would record a red about themselves in the committed snapshot. The next `make check` judges what was written",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2848,6 +3217,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2860,6 +3230,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2872,6 +3243,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2884,6 +3256,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2896,6 +3269,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2908,6 +3282,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2920,6 +3295,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2932,6 +3308,7 @@
         "deferred": false,
         "inert": true,
         "inert_reason": "no `scripts/ops/` directory beside any app package, so there is no one-off operator script to judge (a script kept elsewhere is not seen: its home is `<component>/scripts/ops/`)",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2944,6 +3321,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -2956,42 +3334,59 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.hooks_wired",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.154.0",
-        "violations": 0,
+        "violations": 9,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "Install the canonical set: `luxarch --emit hooks > <scratch>/install_hooks.py`, then `python3 <scratch>/install_hooks.py` (writes .claude/hooks/ and MERGES the wiring into .claude/settings.json \u2014 your other settings survive). Never hand-write or hand-edit them: eleven repos each grew a divergent copy of the same rule hooks. Re-run to update after a pin bump. The hooks enforce what a file-scanning guard CANNOT judge \u2014 who made an edit (an agent adding `[rules.deferred]`), the command (identity override, silenced `git add`, `rm -rf`), and the turn (unlogged/unpushed work).",
         "example": ""
       },
       {
         "rule": "repo.hooks_current",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.164.0",
-        "violations": 0,
+        "violations": 67,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "Re-run `luxarch --emit hooks > <scratch>/install_hooks.py`, then `python3 <scratch>/install_hooks.py`. It overwrites `.claude/hooks/` from the pinned image and merges the wiring, so this is the whole fix whatever the drift \u2014 a hand-edit, a hook the set has since gained, or a retired one still sitting there. NEVER hand-edit a hook to clear this: the next re-emit discards the edit, and the whole point of emitting them is that every repo runs the byte-identical set. If a hook is WRONG for your repo, escalate it \u2014 a local edit fixes it for one repo and leaves the other thirty broken.",
         "example": ""
       },
       {
         "rule": "repo.allowlist_wellformed",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.165.0",
-        "violations": 0,
+        "violations": 3,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
+        "fix": "An evidence carve-out is an ARRAY of tables \u2014 DOUBLE brackets:\n          [[allowlist.auth_public]]\n          path = \"/health\"\n          evidence = \"<why this is genuinely public>\"\n          added = \"YYYY-MM-DD\"\nSingle brackets (`[allowlist.auth_public]`) still PARSE and then suppress NOTHING \u2014 the carve-out is silently inert and the finding you thought you waived is either still red or about to come back. And every row needs `evidence`: a bare waiver is forbidden everywhere else in the fleet (the site-waiver idiom requires a reason, `[rules.deferred]` requires a line), so it is forbidden here too. Say what makes the case genuinely exceptional, not that it is.\nEvery exception row (an allowlist row, a `[rules.deferred]` entry, a declared fact such as `[observability].exempt_reason`) carries the day it was written, `added = \"YYYY-MM-DD\"`, and a deferral is a table: `\"<rule>\" = { reason = \"<why; the tracker issue>\", added = \"YYYY-MM-DD\" }`. `luxarch --stamp-exceptions` prints the patch with each row's real date from git; apply it (a stamp alone asks the owner nothing). See --playbook exceptions-review.",
+        "example": ""
+      },
+      {
+        "rule": "repo.exceptions_reviewed",
+        "status": "INERT",
+        "since": "0.380.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": true,
+        "inert_reason": "3 exception row(s) in .luxarch.toml carry no readable `added` date, so their age is unknown (repo.allowlist_wellformed reds them). Stamp them: `luxarch --stamp-exceptions`",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3004,6 +3399,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3016,6 +3412,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3028,6 +3425,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3040,6 +3438,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3052,6 +3451,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3064,19 +3464,21 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.compose_conventions",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.37.0",
-        "violations": 0,
+        "violations": 3,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "ONE compose.yml per repo \u2014 rename with `git mv compose.yaml compose.yml` (env differences in .env.<env>, no per-env overlay files); every image built OUTSIDE compose (no build:); the app image is ${REGISTRY}/luxardolabs/<repo>:${TAG:?} (never :latest/${TAG:-latest}; bare <repo>:local only for an offline local build); the test image is `image: ${TEST_IMAGE}` and another image the repo builds to verify with is `image: <name>:${TEST_TAG}`, never a :test tag (literal, through a variable, a default or the committed .env) and never one a recipe builds, retags or runs: `$(TEST_IMAGE)` / `<name>:$(TEST_TAG)` there; a committed .env.example; every container_name <repo>_-prefixed. Guard images untouched. See --doc FLEET-BUILD-DEPLOY-STANDARD.",
         "example": ""
       },
       {
@@ -3088,6 +3490,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3100,6 +3503,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3112,6 +3516,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3124,6 +3529,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3136,6 +3542,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3148,6 +3555,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3160,6 +3568,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3172,18 +3581,22 @@
         "deferred": false,
         "inert": true,
         "inert_reason": "the deployed stack in the committed compose files runs no Jaeger \u2014 nothing to check",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.compose_healthcheck_canonical",
-        "status": "INERT",
+        "status": "PASS",
         "since": "0.376.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
-        "inert": true,
-        "inert_reason": "the runtime of a service on an image this repo builds is not read, so its one healthcheck is undecided: service `luxanalytics_backup` (its image is FROM `postgres:16-alpine`, no runtime this rule knows)",
+        "inert": false,
+        "inert_reason": "",
+        "unjudged": [
+          "compose.yml"
+        ],
         "fix": "",
         "example": ""
       },
@@ -3196,6 +3609,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3208,6 +3622,33 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.compose_file_mounts_fail_closed",
+        "status": "FAIL",
+        "since": "0.390.0",
+        "violations": 1,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "unjudged": [],
+        "fix": "--playbook compose-hygiene",
+        "example": ""
+      },
+      {
+        "rule": "repo.front_upstream_pinned",
+        "status": "PASS",
+        "since": "0.390.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3220,6 +3661,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3232,6 +3674,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3244,6 +3687,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3256,6 +3700,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3268,19 +3713,47 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.prod_host_declared",
+        "status": "INERT",
+        "since": "0.389.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": true,
+        "inert_reason": "no `[prod_host]` declares that this repo's prod stack is a compose stack behind a prod host's edge (a prod on kustomize or a platform of its own is not judged). A compose prod stack on a fleet prod host declares it. Declare how the prod stack is reached, in `.luxarch.toml`: `[prod_host]` with `front` (\"nginx\": its own nginx takes the request, or \"app\": the app itself), `service` (the compose service the prod edge hands requests to), `network` (the prod host's edge network), `edge` (the edge's pinned address on it) and `address` (this front's pinned address, from infra's table). --doc FLEET-BUILD-DEPLOY-STANDARD, \"The prod edge\"",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.test_block_wired",
-        "status": "PASS",
+        "status": "FAIL",
         "since": "0.271.0",
-        "violations": 0,
+        "violations": 1,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
-        "fix": "",
+        "unjudged": [],
+        "fix": "Paste `luxarch --emit test-block` below the build core (`luxarch --emit build-core`; and below the image block when the repo has one) and delete the hand-written `test` (keep `test-db-up`/`test-db-down` only if another target, such as db-verify, calls them); set TEST_SERVICES (the backing services) and TEST_ENV (their URLs) above it, and never commit PYTEST_ARGS. Each test service: a healthcheck that is only the probe (Postgres: `pg_isready -h 127.0.0.1 -U <user> -d <db>`); no `container_name`, fixed host port, `network_mode`, bind-mounted or named volume, or named or shared network. A TEST_ENV value holding a quote, `$`, backslash or backtick goes in an `--env-file` git tracks (`test-suite.env`). LUXLINT is luxlint 0.67.0 or later in every value it can take. A `$(if \u2026)` fallback branch of the luxlint pin is pinned as `luxlint:$(LUXLINT_VERSION)`, never `luxlint:local`: the fleet never runs `:local`, and an offline run uses the one declared offline profile. See --doc FLEET-MAKEFILE-STANDARD \u00a71.",
+        "example": ""
+      },
+      {
+        "rule": "repo.test_suite_parallel",
+        "status": "FAIL",
+        "since": "0.390.0",
+        "violations": 1,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "unjudged": [],
+        "fix": "Delete the TEST_WORKERS line: the block's `auto` runs one worker per CPU and 800 MiB the suite container may use, never more than the test Redis has databases. Each worker has its own database, its own Redis database and its own process. The remedy for each reason a suite was held back (one shared database, one Redis, one bucket, state in the process, no pytest-xdist) is in the playbook, \"Parallel runs\"",
         "example": ""
       },
       {
@@ -3292,6 +3765,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3304,6 +3778,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3316,6 +3791,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3328,6 +3804,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3340,6 +3817,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3352,6 +3830,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3364,6 +3843,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3376,6 +3856,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3388,6 +3869,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3400,6 +3882,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3412,6 +3895,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3424,6 +3908,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3436,6 +3921,7 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
@@ -3448,37 +3934,39 @@
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       },
       {
         "rule": "repo.entrypoint_execs",
         "status": "PASS",
-        "since": "0.27.0",
+        "since": "0.380.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
+        "unjudged": [],
         "fix": "",
         "example": ""
       }
     ],
     "summary": {
-      "PASS": 79,
-      "FAIL": 0,
+      "PASS": 70,
+      "FAIL": 13,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 4
+      "INERT": 8
     }
   },
   "summary": {
-    "PASS": 243,
-    "FAIL": 1,
+    "PASS": 234,
+    "FAIL": 23,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 43
+    "INERT": 45
   },
-  "commit": "60243055c9d0cf6ed47f25d9509887c9c27d1e8c",
-  "generated_at": "2026-12-01T04:22:47Z"
+  "commit": "dbb97c8b4fed7b4486c4fe9b50a5adc0af94f4ae",
+  "generated_at": "2026-12-23T08:59:31Z"
 }

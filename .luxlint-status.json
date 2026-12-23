@@ -1,6 +1,6 @@
 {
   "guard": "luxlint",
-  "guard_version": "0.84.0",
+  "guard_version": "0.89.0",
   "repo": "/repo",
   "source": [
     "app",
@@ -61,10 +61,26 @@
     },
     {
       "rule": "secret.githooks_wired",
-      "status": "PASS",
+      "status": "FAIL",
       "since": "0.10.0",
-      "violations": 0,
-      "sites": [],
+      "violations": 3,
+      "sites": [
+        {
+          "path": "hooks/pre-commit",
+          "line": null,
+          "detail": "hooks/pre-commit is not the hook this luxlint emits (the commit identity gate and the staged secret scan): a hand-edited or older copy can scan nothing and still pass a token check. Re-run `luxlint --emit-hooks | sh` and commit hooks/."
+        },
+        {
+          "path": "hooks/pre-push",
+          "line": null,
+          "detail": "hooks/pre-push is not the hook this luxlint emits (the secret scan of what each push publishes, the last net before anything goes public): a hand-edited or older copy can scan nothing and still pass a token check. Re-run `luxlint --emit-hooks | sh` and commit hooks/."
+        },
+        {
+          "path": "hooks/commit-msg",
+          "line": null,
+          "detail": "hooks/commit-msg is not the hook this luxlint emits (the scan of the commit MESSAGE, which is published with the commit): a hand-edited or older copy can scan nothing and still pass a token check. Re-run `luxlint --emit-hooks | sh` and commit hooks/."
+        }
+      ],
       "deferred": false
     },
     {
@@ -94,7 +110,7 @@
     {
       "rule": "lint.eslint",
       "status": "PASS",
-      "since": "0.18.0",
+      "since": "0.85.0",
       "violations": 0,
       "sites": [],
       "deferred": false
@@ -199,13 +215,13 @@
     }
   ],
   "summary": {
-    "PASS": 21,
-    "FAIL": 0,
+    "PASS": 20,
+    "FAIL": 1,
     "XFAIL": 0,
     "XPASS": 0,
     "INERT": 2
   },
   "mypy": "separate: `luxlint --mypy` ([mypy].baseline ratchet)",
-  "commit": "60243055c9d0cf6ed47f25d9509887c9c27d1e8c",
-  "generated_at": "2026-12-01T04:22:47Z"
+  "commit": "dbb97c8b4fed7b4486c4fe9b50a5adc0af94f4ae",
+  "generated_at": "2026-12-23T08:59:31Z"
 }

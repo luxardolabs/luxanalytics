@@ -111,7 +111,12 @@ services:
     oom_score_adj: -500
     logging: *logging
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - type: bind
+        source: ./nginx/nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+        bind:
+          create_host_path: false
       - ./nginx/conf.d:/etc/nginx/conf.d:ro
       # TLS certificates from the host: TLS_CERTS_DIR in .env.dev
       - ${TLS_CERTS_DIR:-./nginx/ssl}:/etc/nginx/ssl:ro
@@ -130,9 +135,13 @@ services:
   # Daily pg_dump keeping the newest 14 (scripts/backup.sh; LUXANALYTI-14), on when
   # COMPOSE_PROFILES includes `backup` (prod). Dumps land in ./backups beside the stack; `make prod-backup` still pulls one off-node.
   luxanalytics_backup:
-    # Alpine with the PostgreSQL 16 client and scripts/backup.sh baked in (docker/backup/Dockerfile),
-    # released with the app at the same TAG: the node holds no file beside compose.yml and .env.
-    image: ${REGISTRY:?set REGISTRY in .env.<env>}/luxardolabs/luxanalytics-backup:${TAG:?make dev-deploy / make prod-deploy pins TAG in .env.<env>}
+    # The database's own image, for its pg_dump. The deploy sends the script beside compose.yml
+    # (PROD_FILES in the Makefile).
+    image: postgres:16-alpine
+    entrypoint: ["sh", "/usr/local/bin/backup.sh"]
+    # The image declares its data path a volume; this service keeps nothing there.
+    tmpfs:
+      - /var/lib/postgresql/data
     container_name: luxanalytics_backup
     profiles: ["backup"]
     restart: unless-stopped
@@ -145,6 +154,12 @@ services:
       PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.<env>}
     volumes:
       - ./backups:/backups
+      - type: bind
+        source: ./scripts/backup.sh
+        target: /usr/local/bin/backup.sh
+        read_only: true
+        bind:
+          create_host_path: false
     # Red when no scheduled dump is from the last two days (a run of failed dumps). `! -mmin -0`
     # skips a file dated in the future, which would otherwise keep it green forever.
     healthcheck:

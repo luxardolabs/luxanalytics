@@ -10,10 +10,8 @@ error never turns into a refused request (swallow_errors). Redis being down must
 dashboard down. Nothing here is a spend or quota ceiling, which would have to fail closed.
 """
 
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.errors import RateLimitExceeded
+from slowapi import Limiter
 from starlette.requests import Request
-from starlette.responses import Response
 
 from app.core.client_ip import client_ip_from_request
 from app.core.config import settings
@@ -49,10 +47,3 @@ limiter = Limiter(
     swallow_errors=True,
     headers_enabled=True,
 )
-
-
-def rate_limit_exceeded_handler(request: Request, exc: Exception) -> Response:
-    """slowapi's 429 (with Retry-After), registered for RateLimitExceeded only."""
-    if not isinstance(exc, RateLimitExceeded):
-        raise exc
-    return _rate_limit_exceeded_handler(request, exc)

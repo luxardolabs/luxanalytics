@@ -18,9 +18,10 @@ class StallingProxy:
 
     delay = 0.0
 
-    def __init__(self, host: str, port: int) -> None:
+    def __init__(self, host: str, port: int, path: str = "") -> None:
         self.host = host
         self.port = port
+        self.path = path  # the database number: each test worker has its own
         self.port_listening = 0
         self._flowing = threading.Event()
         self._flowing.set()
@@ -35,7 +36,7 @@ class StallingProxy:
 
     @property
     def url(self) -> str:
-        return f"redis://{self.netloc}/0"
+        return f"redis://{self.netloc}{self.path}"
 
     def stall(self) -> None:
         self._flowing.clear()
@@ -102,7 +103,7 @@ class StallingProxy:
 @contextmanager
 def stalling_proxy(redis_url: str) -> Iterator[StallingProxy]:
     parts = urlsplit(redis_url)
-    proxy = StallingProxy(parts.hostname or "", parts.port or 6379)
+    proxy = StallingProxy(parts.hostname or "", parts.port or 6379, parts.path)
     proxy.start()
     try:
         yield proxy

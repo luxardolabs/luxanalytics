@@ -1,7 +1,7 @@
 """GET /health/ready, the container healthcheck's route: 2xx only while the database answers, within
 a bound, so a stopped or wedged database turns the container unhealthy (fw.compose_app_healthcheck_ready).
-The database's answer is the emitted db-wait's database_ready on the route's engine; these tests hand
-the route an engine that answers, refuses or hangs.
+The database's answer is the emitted db-wait's database_ready on the route's session factory; these tests hand
+the route a factory that answers, refuses or hangs.
 """
 
 import asyncio
@@ -15,7 +15,7 @@ from sqlalchemy.exc import OperationalError
 import app.services.core.health_core_service as health_core_service
 from tests import fake_db_engine
 
-ROUTER = "app.api.v1.routers.system_router"
+ROUTER = "app.web.routers.health_router"
 
 
 @pytest.mark.db
@@ -40,7 +40,7 @@ async def test_ready_answers_503_when_the_database_refuses(
         "SELECT 1", {}, ConnectionRefusedError("connection refused")
     )
     monkeypatch.setattr(
-        sys.modules[ROUTER], "async_engine", fake_db_engine.refuses(refused)
+        sys.modules[ROUTER], "AsyncSessionLocal", fake_db_engine.refuses(refused)
     )
 
     with caplog.at_level(logging.WARNING, logger=ROUTER):
@@ -57,7 +57,9 @@ async def test_ready_answers_503_when_the_database_refuses(
 async def test_ready_answers_503_within_its_bound_when_the_database_hangs(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(sys.modules[ROUTER], "async_engine", fake_db_engine.hangs())
+    monkeypatch.setattr(
+        sys.modules[ROUTER], "AsyncSessionLocal", fake_db_engine.hangs()
+    )
 
     loop = asyncio.get_running_loop()
     started = loop.time()
@@ -74,7 +76,9 @@ async def test_ready_is_answered_for_the_probes_own_host(
 ) -> None:
     """The emitted probe sends `Host: 127.0.0.1:<port>`, which ALLOWED_HOSTS never lists: the route
     is one of the Host check's health paths, so the check does not refuse it."""
-    monkeypatch.setattr(sys.modules[ROUTER], "async_engine", fake_db_engine.answers())
+    monkeypatch.setattr(
+        sys.modules[ROUTER], "AsyncSessionLocal", fake_db_engine.answers()
+    )
 
     response = await client.get("/health/ready", headers={"Host": "127.0.0.1:4000"})
 
@@ -86,7 +90,9 @@ async def test_liveness_answers_while_the_database_hangs(
     client: AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """GET /health does no I/O: it names the build whatever the database does."""
-    monkeypatch.setattr(sys.modules[ROUTER], "async_engine", fake_db_engine.hangs())
+    monkeypatch.setattr(
+        sys.modules[ROUTER], "AsyncSessionLocal", fake_db_engine.hangs()
+    )
 
     response = await asyncio.wait_for(client.get("/health"), 2)
 
@@ -109,7 +115,9 @@ async def test_a_readiness_timeout_never_cancels_the_shared_redis_clients_creati
             raise
         created.append("created")
 
-    monkeypatch.setattr(sys.modules[ROUTER], "async_engine", fake_db_engine.answers())
+    monkeypatch.setattr(
+        sys.modules[ROUTER], "AsyncSessionLocal", fake_db_engine.answers()
+    )
     monkeypatch.setattr(health_core_service, "get_redis_client", slow_creation)
     monkeypatch.setattr(health_core_service, "READY_PING_TIMEOUT_SECONDS", 0.1)
 
@@ -134,7 +142,9 @@ async def test_readiness_reports_a_hanging_redis_within_its_bound(
     async def hanging_client() -> _HangingRedis:
         return _HangingRedis()
 
-    monkeypatch.setattr(sys.modules[ROUTER], "async_engine", fake_db_engine.answers())
+    monkeypatch.setattr(
+        sys.modules[ROUTER], "AsyncSessionLocal", fake_db_engine.answers()
+    )
     monkeypatch.setattr(health_core_service, "get_redis_client", hanging_client)
     monkeypatch.setattr(health_core_service, "READY_PING_TIMEOUT_SECONDS", 0.2)
 

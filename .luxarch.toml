@@ -44,6 +44,7 @@ non_request_files = ["app/db/database.py"]
 # Device.device_type is Apple's UIDevice.current.model, stored verbatim from the SDK
 # (docs/ios-sdk-platform-field.md:22): an OPEN vendor vocabulary (luxarch --playbook enum-typing).
 [[allowlist.enum_freetext_columns]]
+added = "2026-10-07"
 path = "app/models/device_model.py"
 column = "device_type"
 evidence = "Apple's UIDevice.current.model, stored verbatim from the iOS SDK (docs/ios-sdk-platform-field.md:22); Apple adds device families, so the set is open"
@@ -59,11 +60,13 @@ fg = "white"
 lint_logic = true
 
 [[allowlist.enum_freetext_columns]]
+added = "2026-10-07"
 path = "app/models/event_model.py"
 column = "device_type"
 evidence = "UIDevice.current.model per event, as sent by the iOS SDK (docs/ios-sdk-platform-field.md:22); an open Apple set"
 
 [[allowlist.enum_dto_freetext]]
+added = "2026-10-08"
 path = "app/schemas/event_schema.py"
 field = "device_type"
 evidence = "EventInDB.device_type mirrors events.device_type: UIDevice.current.model, an open Apple set"
@@ -78,3 +81,7 @@ push = "agent"
 [dev_host]
 front = "nginx"
 service = "luxanalytics_nginx"
+
+# Who calls the JSON API (fw.api_contract_paths): the Swift SDK, which every app embeds.
+[api]
+consumers = ["luxanalytics-swift"]

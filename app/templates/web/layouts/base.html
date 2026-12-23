@@ -6,9 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}LuxAnalytics{% endblock %}</title>
 
-    {# Tailwind compiled CSS + custom styles #}
+    {# The Tailwind build (static/css/input.css) #}
     <link rel="stylesheet" href="/static/css/app.css?v={{ static_version }}">
-    <link rel="stylesheet" href="/static/css/styles.css?v={{ static_version }}">
 
     {# HTMX + Idiomorph #}
     <script src="/static/vendor/htmx/htmx.min.js?v={{ static_version }}"></script>
@@ -44,6 +43,9 @@
 
     {# ===== MODAL/PANEL CONTAINER ===== #}
     <div id="panel-container"></div>
+
+    {# ===== ERRORS OF REQUESTS THAT SWAP NOTHING (htmx-error-swap.js) ===== #}
+    <div id="htmx-error-region" role="alert" class="fixed top-20 left-1/2 -translate-x-1/2 z-50 w-full max-w-md px-4"></div>
 
     {# ===== TOAST SYSTEM (Alpine.js) ===== #}
     <div x-data="{

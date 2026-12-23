@@ -6,12 +6,10 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
-from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from redis.exceptions import RedisError
-from slowapi.errors import RateLimitExceeded
 from starlette.middleware.sessions import SessionMiddleware
 
 from app.api.v1.routers import router as api_router
@@ -22,29 +20,28 @@ from app.core.instrumentation import (
     export_otel_settings,
     instrument_database,
 )
-from app.core.limiter import limiter, rate_limit_exceeded_handler
+from app.core.limiter import limiter
 from app.core.logging_config import configure_logging
 from app.core.middleware import (
     LoggingMiddleware,
     RateLimitMiddleware,
     SecurityHeadersMiddleware,
-    app_rate_limit_exceeded_handler,
+    apply_security_headers,
 )
-from app.core.rate_limiter import AppRateLimitExceeded
 from app.core.redis_client import close_redis_client
 from app.core.same_origin import SameOriginMiddleware
 from app.core.slash_redirect import SlashRedirect
 from app.core.telemetry import current_trace_ids, shutdown_tracing
 from app.core.trusted_host import AllowedHostsMiddleware
 from app.crud.dashboard_session_crud import ensure_session_generation
-from app.db.database import async_engine
+from app.db.database import AsyncSessionLocal, async_engine
 from app.db.db_wait import wait_for_database
 
 # Every model registered on Base.metadata before anything migrates or queries.
 from app.models import App, Device, Event  # noqa: F401
+from app.schemas.envelope_schema import ERROR_RESPONSES
 from app.schemas.event_schema import INGEST_BODY_COMPONENTS
 from app.utils.exception_handlers import install_error_handlers
-from app.utils.validation_handlers import request_validation_handler
 from app.web.routers import router as web_router
 from app.web.templates import error_templates
 
@@ -85,7 +82,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             "build_timestamp": settings.BUILD_TIMESTAMP,
         },
     )
-    await wait_for_database(async_engine)
+    await wait_for_database(AsyncSessionLocal)
     # A session-state row lost from the table comes back at a fresh generation: everyone signs in
     # again, no revoked cookie returns
     await ensure_session_generation()
@@ -110,7 +107,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.info("Redis connection closed")
     except (RedisError, OSError) as e:
         # Shutdown proceeds either way; record that the close failed instead of hiding it.
-        logger.warning("Redis close failed during shutdown", extra={"error": str(e)})
+        logger.warning(
+            "Redis close failed during shutdown",
+            extra={"error_type": type(e).__name__},
+            exc_info=True,
+        )
     # Last, after the connections above are closed: it returns within TRACE_FLUSH_TIMEOUT_MILLIS
     # however the collector behaves.
     shutdown_tracing(timeout_millis=TRACE_FLUSH_TIMEOUT_MILLIS)
@@ -144,6 +145,8 @@ def create_application() -> FastAPI:
         redoc_url="/redoc" if settings.DEBUG else None,
         openapi_url="/openapi.json" if settings.DEBUG else None,
         lifespan=lifespan,
+        # Every 4XX and 5XX answer in the spec is the one error model install_error_handlers sends.
+        responses=ERROR_RESPONSES,
         # FastAPI would add unredacted OTLP exporters from the OTEL environment at startup, for
         # metrics and logs too; configure_app_tracing is the one place tracing is configured.
         telemetry={"auto_configure": False},
@@ -165,7 +168,7 @@ def create_application() -> FastAPI:
     # Include routers — web (HTMX/HTML) and API (JSON) separated. First, so the middleware below
     # can name the paths it treats specially by route name.
     app.include_router(web_router)
-    app.include_router(api_router)
+    app.include_router(api_router, prefix="/api/v1")
 
     # Middleware. Starlette's add_middleware PREPENDS, so the LAST one added is the OUTERMOST.
     # Effective order, outer -> inner: AllowedHosts, SameOrigin, SecurityHeaders, CORS, RateLimit,
@@ -201,7 +204,7 @@ def create_application() -> FastAPI:
     )
     # Outside CORS, the rate limit and logging, so their refusals and a preflight carry the page
     # policy; inside the two refusers below, which answer with a stricter policy of their own.
-    app.add_middleware(SecurityHeadersMiddleware, environment=settings.ENVIRONMENT)
+    app.add_middleware(SecurityHeadersMiddleware)
     # The SDK ingest routes authenticate by HMAC or DSN, never by a cookie, so a cross-site POST
     # there carries no victim's session: a WebView client (CORS_ORIGINS) posts with its own Origin.
     app.add_middleware(
@@ -221,16 +224,11 @@ def create_application() -> FastAPI:
 
     # The canonical exception handler renders its error page/partial through this instance.
     app.state.templates = error_templates
-    # The canonical handlers, on the app and on every sub-app mounted on it (after the mounts above).
-    install_error_handlers(app)
-    # A refused (422) request: JSON on /api, an HTML partial or page on the web routes, and a toast
-    # for a route whose caller swaps nothing. Replaces the asset's validation handler on this app.
-    app.add_exception_handler(RequestValidationError, request_validation_handler)
-    # Per-route limits (slowapi): the limiter is found on app.state; a refusal is a 429 + Retry-After.
+    # Every error answer: the one error model on /api, an HTML partial or page on the web routes. On
+    # the app and on every sub-app mounted on it (after the mounts above).
+    install_error_handlers(app, headers=apply_security_headers)
+    # Per-route limits (slowapi) find their limiter on app.state.
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
-    # The per-device and per-app limits (after authentication), answered like the IP limit's 429.
-    app.add_exception_handler(AppRateLimitExceeded, app_rate_limit_exceeded_handler)
 
     _publish_ingest_schemas(app)
 
