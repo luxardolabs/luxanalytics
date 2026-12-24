@@ -7,7 +7,8 @@
   "summary": {
     "PASS": 148,
     "FAIL": 0,
-    "XFAIL": 0
+    "XFAIL": 0,
+    "INERT": 1
   },
   "vulnerable": [],
   "deferred": [],
@@ -18,21 +19,14 @@
   "by_public_version": [],
   "warnings": [],
   "image": {
-    "ref": "luxardolabs/luxanalytics:2026.12.1",
-    "inert": false,
-    "inert_reason": "",
+    "ref": "luxardolabs/luxanalytics:2026.12.2",
+    "inert": true,
+    "inert_reason": "luxardolabs/luxanalytics:2026.12.2: not in the registry, so nothing was released at this VERSION. A deploy that pins `:sha-\u2026` is not visible from the mount; name it in `[image] refs`",
     "error": "",
-    "not_released": [],
-    "os": [
-      {
-        "image": "luxardolabs/luxanalytics:2026.12.1",
-        "declared": "luxardolabs/luxanalytics:{version}",
-        "title": "luxanalytics",
-        "family": "debian",
-        "name": "13.8",
-        "eosl": false
-      }
+    "not_released": [
+      "luxardolabs/luxanalytics:2026.12.2"
     ],
+    "os": [],
     "vulnerable": [],
     "deferred": []
   },
@@ -41,6 +35,6 @@
     "expired": [],
     "unjudged": []
   },
-  "commit": "9d554833bda2f965e39865bc654535ae09bc89f9",
-  "generated_at": "2026-12-24T01:03:58Z"
+  "commit": "cba84a0c645f08353f2a066450b66a7e108803a8",
+  "generated_at": "2026-12-24T02:24:53Z"
 }

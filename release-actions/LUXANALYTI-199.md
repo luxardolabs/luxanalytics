@@ -1,4 +1,0 @@
-- Everyone signs in to the dashboard once more after the deploy: a session now carries a mark of the username and password that opened it, and ends when either changes.
-- Tell API clients: a request whose events carry more than 50,000 metadata entries in all is refused with 413 (split the batch, as the Swift SDK does from 1.1.0); a property value over 16 KB is cut, and an event's properties past 64 KB are dropped. docs/event-format.md has the limits.
-- Tell dashboard users: session lengths, dwell times and journeys now follow the times the events happened, so the figures change; "Authentication Failures" is "Authentication Attempts".
-- Self-hosters: an unreadable LOGIN_RATE_LIMIT now refuses to start; a dashboard form over 64 KB is refused; FORWARDED_ALLOW_IPS is no longer read (TRUSTED_PROXIES names the proxies).

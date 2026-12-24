@@ -715,7 +715,7 @@
   "info": {
     "description": "Analytics Event Collector API with Dashboard",
     "title": "LuxAnalytics",
-    "version": "2026.12.1"
+    "version": "2026.12.2"
   },
   "openapi": "3.1.0",
   "paths": {
