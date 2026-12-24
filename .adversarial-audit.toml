@@ -67,64 +67,71 @@ jobs = 3
 # ── Attacked slices (copied from the sweep at the commit audited; never computed) ──
 
 [slices."web/routers/auth_router"]
-fingerprint = "7b3a248f0becac1932af6535d167b4b9d2566d81b30258e64a05faac3e60b0b0"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
-findings = ["LUXANALYTI-99", "LUXANALYTI-102", "LUXANALYTI-115", "LUXANALYTI-116", "LUXANALYTI-117"]
+fingerprint = "6cc50f8146ed0d9bdad264dd6ba9e221ac3c14c8657ded2baea22e41fc4496cb"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b"]
 
 [slices."api/v1/routers/events_router"]
-fingerprint = "913df166d7d7c93df122fd86cf23f2f224795dc542acbc4ba02b2288ad1de1f9"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
-findings = ["LUXANALYTI-97", "LUXANALYTI-100", "LUXANALYTI-103"]
+fingerprint = "8dad1fb72507994b59b129b28059705605241a322721969474895f60fd64008c"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b"]
+
+[slices."api/v2/routers/events_router"]
+fingerprint = "797209ec9a5260df77bf33116cb1ad6f629b65ac4b3c7e13f11a9778561c2491"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b"]
 
 [slices."entry-points"]
-fingerprint = "1f66599bf1a019e3088af723f1a7d556a69a7d1931102c6fe54e2547aad2fb0b"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
+fingerprint = "1f91153f56a6431c69ca1ead744a374669cdccdf26a6ee307f0bf8048e4fe79f"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b"]
+
+[slices."jobs"]
+fingerprint = "efc090fa8ad9fe9d08ef15e25934efc952441bc982731ac5362ac7e6829f00f0"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
 findings = []
 
 [slices."web/routers/apps_router"]
-fingerprint = "835f64bd8ae4786f50784b5094c6e7e1eb4f9cd53650359178858382d005280b"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
-findings = ["LUXANALYTI-104", "LUXANALYTI-105", "LUXANALYTI-106", "LUXANALYTI-118"]
-
-[slices."jobs"]
-fingerprint = "e3cf21c232812365b75f94b92bbdc611cde142e99f635a9a3cb046ec696e930c"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
-findings = ["LUXANALYTI-97", "LUXANALYTI-101", "LUXANALYTI-102", "LUXANALYTI-119", "LUXANALYTI-120"]
+fingerprint = "9b1177ede7ab352476985b1f7eb3d218e1e238b64ee9a0a866863028b697ca84"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b", "264970d"]
 
 [slices."main"]
-fingerprint = "e3cf21c232812365b75f94b92bbdc611cde142e99f635a9a3cb046ec696e930c"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
-findings = ["LUXANALYTI-97", "LUXANALYTI-101", "LUXANALYTI-102", "LUXANALYTI-119", "LUXANALYTI-120"]
+fingerprint = "efc090fa8ad9fe9d08ef15e25934efc952441bc982731ac5362ac7e6829f00f0"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b"]
 
 [slices."web/routers/dashboard_router#dashboard"]
-fingerprint = "59cf99a313d4d3811bb244b5f575782e0c9b0f19d03e6ed413373a28495464ec"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
-findings = ["LUXANALYTI-96", "LUXANALYTI-98", "LUXANALYTI-108", "LUXANALYTI-109", "LUXANALYTI-110", "LUXANALYTI-111", "LUXANALYTI-112", "LUXANALYTI-113", "LUXANALYTI-114"]
+fingerprint = "b24f69af6d0fef653427c56ae89dbace6394a8af47bff9b70aa8a020406ab087"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b", "264970d", "2342c5d"]
 
-[slices."web/routers/dashboard_router#root"]
-fingerprint = "24a2d0e37a0bc6b6ee21af637e33edd66e7da4fc5855d4a247e7e9153f480f25"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
-findings = []
+[slices."web/routers/dashboard_router#health"]
+fingerprint = "b59273ac7f10925040b50157f354f1921a4bf7ac01f1b099b985ef70e87d082f"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b"]
 
-[slices."web/routers/dashboard_router#set-app-context"]
-fingerprint = "24a2d0e37a0bc6b6ee21af637e33edd66e7da4fc5855d4a247e7e9153f480f25"
-commit = "38cf7a5"
-date = "2026-10-27"
-epic = "LUXANALYTI-95"
-findings = ["LUXANALYTI-107", "LUXANALYTI-108", "LUXANALYTI-114"]
+[slices."web/routers/system_router"]
+fingerprint = "ab7832e36b52a6b7b5811bbc58d45e1630dc446deb22b0b9e1db8bf09f4b0e17"
+commit = "8c3066f"
+date = "2026-12-23"
+epic = "LUXANALYTI-199"
+findings = ["ba59a4b"]
