@@ -78,21 +78,21 @@ fingerprint = "8dad1fb72507994b59b129b28059705605241a322721969474895f60fd64008c"
 commit = "8c3066f"
 date = "2026-12-23"
 epic = "LUXANALYTI-199"
-findings = ["ba59a4b"]
+findings = ["ba59a4b", "9d55483"]
 
 [slices."api/v2/routers/events_router"]
 fingerprint = "797209ec9a5260df77bf33116cb1ad6f629b65ac4b3c7e13f11a9778561c2491"
 commit = "8c3066f"
 date = "2026-12-23"
 epic = "LUXANALYTI-199"
-findings = ["ba59a4b"]
+findings = ["ba59a4b", "9d55483"]
 
 [slices."entry-points"]
 fingerprint = "1f91153f56a6431c69ca1ead744a374669cdccdf26a6ee307f0bf8048e4fe79f"
 commit = "8c3066f"
 date = "2026-12-23"
 epic = "LUXANALYTI-199"
-findings = ["ba59a4b"]
+findings = ["ba59a4b", "9d55483"]
 
 [slices."jobs"]
 fingerprint = "efc090fa8ad9fe9d08ef15e25934efc952441bc982731ac5362ac7e6829f00f0"
@@ -120,7 +120,7 @@ fingerprint = "b24f69af6d0fef653427c56ae89dbace6394a8af47bff9b70aa8a020406ab087"
 commit = "8c3066f"
 date = "2026-12-23"
 epic = "LUXANALYTI-199"
-findings = ["ba59a4b", "264970d", "2342c5d"]
+findings = ["ba59a4b", "264970d", "2342c5d", "9d55483"]
 
 [slices."web/routers/dashboard_router#health"]
 fingerprint = "b59273ac7f10925040b50157f354f1921a4bf7ac01f1b099b985ef70e87d082f"
