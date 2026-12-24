@@ -8,11 +8,10 @@ FORM_BODY_MAX_BYTES. The API routes have MAX_REQUEST_SIZE (nginx, and the inflat
 import logging
 
 from fastapi import Request
-from starlette.requests import ClientDisconnect
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.utils.v1_errors import refuse
+from app.utils.v1_errors import CLIENT_CLOSED_REQUEST, refuse
 
 logger = logging.getLogger(__name__)
 
@@ -62,8 +61,12 @@ class FormBodyLimitMiddleware:
         while more:
             message = await receive()
             if message["type"] == "http.disconnect":
-                # RateLimitMiddleware answers it, as it does for a body the route was reading
-                raise ClientDisconnect
+                # Nobody reads the answer; the middlewares outside this one need there to be one.
+                gone = await refuse(
+                    request, CLIENT_CLOSED_REQUEST, "Client closed request"
+                )
+                await gone(scope, receive, send)
+                return
             body += message.get("body", b"")
             more = message.get("more_body", False)
             if len(body) > FORM_BODY_MAX_BYTES:

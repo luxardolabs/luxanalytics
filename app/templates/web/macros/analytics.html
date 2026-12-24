@@ -21,8 +21,10 @@ Usage:
 {# `filters`: the page's other query filters as a dict (the view drops the empty ones); each
    value is URL-encoded here, so "&", "#", "+" and "%" in an app id or event name survive.
    `page_url`: the page itself, whose address a pill keeps in step with the window it chose.
-   `hx_include`: a selector of inputs to send as well (what is typed in a filter form). #}
-{% macro time_pills(current_hours, hx_target, base_url, filters={}, page_url=none, hx_include=none) %}
+   `hx_include`: a selector of inputs to send as well (what is typed in a filter form).
+   `form`: the id of a filter form; the chosen window is an input of it, so a request the form was
+   still delaying when a pill was clicked asks for the pill's window. #}
+{% macro time_pills(current_hours, hx_target, base_url, filters={}, page_url=none, hx_include=none, form=none) %}
 {% set periods = [
     (1, '1H'),
     (6, '6H'),
@@ -34,6 +36,9 @@ Usage:
     (0, 'All'),
 ] %}
 <div class="flex gap-1" data-selected="{{ current_hours }}" x-data="{ selected: Number($el.dataset.selected) }">
+    {% if form %}
+    <input type="hidden" name="hours" value="{{ current_hours }}" :value="selected" form="{{ form }}">
+    {% endif %}
     {% for hours, label in periods %}
     {% set query = ([('hours', hours)] + (filters | dictsort)) | urlencode %}
     <button type="button"

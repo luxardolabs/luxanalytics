@@ -10,16 +10,16 @@
 {% block content %}
 {% call page_header(title="Events", description=app_id) %}
     {{ time_pills(hours, '#page-content', content_url, pill_filters, page_url=page_url,
-                  hx_include='#events-filter input[type=text]') }}
+                  hx_include='#events-filter input[type=text]', form='events-filter') }}
 {% endcall %}
 
-{# The window and the app are inputs of the swapped list (events_content.html), so a filter typed
-   after a pill keeps the pill's window. #}
+{# The window is an input of the time pills above, and the app one of this form. #}
 <form id="events-filter"
       hx-get="{{ content_url }}"
       hx-target="#page-content"
       hx-swap="innerHTML"
       hx-trigger="input delay:400ms">
+    <input type="hidden" name="app_id" value="{{ app_id or '' }}">
     {% call filter_bar() %}
         {{ filter_label('Event:') }}
         {{ form_group('', 'event_name', value=event_name or '', placeholder='Filter by event name...', class='w-48') }}

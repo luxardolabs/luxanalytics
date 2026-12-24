@@ -300,7 +300,9 @@ class EventCRUD:
                 literal(cls._BIN_ORIGIN),
             )
         if bucket_key in cls._TRUNC_UNITS:
-            return func.date_trunc(cls._TRUNC_UNITS[bucket_key], Event.received_at)
+            return func.date_trunc(
+                cls._TRUNC_UNITS[bucket_key], Event.received_at, "UTC"
+            )
         raise ValueError(f"Invalid bucket key: {bucket_key}")
 
     async def timeline_buckets(
@@ -320,7 +322,7 @@ class EventCRUD:
     async def hourly_counts(
         self, db: AsyncSession, conditions: Conditions
     ) -> list[Row[Any]]:
-        bucket = func.date_trunc("hour", Event.received_at).label("hour")
+        bucket = func.date_trunc("hour", Event.received_at, "UTC").label("hour")
         query = (
             select(bucket, func.count().label("cnt"))
             .where(and_(true(), *conditions))

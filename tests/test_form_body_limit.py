@@ -85,7 +85,9 @@ async def test_an_ingest_body_past_the_form_limit_is_accepted(
     assert answer.status_code == 200
 
 
-async def test_a_client_that_leaves_mid_form_is_no_server_error() -> None:
+@pytest.mark.parametrize("path", ["/login", "/apps/", "/health", "/metrics", "/none"])
+async def test_a_client_that_leaves_mid_body_is_no_server_error(path: str) -> None:
+    """On the paths no request limit applies to as well."""
     incoming: list[Message] = [
         {"type": "http.request", "body": b"username=a&pass", "more_body": True},
         {"type": "http.disconnect"},
@@ -105,8 +107,8 @@ async def test_a_client_that_leaves_mid_form_is_no_server_error() -> None:
             "http_version": "1.1",
             "method": "POST",
             "scheme": "https",
-            "path": "/login",
-            "raw_path": b"/login",
+            "path": path,
+            "raw_path": path.encode(),
             "root_path": "",
             "query_string": b"",
             "headers": [(b"host", b"localhost"), (b"content-length", b"40")],

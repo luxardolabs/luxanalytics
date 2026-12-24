@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import insert
+from sqlalchemy import insert, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.event_crud import DWELL_SCREENS_SHOWN, OPERATIONS_SHOWN
@@ -323,3 +323,17 @@ async def test_the_tables_of_client_named_things_show_the_busiest(
     assert len(journey["dwell_times"]) == DWELL_SCREENS_SHOWN
     page = await dashboard_client.get(f"/dashboard/performance/content?app_id={APP}")
     assert page.status_code == 200
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("hours", [720, 2160, 0])
+async def test_the_timeline_is_cut_in_utc_whatever_the_database_zone(
+    db: AsyncSession, hours: int
+) -> None:
+    for days in range(5):
+        await _store(db, "tick", ago=timedelta(days=days, hours=3))
+    await db.execute(text("SET LOCAL TIME ZONE 'America/New_York'"))
+
+    timeline = await AnalyticsCoreService(db).get_timeline_data(APP, hours)
+
+    assert sum(point["count"] for point in timeline) == 5

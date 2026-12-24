@@ -97,14 +97,15 @@ async def test_the_events_form_sends_what_is_typed_with_the_current_window(
     dashboard_client: AsyncClient, db: AsyncSession, sample_app: App
 ) -> None:
     await _seed(db)
-    page = (await dashboard_client.get("/dashboard/events?search_q=probe")).text
-    swapped = (await dashboard_client.get("/dashboard/events/content?hours=168")).text
+    page = (await dashboard_client.get("/dashboard/events?search_q=probe&hours=6")).text
 
     form = page.partition('<form id="events-filter"')[2].partition(">")[0]
     assert 'hx-trigger="input delay:400ms"' in form
     assert re.search(r'name="search_q"\s+value="probe"', page)
-    assert '<input type="hidden" name="hours" value="168" form="events-filter">' in (
-        swapped
+    # Bound to the pills' own state: the window a pill just chose, before its answer is back.
+    assert (
+        '<input type="hidden" name="hours" value="6" :value="selected" '
+        'form="events-filter">' in page
     )
 
 
