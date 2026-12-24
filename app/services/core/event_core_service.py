@@ -103,12 +103,12 @@ def _latest_device_row(
     """One device's upsert from a batch: its events (event time, event id, row) in time order,
     each later event's keys over the earlier ones. An offline queue flushes oldest first, so the
     first event is the stalest; a key no event sent stays None (the upsert then keeps the stored
-    value). Equal event times are ordered by event id, as the profile's device rows order them
+    value), and a value sent empty is one not sent. Equal event times are ordered by event id, as the profile's device rows order them
     (event_crud `_latest_sent`), so both pick the same event."""
     ordered = sorted(rows, key=lambda row: (row[0], row[1]))
-    merged = dict(ordered[0][2])
-    for _, _, row in ordered[1:]:
-        merged.update({key: value for key, value in row.items() if value is not None})
+    merged: dict[str, Any] = dict.fromkeys(ordered[0][2])
+    for _, _, row in ordered:
+        merged.update({k: v for k, v in row.items() if v is not None and v != ""})
     return merged
 
 
@@ -190,7 +190,9 @@ class EventCoreService:
                     if client_id in seen_client_ids:
                         continue
                     seen_client_ids.add(client_id)
-                event_id = str(uuid.uuid4())
+                # Ascending in the batch's order: the SDK's times are whole seconds, and the id is
+                # what orders the events of one second.
+                event_id = str(uuid.uuid7())
                 metadata = event_data.metadata or {}
 
                 device_id = metadata.get("device_id")

@@ -56,6 +56,22 @@ async def ensure_sdk_app(db: AsyncSession) -> AppRow:
     return app
 
 
+def makes_a_dsn(external_url: str) -> bool:
+    """Whether a DSN can be built on this base URL: http(s), a host, a real port if any, and no user
+    info (the DSN puts the app's public id there)."""
+    try:
+        base = urlsplit(external_url)
+        _ = base.port  # raises ValueError when it is no port number
+    except ValueError:
+        return False
+    return (
+        base.scheme in ("http", "https")
+        and bool(base.hostname)
+        and "@" not in base.netloc
+        and not any(c.isspace() for c in external_url)
+    )
+
+
 def dsn_for(app: AppRow, external_url: str) -> str:
     """https://PUBLIC_ID@host[:port]/api/v1/events/PROJECT_ID on the public base URL."""
     base = urlsplit(external_url)
@@ -66,8 +82,7 @@ def dsn_for(app: AppRow, external_url: str) -> str:
 
 async def main() -> int:
     external_url = settings.EXTERNAL_URL or ""
-    base = urlsplit(external_url)
-    if base.scheme not in ("http", "https") or not base.hostname:
+    if not makes_a_dsn(external_url):
         sys.stderr.write(
             "EXTERNAL_URL must be an http(s) URL with a host; the DSN is built from it\n"
         )

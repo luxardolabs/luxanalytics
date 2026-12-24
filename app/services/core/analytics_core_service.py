@@ -620,12 +620,18 @@ class AnalyticsCoreService:
                 if needs_attention:
                     attention_ops.append(op)
 
+            total_operations = int(global_result.operations)
+            among = (
+                f" of the {len(operations)} most measured"
+                if total_operations > len(operations)
+                else ""
+            )
             insights = []
             if fast_ops:
                 insights.append(
                     {
                         "type": "positive",
-                        "title": f"{len(fast_ops)} operations performing excellently",
+                        "title": f"{len(fast_ops)}{among} operations performing excellently",
                         "description": f"'{fast_ops[0]['operation']}' median within fastest 50%",
                     }
                 )
@@ -633,7 +639,7 @@ class AnalyticsCoreService:
                 insights.append(
                     {
                         "type": "warning",
-                        "title": f"{len(slow_ops)} operations consistently slow",
+                        "title": f"{len(slow_ops)}{among} operations consistently slow",
                         "description": f"'{slow_ops[0]['operation']}' p95 exceeds global threshold",
                     }
                 )
@@ -641,7 +647,7 @@ class AnalyticsCoreService:
                 insights.append(
                     {
                         "type": "attention",
-                        "title": f"{len(attention_ops)} operations need attention",
+                        "title": f"{len(attention_ops)}{among} operations need attention",
                         "description": "Low success rates or poor performance",
                     }
                 )
@@ -657,7 +663,7 @@ class AnalyticsCoreService:
             return {
                 "operations": operations,
                 "total_measurements": int(global_result.total),
-                "operation_count": int(global_result.operations),
+                "operation_count": total_operations,
                 "performance_summary": {
                     "global_stats": gs,
                     "performance_thresholds": thresholds,

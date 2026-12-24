@@ -158,3 +158,25 @@ async def test_htmx_keeps_no_page_in_the_browsers_storage(
     page = (await dashboard_client.get("/dashboard/overview")).text
 
     assert """<meta name="htmx-config" content='{"historyCacheSize": 0}'>""" in page
+
+
+async def test_an_all_apps_page_link_stays_on_all_apps(
+    dashboard_client: AsyncClient, db: AsyncSession, sample_app: App
+) -> None:
+    for _ in range(30):
+        await _seed(db)
+    page = (await dashboard_client.get("/dashboard/events")).text
+    link = re.findall(r'href="(/dashboard/events\?[^"]*page=2[^"]*)"', page)[0]
+    await _select(dashboard_client, "other_app")
+
+    second = (await dashboard_client.get(link.replace("&amp;", "&"))).text
+
+    assert second.count("Probe Test App") + second.count("Probe Other App") == 10
+    assert "Probe Test App" in second
+    assert await _selected(dashboard_client, link.replace("&amp;", "&")) == ""
+    switched = await dashboard_client.post(
+        "/set-app-context",
+        data={"app_id": "test_app"},
+        headers={"HX-Current-URL": f"{ORIGIN}{link.replace('&amp;', '&')}"},
+    )
+    assert "all_apps" not in switched.headers["HX-Redirect"]

@@ -63,7 +63,18 @@ async def test_the_dsn_points_at_the_project_ingest_route(db: AsyncSession) -> N
 
 @pytest.mark.parametrize(
     "external_url",
-    ["", "collector.example.com", "//collector.example.com", "https://", "https:///x"],
+    [
+        "",
+        "collector.example.com",
+        "//collector.example.com",
+        "https://",
+        "https:///x",
+        "https://collector.example.com:port",
+        "https://collector.example.com:99999",
+        "https://user@collector.example.com",
+        "https://collector example.com",
+        "http://[::1",
+    ],
 )
 async def test_an_external_url_that_makes_no_dsn_is_refused(
     monkeypatch: pytest.MonkeyPatch,
@@ -77,3 +88,11 @@ async def test_an_external_url_that_makes_no_dsn_is_refused(
     printed = capsys.readouterr()
     assert printed.out == ""
     assert "EXTERNAL_URL" in printed.err
+
+
+@pytest.mark.parametrize(
+    "external_url",
+    ["https://collector.example.com", "http://localhost:4000", "http://[::1]:4000/"],
+)
+def test_an_ordinary_external_url_makes_a_dsn(external_url: str) -> None:
+    assert seed_sdk_app.makes_a_dsn(external_url)

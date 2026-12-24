@@ -19,7 +19,6 @@ from sqlalchemy import (
     func,
     literal,
     null,
-    or_,
     select,
     text,
     true,
@@ -345,6 +344,13 @@ class EventCRUD:
             else_=null(),
         )
 
+    @staticmethod
+    def _operation() -> ColumnElement[str]:
+        """The operation a measurement names; one that names none, or an empty one, is "unknown"."""
+        return func.coalesce(
+            func.nullif(Event.properties["operation"].astext, ""), "unknown"
+        )
+
     @classmethod
     def _duration_ms(cls) -> ColumnElement[float]:
         return cls._number("duration_ms")
@@ -354,7 +360,7 @@ class EventCRUD:
     ) -> list[Row[Any]]:
         """Performance stats of the OPERATIONS_SHOWN most measured operations (percentile_cont)."""
         duration_col = self._duration_ms()
-        operation_col = Event.properties["operation"].astext
+        operation_col = self._operation()
         success_col = Event.properties["success"].astext
 
         query = (
@@ -388,9 +394,7 @@ class EventCRUD:
         duration_col = self._duration_ms()
         query = select(
             func.count().label("total"),
-            func.count(
-                func.distinct(func.coalesce(Event.properties["operation"].astext, ""))
-            ).label("operations"),
+            func.count(func.distinct(self._operation())).label("operations"),
             func.min(duration_col).label("min"),
             func.max(duration_col).label("max"),
             func.avg(duration_col).label("mean"),
@@ -406,13 +410,13 @@ class EventCRUD:
         self,
         db: AsyncSession,
         conditions: Conditions,
-        operations: Sequence[str | None],
+        operations: Sequence[str],
         bounds: Sequence[int],
-    ) -> dict[str | None, list[int]]:
+    ) -> dict[str, list[int]]:
         """{operation: how many of its measurements fall in each band}, for `operations`: up to and including each
         of the ascending `bounds` in whole milliseconds, then above the last."""
         duration = func.floor(self._duration_ms())
-        operation = Event.properties["operation"].astext
+        operation = self._operation()
         edges = [None, *bounds, None]
         bands = [
             func.count().filter(
@@ -427,10 +431,7 @@ class EventCRUD:
             .where(
                 and_(true(), *conditions),
                 Event.properties.has_key("duration_ms"),
-                or_(
-                    operation.in_([name for name in operations if name is not None]),
-                    operation.is_(None),
-                ),
+                operation.in_(operations),
             )
             .group_by(operation)
         )
@@ -779,34 +780,41 @@ class EventCRUD:
     async def get_exit_screens(
         self, db: AsyncSession, hours: int = 720, app_id: str | None = None
     ) -> list[tuple[str, int]]:
-        """Screens users were on before backgrounding the app."""
+        """Screens users were on before backgrounding the app: the last one each session viewed, if
+        within five minutes. One pass over each session: a `visit` is a screen view and all that
+        follows it up to the next. (Joining every backgrounding to every earlier screen costs the
+        square of a session's events, and a client chooses how many it sends.)"""
         result = await db.execute(
             text("""
-            WITH bg_events AS (
-                SELECT id, app_id, session_id, "timestamp"
+            WITH walked AS (
+                SELECT
+                    app_id, session_id, name, "timestamp",
+                    properties->>'screen' AS screen,
+                    COUNT(*) FILTER (WHERE name = 'screen_viewed') OVER (
+                        PARTITION BY app_id, session_id ORDER BY "timestamp", received_at, id
+                    ) AS visit
                 FROM events
-                WHERE name = 'app_entered_background'
-                  AND session_id IS NOT NULL
+                WHERE session_id IS NOT NULL
+                  AND (name = 'app_entered_background'
+                       OR (name = 'screen_viewed' AND properties->>'screen' IS NOT NULL))
                   AND (:hours <= 0 OR received_at >= NOW() - make_interval(hours => :hours))
                   AND (CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id)
             ),
-            last_screen AS (
-                SELECT DISTINCT ON (bg.id)
-                    bg.session_id,
-                    e.properties->>'screen' AS screen
-                FROM bg_events bg
-                JOIN events e ON e.session_id = bg.session_id
-                    AND e.app_id = bg.app_id
-                    AND e.name = 'screen_viewed'
-                    AND e.properties->>'screen' IS NOT NULL
-                    AND e."timestamp" <= bg."timestamp"
-                    AND e."timestamp" > bg."timestamp" - INTERVAL '5 minutes'
-                ORDER BY bg.id, e."timestamp" DESC, e.received_at DESC, e.id DESC
+            left_from AS (
+                SELECT
+                    name, "timestamp",
+                    MAX(screen) FILTER (WHERE name = 'screen_viewed') OVER visited AS screen,
+                    MAX("timestamp") FILTER (WHERE name = 'screen_viewed') OVER visited AS viewed_at
+                FROM walked
+                WINDOW visited AS (PARTITION BY app_id, session_id, visit)
             )
             SELECT screen, COUNT(*) AS exit_count
-            FROM last_screen
+            FROM left_from
+            WHERE name = 'app_entered_background'
+              AND screen IS NOT NULL
+              AND viewed_at > "timestamp" - INTERVAL '5 minutes'
             GROUP BY screen
-            ORDER BY exit_count DESC
+            ORDER BY exit_count DESC, screen
             LIMIT 20
         """),
             {"hours": hours, "app_id": app_id},

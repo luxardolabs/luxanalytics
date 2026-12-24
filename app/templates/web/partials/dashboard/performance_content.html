@@ -45,6 +45,9 @@
 {% endif %}
 
 {# ── Operations — grid of cards ── #}
+{% if operations | length < operation_count %}
+<p class="text-sm text-slate-500 mb-4">The {{ operations | length }} most measured of {{ operation_count | number_format }} operations:</p>
+{% endif %}
 <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
     {% for op in operations %}
     <div class="bg-surface-10 rounded-lg border border-surface-20 overflow-hidden">

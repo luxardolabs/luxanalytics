@@ -28,6 +28,8 @@ from app.web.template_filters import friendly_name
 
 # The cookie the nav app selector sets (POST /set-app-context).
 APP_CONTEXT_COOKIE = "analytics_app_id"
+# What a page link says for All Apps: the emitted paginated_url drops an empty ?app_id=.
+ALL_APPS_PARAM = "all_apps"
 
 # A text search shows one page of this many matches instead of the paged list.
 SEARCH_LIMIT = 50
@@ -329,7 +331,7 @@ def selected_app_id(request: Request, app_id: TextFilter = None) -> str | None:
     """The app a dashboard page is scoped to: ?app_id= first, then the nav selector's cookie. An
     empty ?app_id= says All Apps, as an All Apps page's own links do: the cookie is every tab's, and
     a switch in another one must not change what this page shows."""
-    if "app_id" in request.query_params:
+    if "app_id" in request.query_params or ALL_APPS_PARAM in request.query_params:
         return app_id
     return cookie_app_id(request)
 
@@ -341,13 +343,18 @@ def page_app_id(request: Request) -> str:
         query = urlsplit(request.headers.get("hx-current-url", "")).query
     except ValueError:  # a malformed bracketed host, which no browser sends
         query = ""
-    named = [v for k, v in parse_qsl(query, keep_blank_values=True) if k == "app_id"]
-    return named[-1] if named else cookie_app_id(request) or ""
+    sent = parse_qsl(query, keep_blank_values=True)
+    named = [v for k, v in sent if k == "app_id"]
+    if named:
+        return named[-1]
+    if any(k == ALL_APPS_PARAM for k, _ in sent):
+        return ""
+    return cookie_app_id(request) or ""
 
 
 def switch_app_response(request: Request, current_url: str, app_id: str) -> Response:
     """The nav app selector's answer: set (or clear) the app cookie, and send htmx back to the page
-    it was on (HX-Current-URL) minus any ?app_id= (which would override the new cookie) and ?page=
+    it was on (HX-Current-URL) minus any ?app_id= or ?all_apps= (which would override the new cookie) and ?page=
     (the old app's page number).
     Server-driven; no reload in the client (luxarch --playbook hypermedia)."""
     overview = request.app.url_path_for("dashboard.overview.page")
@@ -359,7 +366,8 @@ def switch_app_response(request: Request, current_url: str, app_id: str) -> Resp
     path = current.path if current.path.startswith("/") else overview
     # An explicit ?app_id= would override the new cookie, and the page number belongs to the
     # list of the app being left: the new app starts on its first page.
-    query = [(k, v) for k, v in parse_qsl(current.query) if k not in ("app_id", "page")]
+    dropped = ("app_id", ALL_APPS_PARAM, "page")
+    query = [(k, v) for k, v in parse_qsl(current.query) if k not in dropped]
     target = safe_redirect_target(
         f"{path}?{urlencode(query)}" if query else path, overview
     )
@@ -647,7 +655,7 @@ class DashboardViewService:
                 "page_url": self._path("dashboard.events.page"),
                 "query_params": {
                     "hours": str(hours),
-                    "app_id": app_id or "",
+                    **({"app_id": app_id} if app_id else {ALL_APPS_PARAM: "1"}),
                     **({"event_name": event_name} if event_name else {}),
                 },
                 "rows": [self._event_row(e) for e in events],

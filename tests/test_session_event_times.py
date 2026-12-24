@@ -1,6 +1,7 @@
 """What happened inside a session is ordered and measured by the events' own times. A batch arrives at
 once, and its rows are inserted in client-id order, which says nothing about when each happened."""
 
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -118,3 +119,57 @@ async def test_a_clock_set_back_mid_session_is_left_out_of_the_averages(
     assert metrics["total_sessions"] == 11
     assert metrics["avg_duration_seconds"] == 60
     assert metrics["median_duration_seconds"] == 60
+
+
+async def test_each_backgrounding_takes_the_last_screen_within_five_minutes(
+    db: AsyncSession,
+) -> None:
+    await _batch(
+        db,
+        [
+            (0, "screen_viewed", "home"),
+            (10, "app_entered_background", ""),
+            (20, "screen_viewed", "list"),
+            (25, "app_entered_background", ""),
+            (30, "app_entered_background", ""),
+            (400, "app_entered_background", ""),
+        ],
+    )
+    await _batch(db, [(5, "app_entered_background", "")], session_id="s2")
+
+    exits = dict(await event_crud.get_exit_screens(db, 24, APP))
+
+    assert exits == {"home": 1, "list": 2}
+
+
+async def test_the_exit_screens_cost_follows_the_events_not_their_square(
+    db: AsyncSession,
+) -> None:
+    """One client may keep sending one session and one moment."""
+    now = datetime.now(UTC)
+    await db.execute(
+        insert(Event),
+        [
+            {
+                "id": uuid4(),
+                "app_id": APP,
+                "name": name,
+                "timestamp": START,
+                "received_at": now - timedelta(seconds=10 * i + 5 * after_view),
+                "session_id": "s1",
+                "platform": "ios",
+                "properties": {"screen": "home"},
+            }
+            for i in range(4000)
+            for after_view, name in enumerate(
+                ("app_entered_background", "screen_viewed")
+            )
+        ],
+    )
+
+    started = time.perf_counter()
+    exits = await event_crud.get_exit_screens(db, 24, APP)
+    spent = time.perf_counter() - started
+
+    assert exits == [("home", 4000)]
+    assert spent < 1

@@ -320,9 +320,27 @@ async def test_the_tables_of_client_named_things_show_the_busiest(
     assert len(performance["operations"]) == OPERATIONS_SHOWN
     assert performance["operations"][0]["operation"] == "busy"
     assert performance["operation_count"] == OPERATIONS_SHOWN + 6
+    assert all(
+        f"of the {OPERATIONS_SHOWN} most measured operations" in insight["title"]
+        for insight in performance["insights"]
+    )
     assert len(journey["dwell_times"]) == DWELL_SCREENS_SHOWN
     page = await dashboard_client.get(f"/dashboard/performance/content?app_id={APP}")
-    assert page.status_code == 200
+    assert "most measured of 106 operations" in page.text
+
+
+@pytest.mark.db
+async def test_a_measurement_that_names_no_operation_is_of_an_unknown_one(
+    db: AsyncSession,
+) -> None:
+    await _store(db, "performance_measured", duration_ms="1")
+    await _store(db, "performance_measured", duration_ms="2", operation="")
+
+    stats = await AnalyticsCoreService(db).get_performance_analytics(APP, 24)
+
+    assert [o["operation"] for o in stats["operations"]] == ["unknown"]
+    assert stats["operation_count"] == 1
+    assert stats["insights"][0]["title"] == "1 operations performing excellently"
 
 
 @pytest.mark.db
