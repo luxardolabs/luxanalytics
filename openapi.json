@@ -77,6 +77,37 @@
         "title": "AppStatsResponse",
         "type": "object"
       },
+      "AppStatsStateResponse": {
+        "description": "GET /api/v2/events/stats: the app's event total and whether the app takes events.",
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "is_active": {
+            "description": "False when the app is marked Inactive: its events are refused with a 403. `status` is constant and does not say this.",
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "active",
+            "title": "Status",
+            "type": "string"
+          },
+          "total_events": {
+            "title": "Total Events",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app_id",
+          "total_events",
+          "status",
+          "is_active"
+        ],
+        "title": "AppStatsStateResponse",
+        "type": "object"
+      },
       "BatchEventRequest": {
         "example": {
           "events": [
@@ -190,16 +221,16 @@
         "title": "Body_system_set_app_context_set_app_context_post",
         "type": "object"
       },
-      "DataResponse_AppStatsResponse_": {
+      "DataResponse_AppStatsStateResponse_": {
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/AppStatsResponse"
+            "$ref": "#/components/schemas/AppStatsStateResponse"
           }
         },
         "required": [
           "data"
         ],
-        "title": "DataResponse[AppStatsResponse]",
+        "title": "DataResponse[AppStatsStateResponse]",
         "type": "object"
       },
       "DataResponse_EventResponse_": {
@@ -1374,7 +1405,7 @@
     },
     "/api/v2/events/stats": {
       "get": {
-        "description": "Get basic analytics stats for the app.",
+        "description": "Get basic analytics stats for the app, and whether it takes events.",
         "operationId": "api_v2_events_stats_api_v2_events_stats_get",
         "parameters": [
           {
@@ -1410,7 +1441,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DataResponse_AppStatsResponse_"
+                  "$ref": "#/components/schemas/DataResponse_AppStatsStateResponse_"
                 }
               }
             },

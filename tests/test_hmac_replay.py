@@ -474,6 +474,40 @@ async def test_an_inactive_apps_key_can_still_read_its_stats(
     assert response.status_code == 200
 
 
+@pytest.mark.parametrize("is_active", [True, False])
+async def test_v2_stats_say_whether_the_app_takes_events(
+    server: AsyncClient, db: AsyncSession, sample_app: App, is_active: bool
+) -> None:
+    """`is_active` is the app's state; `status` is constant in both versions, and v1 has no more."""
+    sample_app.is_active = is_active
+    await db.flush()
+    headers = _signed(b"", sample_app.app_id)
+    answer = {"app_id": sample_app.app_id, "total_events": 0, "status": "active"}
+
+    v1 = await server.get("/api/v1/events/stats", headers=headers)
+    v2 = await server.get("/api/v2/events/stats", headers=headers)
+
+    assert (v1.status_code, v1.json()) == (200, answer)
+    assert (v2.status_code, v2.json()) == (
+        200,
+        {"data": {**answer, "is_active": is_active}},
+    )
+
+
+async def test_v2_stats_of_a_key_with_no_app_row_are_active(
+    server: AsyncClient, db: AsyncSession, sample_app: App
+) -> None:
+    """HMAC ingest takes such a key's events, so its stats say so."""
+    headers = _signed(b"", sample_app.app_id)
+    await db.delete(sample_app)
+    await db.flush()
+
+    response = await server.get("/api/v2/events/stats", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["data"]["is_active"] is True
+
+
 async def test_a_non_ascii_signature_is_refused_not_a_500(
     server: AsyncClient, sample_app: App
 ) -> None:

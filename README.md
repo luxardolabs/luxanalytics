@@ -114,6 +114,8 @@ curl -X GET "http://localhost:4000/api/v1/events/stats" \
   -H "X-Timestamp: ${TIMESTAMP}"
 ```
 
+The answer is the app's `app_id`, its `total_events` and a constant `"status": "active"`. `/api/v2/events/stats` adds `is_active`, which is `false` for an app marked Inactive (its events are refused with a 403); read that field, not `status`, for the app's state.
+
 ### Event Formats
 
 #### Single Event

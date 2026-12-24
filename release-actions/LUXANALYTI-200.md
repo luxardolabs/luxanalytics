@@ -1,0 +1,1 @@
+`/api/v2/events/stats` gains `is_active` (`false` for an app marked Inactive); `status` and `/api/v1` are unchanged. After the release is published, run `make api-baseline V=v2` and commit `openapi/v2.json`, so the new field is held as part of v2.

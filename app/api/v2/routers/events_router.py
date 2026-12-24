@@ -11,7 +11,12 @@ from app.core.dsn_auth import extract_app_from_dsn, verify_project_dsn
 from app.core.security import ReplayCheck, verify_hmac_app, verify_hmac_ingest
 from app.db.database import get_db
 from app.schemas.envelope_schema import DataResponse
-from app.schemas.event_schema import INGEST_OPENAPI, AppStatsResponse, EventResponse
+from app.schemas.event_schema import (
+    INGEST_OPENAPI,
+    AppStatsStateResponse,
+    EventResponse,
+)
+from app.services.core.app_core_service import AppCoreService
 from app.services.core.event_core_service import (
     EventCoreService,
     InvalidEventPayload,
@@ -144,15 +149,20 @@ async def create_events_by_project_id(
 
 @router.get(
     "/stats",
-    response_model=DataResponse[AppStatsResponse],
+    response_model=DataResponse[AppStatsStateResponse],
     name="api.v2.events.stats",
 )
 async def get_app_stats(
     app_id: str = Depends(verify_hmac_app),
     db: AsyncSession = Depends(get_db, scope="function"),
-) -> DataResponse[AppStatsResponse]:
-    """Get basic analytics stats for the app."""
+) -> DataResponse[AppStatsStateResponse]:
+    """Get basic analytics stats for the app, and whether it takes events."""
     total_events = await EventCoreService(db).count_events(app_id)
     return DataResponse(
-        data=AppStatsResponse(app_id=app_id, total_events=total_events, status="active")
+        data=AppStatsStateResponse(
+            app_id=app_id,
+            total_events=total_events,
+            status="active",
+            is_active=await AppCoreService(db).takes_events(app_id),
+        )
     )

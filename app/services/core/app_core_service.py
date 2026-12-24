@@ -75,6 +75,13 @@ class AppCoreService:
             app = await app_crud.get_by_app_id_including_deleted(self.db, app_id)
             return AppRow.model_validate(app) if app is not None else None
 
+    async def takes_events(self, app_id: str) -> bool:
+        """Whether HMAC ingest takes this key's events (verify_hmac_ingest): a key with no app row
+        does, an Inactive or deleted app does not."""
+        with create_service_span("AppCoreService", "takes_events", app_id=app_id):
+            app = await self.get_app_by_app_id_including_deleted(app_id)
+            return app is None or (app.is_active and app.deleted_at is None)
+
     async def get_all_apps(self, include_inactive: bool = False) -> list[AppRow]:
         with create_service_span("AppCoreService", "get_all_apps"):
             apps = await app_crud.get_all(self.db, include_inactive)

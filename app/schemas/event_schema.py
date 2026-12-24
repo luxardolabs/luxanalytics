@@ -274,6 +274,15 @@ class AppStatsResponse(BaseModel):
     status: Literal["active"]
 
 
+class AppStatsStateResponse(AppStatsResponse):
+    """GET /api/v2/events/stats: the app's event total and whether the app takes events."""
+
+    is_active: bool = Field(
+        description="False when the app is marked Inactive: its events are refused with a 403. "
+        "`status` is constant and does not say this."
+    )
+
+
 class BatchEventRequest(BaseModel):
     events: list[EventCreate] = Field(..., min_length=1, max_length=MAX_BATCH_EVENTS)
 
