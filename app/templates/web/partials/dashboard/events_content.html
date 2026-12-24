@@ -3,6 +3,10 @@
 {% from "macros/badges.html" import badge %}
 {% from "macros/buttons.html" import icon_view, button %}
 
+{# Inputs of the events page's filter form, which stands outside this swapped fragment. #}
+<input type="hidden" name="hours" value="{{ hours }}" form="events-filter">
+<input type="hidden" name="app_id" value="{{ app_id or '' }}" form="events-filter">
+
 {% if rows %}
 {% call data_table(columns, bordered=true) %}
             {% for row in rows %}

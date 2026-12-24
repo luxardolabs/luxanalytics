@@ -36,6 +36,9 @@ def client_key(request: Request) -> str:
 
 limiter = Limiter(
     key_func=client_key,
+    # One count per route, whatever spelling of its path was sent: `/login%0A` reaches the login
+    # route too (FLEET-RATE-LIMIT-STANDARD, "The count's scope").
+    key_style="endpoint",
     storage_uri=with_default_timeouts(
         settings.REDIS_URL,
         connect=REQUEST_LIMITER_TIMEOUT_SECONDS,

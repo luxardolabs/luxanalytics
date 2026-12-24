@@ -65,8 +65,12 @@ def dsn_for(app: AppRow, external_url: str) -> str:
 
 
 async def main() -> int:
-    if not settings.EXTERNAL_URL:
-        sys.stderr.write("EXTERNAL_URL is not set; the DSN would have no host\n")
+    external_url = settings.EXTERNAL_URL or ""
+    base = urlsplit(external_url)
+    if base.scheme not in ("http", "https") or not base.hostname:
+        sys.stderr.write(
+            "EXTERNAL_URL must be an http(s) URL with a host; the DSN is built from it\n"
+        )
         return 2
     try:
         async with get_db_context() as db:
@@ -74,7 +78,7 @@ async def main() -> int:
     except NotADevEnvironment as e:
         sys.stderr.write(f"{e}\n")
         return 2
-    sys.stdout.write(dsn_for(app, settings.EXTERNAL_URL) + "\n")
+    sys.stdout.write(dsn_for(app, external_url) + "\n")
     return 0
 
 

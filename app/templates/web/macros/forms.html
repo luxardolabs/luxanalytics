@@ -22,7 +22,7 @@
 
 
 {# Form input field #}
-{% macro input(name, label=none, type="text", value="", placeholder="", required=false, help=none, class="") %}
+{% macro input(name, label=none, type="text", value="", placeholder="", required=false, help=none, class="", hx_get=none, hx_target=none, hx_trigger=none) %}
 {% if label %}
 <label for="{{ name }}" class="block text-sm font-medium text-slate-300 mb-1">
     {{ label }}
@@ -35,6 +35,9 @@
        value="{{ value }}"
        placeholder="{{ placeholder }}"
        {% if required %}required{% endif %}
+       {% if hx_get %}hx-get="{{ hx_get }}"{% endif %}
+       {% if hx_target %}hx-target="{{ hx_target }}"{% endif %}
+       {% if hx_trigger %}hx-trigger="{{ hx_trigger }}"{% endif %}
        class="block w-full rounded-md bg-surface-10 border-surface-20 text-fg placeholder-slate-500 shadow-sm focus:border-brand-500 focus:ring-brand-500 sm:text-sm {{ class }}">
 {% if help %}
 <p class="mt-1 text-xs text-slate-500">{{ help }}</p>

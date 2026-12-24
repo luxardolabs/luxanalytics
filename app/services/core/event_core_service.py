@@ -40,8 +40,36 @@ class InvalidEventPayload(ValueError):
     """The decoded body is neither one event, {"events": [...]}, nor a list of events."""
 
 
+class TooManyMetadataEntries(ValueError):
+    """The request's events carry more metadata entries than one request may."""
+
+
+# Validation costs time and memory for every metadata entry, and a refused request spends none of
+# the ingest budget, so the entries are counted first. A full batch may carry 50 in each event.
+MAX_REQUEST_METADATA_ENTRIES = 50 * MAX_BATCH_EVENTS
+
+
+def _refuse_too_many_entries(payload: object) -> None:
+    """TooManyMetadataEntries when the decoded body's events hold more metadata entries than
+    MAX_REQUEST_METADATA_ENTRIES. A shape it does not know is left to the validation."""
+    events = payload.get("events", [payload]) if isinstance(payload, dict) else payload
+    if not isinstance(events, list):
+        return
+    entries = 0
+    for event in events:
+        metadata = event.get("metadata") if isinstance(event, dict) else None
+        if isinstance(metadata, dict):
+            entries += len(metadata)
+    if entries > MAX_REQUEST_METADATA_ENTRIES:
+        raise TooManyMetadataEntries(
+            f"Too many metadata entries: at most {MAX_REQUEST_METADATA_ENTRIES} in one request"
+        )
+
+
 def events_from_payload(payload: object) -> list[EventCreate]:
-    """The three accepted ingest shapes, validated. Raises pydantic.ValidationError on a bad event."""
+    """The three accepted ingest shapes, validated. Raises TooManyMetadataEntries, or
+    pydantic.ValidationError on a bad event."""
+    _refuse_too_many_entries(payload)
     if isinstance(payload, dict):
         if "events" in payload:
             return BatchEventRequest.model_validate(payload).events
@@ -221,7 +249,8 @@ class EventCoreService:
                                 "is_testflight": metadata["is_testflight"] == "true"
                                 if "is_testflight" in metadata
                                 else None,
-                                "platform": platform,
+                                # None when not sent: only the event row takes the default
+                                "platform": metadata.get("platform"),
                                 "first_seen": received_at,
                                 "last_seen": received_at,
                             },
@@ -233,9 +262,10 @@ class EventCoreService:
             insert_data.sort(key=lambda row: str(row["client_event_id"] or ""))
             inserted = await event_write_crud.bulk_insert(self.db, insert_data)
 
+            # Only stored events refresh a device: a resent batch is older than what came after it.
             for device_id in sorted(device_rows):
-                await device_crud.upsert(
-                    self.db, _latest_device_row(device_rows[device_id])
-                )
+                stored = [row for row in device_rows[device_id] if row[1] in inserted]
+                if stored:
+                    await device_crud.upsert(self.db, _latest_device_row(stored))
 
             return [Event(**data) for data in insert_data if data["id"] in inserted]

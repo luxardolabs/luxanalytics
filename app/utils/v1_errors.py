@@ -31,6 +31,14 @@ V2_PREFIX = "/api/v2"
 CLIENT_CLOSED_REQUEST = 499
 
 
+class OversizedBody(HTTPException):
+    """An ingest body refused for its size after it was read, answered as the middleware answers
+    one: raised, never returned, because a signed request that returns is marked as stored."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(status_code=413, detail=message)
+
+
 class V1Detail(BaseModel):
     """A refused request: the reason, or for a refused event each field's error."""
 
@@ -101,6 +109,8 @@ async def _http_error(request: Request, exc: Exception) -> Response:
         return await refuse(
             request, exc.status_code, exc.error, dict(exc.headers or {})
         )
+    if isinstance(exc, OversizedBody):
+        return await refuse(request, exc.status_code, exc.detail)
     return await fastapi_http_handler(request, exc)
 
 

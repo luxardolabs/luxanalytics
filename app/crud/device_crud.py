@@ -120,12 +120,16 @@ class DeviceCRUD:
     async def upsert(self, db: AsyncSession, device_data: dict[str, Any]) -> None:
         """Insert the device, or refresh it from this event. A key the event did not send (None)
         keeps the value the device already has rather than erasing it."""
-        stmt = pg_insert(Device).values(**device_data)
+        sent_platform = device_data["platform"]
+        stmt = pg_insert(Device).values(
+            **{**device_data, "platform": sent_platform or "ios"}
+        )
         kept = (
             "os_version",
             "app_version",
             "build_number",
             "device_model",
+            "device_type",
             "is_testflight",
             "locale",
             "timezone",
@@ -141,6 +145,8 @@ class DeviceCRUD:
                     )
                     for column in kept
                 },
+                # The insert's default never replaces the platform the device already has.
+                **({"platform": sent_platform} if sent_platform else {}),
             },
         )
         await db.execute(stmt)

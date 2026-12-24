@@ -152,3 +152,13 @@ async def test_readiness_reports_a_hanging_redis_within_its_bound(
 
     assert response.status_code == 200
     assert response.json()["redis"]["status"] == "unhealthy"
+
+
+@pytest.mark.db
+async def test_readiness_reports_no_negative_pool_overflow(
+    client: AsyncClient, real_commits: None
+) -> None:
+    """QueuePool.overflow() counts up from -pool_size."""
+    pool = (await client.get("/health/ready")).json()["database"]["pool"]
+
+    assert pool["overflow"] >= 0

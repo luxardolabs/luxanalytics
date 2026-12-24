@@ -31,6 +31,8 @@ JSON, in one of three shapes:
 
 A request carries at most **1000** events. Validation is **all-or-nothing per request**: one invalid event makes the whole request a 422 and nothing is stored, so a client should validate events before batching them.
 
+The events of one request carry at most **50,000** metadata entries between them (50 for each event of a full batch). A request over that is refused with 413 before it is validated: split the batch.
+
 ### An event
 
 | Field        | Type                                | Rules                                                                                                                                                                                                                                                                                                           |
@@ -52,7 +54,15 @@ These metadata keys are **device context**. The server stores them in their own 
 
 `device_id`, `device_model`, `device_type`, `system_version` (stored as the OS version), `app_version`, `build_number`, `screen_resolution`, `locale`, `timezone`, `is_testflight` (`"true"` or anything else).
 
-`platform` is also read from metadata (default `"ios"`). Every other key is an event **property**, stored as sent and shown in the dashboard's explorer, except `screen`, `operation` and `button`: the pages group by these, so a value longer than 2000 bytes (UTF-8) is cut to 2000 bytes on a character boundary, and the event is stored.
+`platform` is also read from metadata (default `"ios"`). Every other key is an event **property**, stored and shown in the dashboard's explorer.
+
+Stored events are kept for good, so what one event may hold is bounded. An event over a limit is still accepted and stored:
+
+- `screen`, `operation`, `button` and the device context (but `device_id`) are what the pages group by: a value longer than **2000 bytes** is cut to that.
+- Any other property's value longer than **16 KB** is cut to that.
+- An event's properties hold at most **64 KB** in all, keys and values together. A property that would pass it is dropped; `screen`, `operation` and `button` are always kept.
+
+Bytes are counted as UTF-8, and a value is cut on a character boundary. `device_id` is an identity, never cut: one over 255 characters is refused (422).
 
 ## Compression
 
@@ -74,7 +84,7 @@ The status decides what a client does, and the wait after a 429 is the `Retry-Af
 | 401    | Missing or wrong credentials (public id, HMAC signature or timestamp).                                                                                                                                                                                                                    | drop it; fix the configuration                      |
 | 403    | HMAC signature does not match, or the key's app is marked Inactive or deleted.                                                                                                                                                                                                            | drop it                                             |
 | 404    | Unknown `project_id` ("Invalid project").                                                                                                                                                                                                                                                 | drop it; fix the DSN                                |
-| 413    | Body too large, before or after decompression.                                                                                                                                                                                                                                            | split the batch                                     |
+| 413    | Body too large, before or after decompression, or over 50,000 metadata entries.                                                                                                                                                                                                           | split the batch                                     |
 | 422    | An event failed validation; the whole request is rejected.                                                                                                                                                                                                                                | drop the batch (or fix and resend the valid events) |
 | 429    | Rate limited, with `X-RateLimit-*` and `Retry-After` headers: per IP, and an authenticated batch per device and per app, counted in events. Keep the batch and resend it after `Retry-After`. An HMAC client signs it again if that passes its timestamp window.                          | retry after the reset                               |
 | 5xx    | Server error.                                                                                                                                                                                                                                                                             | retry with backoff                                  |
@@ -83,14 +93,14 @@ The status decides what a client does, and the wait after a 429 is the `Retry-Af
 
 Any event name and property is stored and explorable. These drive the built-in views:
 
-| View              | Events and keys                                                                                                                                                                                                        |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Screens, journeys | `screen_viewed` with `screen`. Transitions, entry and exit screens and dwell time are derived on the server from each session's screen order, so `previous_screen` is not needed, and `journey_*` events are not read. |
-| Interactions      | `button_tapped` (or `button_tap`) with `button` and `screen`                                                                                                                                                           |
-| Launches          | `app_launched` with `launch_type`, `launch_count`, `is_authenticated`                                                                                                                                                  |
-| Features          | any event with `feature`                                                                                                                                                                                               |
-| Errors            | `error_occurred` with `error_type`, `error_message`, `screen`; `authentication_attempt` with `auth_method`                                                                                                             |
-| Performance       | `performance_measured` with `operation`, `duration_ms` (milliseconds), `success` (`"true"`/`"false"`)                                                                                                                  |
-| Feedback          | `feedback_submitted` with `feedback_category`, `feedback_content`                                                                                                                                                      |
+| View              | Events and keys                                                                                                                                                                                                                                     |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Screens, journeys | `screen_viewed` with `screen`. Transitions, entry and exit screens and dwell time are derived on the server from each session's screens in the order of their `timestamp`, so `previous_screen` is not needed, and `journey_*` events are not read. |
+| Interactions      | `button_tapped` (or `button_tap`) with `button` and `screen`                                                                                                                                                                                        |
+| Launches          | `app_launched` with `launch_type`, `launch_count`, `is_authenticated`                                                                                                                                                                               |
+| Features          | any event with `feature`                                                                                                                                                                                                                            |
+| Errors            | `error_occurred` with `error_type`, `error_message`, `screen`; `authentication_attempt` with `auth_method` (counted as an attempt: the event names no outcome)                                                                                      |
+| Performance       | `performance_measured` with `operation`, `duration_ms` (milliseconds), `success` (`"true"`/`"false"`)                                                                                                                                               |
+| Feedback          | `feedback_submitted` with `feedback_category`, `feedback_content`, `contact_email`, `is_premium` (`"true"`), `feedback_length` (characters; without it the content's length is used)                                                                |
 
 The screen key is `screen`; `screen_name` is not read.

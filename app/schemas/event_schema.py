@@ -12,6 +12,7 @@ from pydantic import (
 )
 
 from app.core.config import MAX_BATCH_EVENTS, settings
+from app.core.constants import DEVICE_CONTEXT_KEYS
 
 CLIENT_EVENT_ID_MAX = 64  # the events.client_event_id column width
 # `device_id` is in a btree key on every event (ix_events_app_device_received and the devices
@@ -24,8 +25,26 @@ DEVICE_ID_MAX = 255
 # value would bloat its page for good, and `operation` on performance_measured is a btree key
 # (ix_events_perf_operation), whose limit is in bytes. A longer value is cut to this many bytes, on
 # a character boundary, and the event is stored: refusing it would drop the SDK's whole batch.
-CUT_METADATA_KEYS = ("screen", "operation", "button")
+# The device-context keys here are the text columns; `device_id` is refused past its own limit.
+DISPLAYED_PROPERTY_KEYS = ("screen", "operation", "button")
+CUT_METADATA_KEYS = (
+    *DISPLAYED_PROPERTY_KEYS,
+    "device_model",
+    "device_type",
+    "system_version",
+    "app_version",
+    "build_number",
+    "screen_resolution",
+    "locale",
+    "timezone",
+    "platform",
+)
 TEXT_VALUE_MAX_BYTES = 2000
+# Every other property value is cut to this, and a property that would take an event's properties
+# (keys and values, as UTF-8) past the total is dropped: a stored row is kept for good, and an
+# event spends one unit of the ingest budget whatever its size.
+PROPERTY_VALUE_MAX_BYTES = 16 * 1024
+PROPERTIES_MAX_BYTES = 64 * 1024
 # Before this, a timestamp is a device clock reset (often to 1970), not when the event happened.
 EARLIEST_TIMESTAMP = datetime(2000, 1, 1, tzinfo=UTC)
 
@@ -40,6 +59,14 @@ def storable(text: str) -> bool:
     except UnicodeEncodeError:
         return False
     return True
+
+
+def _cut(text: str, limit: int) -> str:
+    """`text` as at most `limit` bytes of UTF-8, cut on a character boundary."""
+    encoded = text.encode()
+    if len(encoded) <= limit:
+        return text
+    return encoded[:limit].decode(errors="ignore")
 
 
 class EventBase(BaseModel):
@@ -106,14 +133,30 @@ class EventBase(BaseModel):
         return v
 
     @model_validator(mode="after")
-    def fit_displayed_values(self) -> Self:
-        """Cut each value the dashboard groups and shows to TEXT_VALUE_MAX_BYTES."""
+    def fit_metadata(self) -> Self:
+        """Cut each value the dashboard groups and shows to TEXT_VALUE_MAX_BYTES and every other
+        property to PROPERTY_VALUE_MAX_BYTES, then drop what would take the event's properties past
+        PROPERTIES_MAX_BYTES. The device context and the displayed properties are always kept."""
+        fitted: dict[str, str] = {}
+        spent = 0
         for key in CUT_METADATA_KEYS:
-            value = self.metadata.get(key)
-            if value is not None and len(value.encode()) > TEXT_VALUE_MAX_BYTES:
-                self.metadata[key] = value.encode()[:TEXT_VALUE_MAX_BYTES].decode(
-                    errors="ignore"
-                )
+            if key in self.metadata:
+                fitted[key] = _cut(self.metadata[key], TEXT_VALUE_MAX_BYTES)
+        for key in DISPLAYED_PROPERTY_KEYS:
+            if key in fitted:
+                spent += len(key) + len(fitted[key].encode())
+        for key, value in self.metadata.items():
+            if key in fitted:
+                continue
+            if key in DEVICE_CONTEXT_KEYS:
+                fitted[key] = value
+                continue
+            kept = _cut(value, PROPERTY_VALUE_MAX_BYTES)
+            size = len(key.encode()) + len(kept.encode())
+            if spent + size <= PROPERTIES_MAX_BYTES:
+                fitted[key] = kept
+                spent += size
+        self.metadata = fitted
         return self
 
     @field_validator("name")

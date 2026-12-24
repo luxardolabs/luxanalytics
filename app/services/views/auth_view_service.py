@@ -38,7 +38,8 @@ class AuthViewService:
         """The login page's path, with `query` as its query string."""
         with create_service_span("AuthViewService", "login_page"):
             path = self._request.app.url_path_for("auth.login_page")
-            return f"{path}?{urlencode(query)}"
+            # A lone surrogate (from a form's own charset) has no URL encoding: it becomes "?"
+            return f"{path}?{urlencode(query, errors='replace')}"
 
     def login_context(
         self, next: str, error: str | None, message: str | None

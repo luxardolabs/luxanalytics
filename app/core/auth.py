@@ -1,7 +1,9 @@
+import hashlib
+import hmac
 import logging
 import secrets
 from datetime import UTC, datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import HTTPException, Request, status
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,6 +19,9 @@ from app.crud.dashboard_session_crud import (
 
 logger = logging.getLogger(__name__)
 
+# The session key of a development process that sets no DASHBOARD_SESSION_SECRET.
+_PROCESS_SECRET = secrets.token_urlsafe(32)
+
 
 def get_session_secret() -> str:
     """The configured session secret; a development start without one gets a random key per process.
@@ -24,7 +29,7 @@ def get_session_secret() -> str:
     if settings.DASHBOARD_SESSION_SECRET:
         return settings.DASHBOARD_SESSION_SECRET
 
-    return secrets.token_urlsafe(32)
+    return _PROCESS_SECRET
 
 
 def verify_credentials(username: str, password: str) -> bool:
@@ -32,13 +37,24 @@ def verify_credentials(username: str, password: str) -> bool:
 
     Both comparisons always run (no short-circuit) for the same reason.
     """
+    # surrogatepass: a form's own charset can decode to a lone surrogate, which strict UTF-8 refuses
     user_ok = secrets.compare_digest(
-        username.encode(), settings.DASHBOARD_USERNAME.encode()
+        username.encode(errors="surrogatepass"), settings.DASHBOARD_USERNAME.encode()
     )
     pass_ok = secrets.compare_digest(
-        password.encode(), settings.DASHBOARD_PASSWORD.encode()
+        password.encode(errors="surrogatepass"), settings.DASHBOARD_PASSWORD.encode()
     )
     return user_ok and pass_ok
+
+
+def _credential_mark() -> str:
+    """What a session carries of the credential that opened it, so a changed username or password
+    ends it (FLEET-AUTH-SESSION-STANDARD §2.5). Keyed by the session secret, never a bare hash: the
+    cookie's holder can read it."""
+    credential = f"{settings.DASHBOARD_USERNAME}\0{settings.DASHBOARD_PASSWORD}"
+    return hmac.new(
+        get_session_secret().encode(), credential.encode(), hashlib.sha256
+    ).hexdigest()
 
 
 # The server-side half of logout (FLEET-AUTH-SESSION-STANDARD §2.1). The session is a signed cookie,
@@ -82,7 +98,8 @@ async def current_session_generation() -> int | None:
 async def _authenticated_user(
     request: Request, check_logout: bool = True
 ) -> str | None:
-    """The signed-in username, or None: no session, expired, or revoked by a logout.
+    """The signed-in username, or None: no session, expired, opened with a credential changed
+    since, or revoked by a logout.
 
     Raises SessionStoreError when the generation cannot be checked. ``check_logout=False`` asks
     the cookie alone (in date, signed in), for a logout, whose write checks the generation.
@@ -99,6 +116,12 @@ async def _authenticated_user(
     if not isinstance(username, str) or not isinstance(login_time, str):
         return None
     if not isinstance(generation, int) or isinstance(generation, bool):
+        return None
+    # Opened with a username or password that has been changed since
+    mark = session.get("credential")
+    if not isinstance(mark, str) or not secrets.compare_digest(
+        mark.encode(), _credential_mark().encode()
+    ):
         return None
     login_dt = datetime.fromisoformat(login_time)
     # Absolute session maximum, counted from login
@@ -126,11 +149,43 @@ async def get_current_user(request: Request) -> str | None:
         return None
 
 
+def _login_url(request: Request, next_url: str) -> str:
+    return safe_redirect_target(
+        f"{request.app.url_path_for('auth.login_page')}?next={quote(next_url, safe='/')}"
+    )
+
+
+def _page_of(request: Request) -> str:
+    """The page an htmx request was sent from (HX-Current-URL), as a path on this site: where its
+    sign-in returns to. The request's own path is a fragment, or a route that takes no GET."""
+    overview = str(request.app.url_path_for("dashboard.overview.page"))
+    try:
+        page = urlsplit(request.headers.get("hx-current-url", ""))
+    except ValueError:  # a malformed bracketed host, which no browser sends
+        return overview
+    return safe_redirect_target(
+        f"{page.path}?{page.query}" if page.query else page.path, overview
+    )
+
+
 async def require_auth(request: Request) -> str:
-    """Dependency to require authentication for protected routes."""
+    """Dependency to require authentication for protected routes. A page is redirected to the login
+    page. An htmx request is sent there by HX-Redirect: a browser follows a 303 inside the XHR, and
+    the login page would be swapped into the panel that asked."""
     user = await get_current_user(request)
 
     if not user:
+        is_api = request.scope["path"].startswith("/api/")
+        if request.headers.get("hx-request") == "true" and not is_api:
+            logger.info(
+                "Unauthenticated access attempt",
+                extra={"route": route_template(request)},
+            )
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Sign in to continue",
+                headers={"HX-Redirect": _login_url(request, _page_of(request))},
+            )
         # Store the requested URL to redirect after login, its path as requested: decoded, an id
         # holding "?", "#" or "/" would land on another row, and a newline would fail the redirect.
         next_url = with_requested_query(requested_path(request.scope), request.scope)
@@ -141,12 +196,7 @@ async def require_auth(request: Request) -> str:
         )
         raise HTTPException(
             status_code=status.HTTP_303_SEE_OTHER,
-            headers={
-                "Location": safe_redirect_target(
-                    f"{request.app.url_path_for('auth.login_page')}"
-                    f"?next={quote(next_url, safe='/')}"
-                )
-            },
+            headers={"Location": _login_url(request, next_url)},
         )
 
     return user
@@ -159,6 +209,7 @@ def create_session(request: Request, username: str, generation: int) -> None:
     request.session["username"] = username
     request.session["login_time"] = datetime.now(UTC).isoformat()
     request.session["generation"] = generation
+    request.session["credential"] = _credential_mark()
 
     logger.info("User logged in", extra={"username": username})
 

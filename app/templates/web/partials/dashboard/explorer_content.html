@@ -8,7 +8,7 @@
 {# ── Summary ── #}
 {% call stat_grid(columns=4, class="mb-6") %}
     {{ stat_card("Events Analyzed", total_events | number_format, icon_name="magnifying-glass", color="brand") }}
-    {{ stat_card("Unique Keys", all_keys | length, icon_name="key", color="blue") }}
+    {{ stat_card("Unique Keys", key_count | number_format, icon_name="key", color="blue") }}
     {{ stat_card("Event Types", event_patterns | length, icon_name="squares-2x2", color="green") }}
     {{ stat_card("Avg Keys/Event", avg_keys, icon_name="chart-bar", color="purple") }}
 {% endcall %}
@@ -46,9 +46,11 @@
                         </span>
                     {% endcall %}
                     {% call td() %}
+                        {% if row.url %}
                         {{ button("", variant="icon-square-primary", icon_left="magnifying-glass", title="Deep dive into " ~ row.key,
                                   hx_get=row.url,
                                   hx_target="#panel-container", hx_swap="innerHTML") }}
+                        {% endif %}
                     {% endcall %}
                 </tr>
                 {% endfor %}
@@ -69,16 +71,20 @@
                     <h4 class="text-sm font-medium text-fg">{{ pattern.name | friendly_name }}</h4>
                     <span class="text-xs text-slate-500">{{ pattern.count }} events</span>
                 </div>
-                {{ badge((pattern["keys"] | length | string) ~ " keys", variant="default") }}
+                {{ badge((pattern.key_count | string) ~ " keys", variant="default") }}
             </div>
 
             {# Keys this event type sends #}
             <div class="mb-3">
-                <h5 class="text-xs text-slate-500 uppercase tracking-wider mb-2">JSON Keys ({{ pattern["keys"] | length }}):</h5>
+                <h5 class="text-xs text-slate-500 uppercase tracking-wider mb-2">JSON Keys ({% if pattern["keys"] | length < pattern.key_count %}first {{ pattern["keys"] | length }} of {% endif %}{{ pattern.key_count }}):</h5>
                 <div class="flex flex-wrap gap-1">
                     {% for k in pattern["keys"] %}
+                    {% if k.url %}
                     {{ button(k.key, variant='neutral', size='xs', extra_classes='font-mono',
                               hx_get=k.url, hx_target='#panel-container', hx_swap='innerHTML') }}
+                    {% else %}
+                    <span class="px-2 py-1 text-xs font-mono text-slate-500">{{ k.key }}</span>
+                    {% endif %}
                     {% endfor %}
                 </div>
             </div>

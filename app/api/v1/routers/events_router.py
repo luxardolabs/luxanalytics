@@ -11,7 +11,12 @@ from app.core.dsn_auth import extract_app_from_dsn, verify_project_dsn
 from app.core.security import ReplayCheck, verify_hmac_app, verify_hmac_ingest
 from app.db.database import get_db
 from app.schemas.event_schema import INGEST_OPENAPI, AppStatsResponse, EventResponse
-from app.services.core.event_core_service import EventCoreService, InvalidEventPayload
+from app.services.core.event_core_service import (
+    EventCoreService,
+    InvalidEventPayload,
+    TooManyMetadataEntries,
+)
+from app.utils.v1_errors import OversizedBody
 
 router = APIRouter()
 
@@ -34,6 +39,8 @@ async def _ingest(request: Request, app_id: str, db: AsyncSession) -> EventRespo
         result = await EventCoreService(db).ingest(
             app_id, payload, client_ip_from_request(request)
         )
+    except TooManyMetadataEntries as e:
+        raise OversizedBody(str(e)) from e
     except InvalidEventPayload as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except ValidationError as e:

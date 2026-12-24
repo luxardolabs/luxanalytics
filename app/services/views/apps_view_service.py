@@ -216,14 +216,15 @@ class AppsViewService:
         when the app_id is taken)."""
         with create_service_span("AppsViewService", "create", app_id=app_id):
             data = _create_form(name, app_id, organization, description)
-            if await self._core.create_app(data) is None:
+            app = await self._core.create_app(data)
+            if app is None:
                 held = await self._core.get_app_by_app_id_including_deleted(app_id)
                 if held is not None and held.deleted_at is not None:
                     raise DuplicateAppIdError(
                         f'App ID "{app_id}" belongs to a deleted app and cannot be reused'
                     )
                 raise DuplicateAppIdError(f'App ID "{app_id}" already exists')
-            return f"App '{name}' created"
+            return f"App '{app.name}' created"
 
     async def update(
         self,

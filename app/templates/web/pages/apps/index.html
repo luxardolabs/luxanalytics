@@ -14,7 +14,8 @@
 {% endcall %}
 
 <div class="mb-4">
-    {{ input("q", placeholder="Search apps...", class="max-w-sm") }}
+    {{ input("q", placeholder="Search apps...", class="max-w-sm",
+             hx_get=urls.list, hx_target="#apps-list", hx_trigger="input changed delay:300ms") }}
 </div>
 
 <div id="apps-list"

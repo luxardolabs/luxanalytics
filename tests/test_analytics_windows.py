@@ -101,8 +101,8 @@ async def _feedback(db: AsyncSession, **properties: object) -> None:
 
 @pytest.mark.db
 async def test_performance_places_each_operation_in_its_band(db: AsyncSession) -> None:
-    """Ten operations at 10, 20, ... 100 ms: global p50 55, p75 77.5, p90 91. Each operation's
-    median lands in one band of the distribution, and the slowest is flagged."""
+    """Ten operations at 10, 20, ... 100 ms: global p50 55, p75 77.5, p90 91. Each operation's one
+    measurement is the whole of its band, and the slowest is flagged."""
     for ms in range(10, 101, 10):
         await _event(
             db,
@@ -117,14 +117,18 @@ async def test_performance_places_each_operation_in_its_band(db: AsyncSession) -
 
     by_op = {o["operation"]: o for o in stats["operations"]}
     assert len(by_op) == 10
-    excellent = {
-        name: o["performance_distribution"]["excellent"]["percentage"]
+    bands = {
+        name: {
+            category: (share["count"], share["percentage"])
+            for category, share in o["performance_distribution"].items()
+            if share["count"]
+        }
         for name, o in by_op.items()
     }
-    assert excellent["op_10"] == 70.0  # at or under the global median
-    assert excellent["op_70"] == 20.0  # under p75
-    assert excellent["op_90"] == 0  # under p90
-    assert by_op["op_100"]["performance_distribution"]["very_slow"]["count"] == 1
+    assert bands["op_10"] == {"excellent": (1, 100.0)}  # at or under the global median
+    assert bands["op_70"] == {"good": (1, 100.0)}  # under p75
+    assert bands["op_90"] == {"average": (1, 100.0)}  # under p90
+    assert bands["op_100"] == {"very_slow": (1, 100.0)}
     assert by_op["op_10"]["is_fast_operation"]
     assert not by_op["op_100"]["is_fast_operation"]
     assert stats["insights"]

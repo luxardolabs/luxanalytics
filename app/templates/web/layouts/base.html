@@ -9,7 +9,9 @@
     {# The Tailwind build (static/css/input.css) #}
     <link rel="stylesheet" href="/static/css/app.css?v={{ static_version }}">
 
-    {# HTMX + Idiomorph #}
+    {# HTMX + Idiomorph. No page snapshots: htmx keeps them in localStorage, user ids included, where
+       they would outlive a sign-out. #}
+    <meta name="htmx-config" content='{"historyCacheSize": 0}'>
     <script src="/static/vendor/htmx/htmx.min.js?v={{ static_version }}"></script>
 
     {# Alpine.js #}

@@ -78,8 +78,11 @@ async def test_every_explorer_pill_keeps_the_event_name(
 
 
 @pytest.mark.db
-async def test_an_unscoped_page_asks_for_no_app(dashboard_client: AsyncClient) -> None:
+async def test_an_unscoped_page_asks_for_every_app(
+    dashboard_client: AsyncClient,
+) -> None:
+    """An empty app_id is All Apps, said outright: with none, the cookie another tab set applies."""
     response = await dashboard_client.get("/dashboard/overview")
     for query in _pill_queries(response.text):
-        assert "app_id" not in query
+        assert query["app_id"] == [""]
         assert "hours" in query

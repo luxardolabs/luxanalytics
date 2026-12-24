@@ -93,7 +93,7 @@
                 {% for e in errors %}
                 <div class="flex items-center justify-between text-sm py-1.5">
                     <span class="text-red-400">{{ e.name | friendly_name }}</span>
-                    <span class="text-xs text-slate-500">{{ e.received_at | time('short') }}</span>
+                    <span class="text-xs text-slate-500">{{ e.timestamp | time('short') }}</span>
                 </div>
                 {% endfor %}
             {% endcall %}
@@ -105,7 +105,7 @@
                     {% for e in events %}
                     <div class="flex items-center justify-between text-xs py-1 {% if not loop.last %}border-b border-surface-20{% endif %}">
                         <div class="flex items-center gap-2">
-                            <span class="text-slate-500 tabular-nums w-16">{{ e.received_at | time('short') }}</span>
+                            <span class="text-slate-500 tabular-nums w-16">{{ e.timestamp | time('short') }}</span>
                             <span class="text-fg font-medium">{{ e.name | friendly_name }}</span>
                         </div>
                         {% if e.properties %}

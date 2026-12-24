@@ -1,3 +1,4 @@
+from app.core.middleware.form_body_limit import FormBodyLimitMiddleware
 from app.core.middleware.request_middleware import (
     LoggingMiddleware,
     RateLimitMiddleware,
@@ -9,6 +10,7 @@ from app.core.middleware.security_headers import (
 )
 
 __all__ = [
+    "FormBodyLimitMiddleware",
     "LoggingMiddleware",
     "RateLimitMiddleware",
     "RequestSizeLimitMiddleware",

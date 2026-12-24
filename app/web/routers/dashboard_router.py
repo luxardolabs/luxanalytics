@@ -113,11 +113,12 @@ async def events_page(
     db: AsyncSession = Depends(get_db, scope="function"),
     app_id: str | None = Depends(selected_app_id),
     event_name: TextFilter = None,
+    search_q: TextFilter = None,
     hours: Hours = 24,
     page: Page = 1,
 ) -> Response:
     context = await DashboardViewService(db, request).events_context(
-        app_id, event_name, hours, page
+        app_id, event_name, hours, page, search_q
     )
     return templates.TemplateResponse(request, "pages/dashboard/events.html", context)
 
@@ -134,11 +135,13 @@ async def events_content(
     hours: Hours = 24,
     page: Page = 1,
 ) -> Response:
-    context = await DashboardViewService(db, request).events_context(
-        app_id, event_name, hours, page, search_q
-    )
+    view = DashboardViewService(db, request)
+    context = await view.events_context(app_id, event_name, hours, page, search_q)
     return templates.TemplateResponse(
-        request, "partials/dashboard/events_content.html", context
+        request,
+        "partials/dashboard/events_content.html",
+        context,
+        headers=view.events_address(app_id, event_name, hours, search_q),
     )
 
 

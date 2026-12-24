@@ -34,6 +34,8 @@ CSP_DIRECTIVES = {
     # Object/embed: none
     "object-src": "'none'",
 }
+# Answers a browser may keep: versioned static files, and the API, which has no signed-in page.
+_CACHEABLE_PREFIXES = ("/static/", "/api/")
 CSP_HEADER = "; ".join(f"{key} {value}" for key, value in CSP_DIRECTIVES.items())
 
 
@@ -54,6 +56,9 @@ def apply_security_headers(request: Request, response: Response) -> None:
     response.headers["Permissions-Policy"] = (
         "camera=(), microphone=(), geolocation=(), payment=()"
     )
+    # A page shows end users' data: the browser's Back button must not bring it back after sign-out
+    if not request.scope["path"].startswith(_CACHEABLE_PREFIXES):
+        response.headers.setdefault("Cache-Control", "no-store")
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

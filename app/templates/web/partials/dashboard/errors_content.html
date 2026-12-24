@@ -8,7 +8,7 @@
 {% call stat_grid(columns=4, class="mb-6") %}
     {{ stat_card("Total Errors", total_errors, icon_name="exclamation-triangle", color="red") }}
     {{ stat_card("Error Types", error_types | length, icon_name="tag", color="orange") }}
-    {{ stat_card("Auth Failures", auth_failures | length, icon_name="lock-closed", color="blue") }}
+    {{ stat_card("Sign-in Methods", auth_attempts | length, icon_name="lock-closed", color="blue") }}
     {{ stat_card("Timeline Points", error_timeline | length, icon_name="clock", color="brand") }}
 {% endcall %}
 
@@ -25,10 +25,10 @@
         {% endif %}
     {% endcall %}
 
-    {# ── Auth Failures ── #}
-    {% call analytics_card("Authentication Failures") %}
-        {% if auth_failures %}
-        {{ value_breakdown(auth_failures) }}
+    {# ── Sign-in Attempts ── #}
+    {% call analytics_card("Authentication Attempts") %}
+        {% if auth_attempts %}
+        {{ value_breakdown(auth_attempts) }}
         {% else %}
         {{ no_data_message() }}
         {% endif %}
@@ -57,6 +57,8 @@
                 {% endfor %}
     {% endcall %}
 {% endcall %}
+{% elif total_errors %}
+{{ empty_state("No error types", description="The errors in this period carry no error_type", icon_name="exclamation-triangle") }}
 {% else %}
 {{ empty_state("No errors in this period", icon_name="check-circle") }}
 {% endif %}

@@ -41,7 +41,9 @@ async def _measured(client: AsyncClient, duration_ms: str) -> None:
     assert r.status_code == 200, r.text
 
 
-@pytest.mark.parametrize("bad", ["12.5", "abc", "99999999999", "-3", ""])
+@pytest.mark.parametrize(
+    "bad", ["12.5", "abc", "99999999999", "-3", "", f"0.{'0' * 400}1"]
+)
 async def test_one_odd_duration_does_not_break_the_page(
     client: AsyncClient, sample_app: App, bad: str
 ) -> None:
@@ -60,11 +62,12 @@ async def test_one_odd_duration_does_not_break_the_page(
     assert "150" in scoped.text
 
 
+@pytest.mark.parametrize("sent", ["12.5", "12.345678901234567"])
 async def test_a_fractional_duration_is_measured(
-    client: AsyncClient, sample_app: App
+    client: AsyncClient, sample_app: App, sent: str
 ) -> None:
     """A Swift Double is a real measurement, not a bad value: it counts (the page shows whole ms)."""
-    await _measured(client, "12.5")
+    await _measured(client, sent)
     await _login(client)
 
     page = await client.get(

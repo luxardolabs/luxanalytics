@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 # Counts every FastAPI application constructed, then either imports app.main or runs the start the
-# way `python -m app.server_main` does, with uvicorn.run resolving its target instead of serving it.
+# way `python -m app.server_main` does, with the server resolving its target instead of serving it.
 _PROBE = """
 import runpy, sys
 import fastapi
@@ -20,18 +20,20 @@ def counting(self, *args, **kwargs):
 fastapi.FastAPI.__init__ = counting
 
 served = []
-def run(target, **options):
-    served.append((import_from_string(target), options))
-uvicorn.run = run
+def run(self):
+    self.started = True
+    served.append((import_from_string(self.config.app), self.config))
+uvicorn.Server.run = run
 
 if sys.argv[1] == "import":
     import app.main
 else:
     runpy.run_module("app.server_main", run_name="__main__", alter_sys=True)
-    target, options = served[0]
+    target, config = served[0]
     assert target is sys.modules["app.main"].app, "the served app is not app.main's"
-    assert options["workers"] == 1 and options["log_config"] is None, options
-    assert options["timeout_graceful_shutdown"] == 2, options
+    assert config.workers == 1 and config.log_config is None
+    assert config.timeout_graceful_shutdown == 2
+    assert not config.access_log
 print(len(built))
 """
 

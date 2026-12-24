@@ -110,6 +110,7 @@ app/
 │   ├── constants.py         # App constants
 │   └── middleware/
 │       ├── request_middleware.py   # Logging, rate limit middleware
+│       ├── form_body_limit.py      # 64 KB cap on a web route's body, before parsing
 │       └── security_headers.py    # CSP, HSTS, X-Frame-Options
 ├── db/
 │   ├── database.py          # Async SQLAlchemy engine + the two session owners (get_db, get_db_context); soft delete installed on the factory
@@ -259,6 +260,7 @@ make prod-release
 
 - **Dashboard**: Session-based (cookie), configured via `DASHBOARD_USERNAME` / `DASHBOARD_PASSWORD`
 - **Logout is `POST /logout` and revokes on the server**: each cookie carries the session generation of the one `dashboard_session_state` row (Postgres, `app/crud/dashboard_session_crud.py`); logout advances it, and `get_current_user` refuses a cookie of any other generation (every session: one account). An unreadable database or a missing row refuses sessions (fail closed); startup rewrites a missing row at a random generation. Dumps leave the generation out, and `make restore` / `make prod-restore` sign everyone out. Sessions do not need Redis. FLEET-AUTH-SESSION-STANDARD §2.1
+- **A session also carries a keyed mark of the credential that opened it**: changing `DASHBOARD_USERNAME` or `DASHBOARD_PASSWORD` ends every session opened before (§2.5). An htmx request without a session gets a 401 with `HX-Redirect` to the login page; a page gets a 303
 - **Every unsafe-method request passes `SameOriginMiddleware`** (`app/core/same_origin.py`, emitted): a cross-site POST is a 403 (login CSRF, §5). Requests without browser headers (the iOS SDK) pass
 - **`ALLOWED_HOSTS` is required** (`app/core/trusted_host.py`, emitted): set per `.env.<env>`, no ports, never `*`; the in-container healthcheck (`scripts/healthcheck.py` on `/health/ready`) needs no entry
 - **Every request-supplied redirect target** goes through `safe_redirect_target` (`app/core/safe_redirect.py`, emitted), §6
@@ -272,7 +274,10 @@ make prod-release
 - **Journey page** requires app selection — cross-app Sankey flows are meaningless
 - **Device queries** filter on `Device.last_seen` for time range
 - **LoggingMiddleware** has early return for non-API routes to prevent body stream consumption on Python 3.14
-- **RequestSizeLimitMiddleware** is disabled — nginx handles body size limits
+- **Body limits**: nginx holds every body to 10 MB (`RequestSizeLimitMiddleware` is disabled); `FormBodyLimitMiddleware` refuses a web route's body past 64 KB before it is parsed, which is before the sign-in check; ingest refuses a request over 50,000 metadata entries (413) before validating it
+- **An event's stored size is bounded** at ingest (`EventBase.fit_metadata`): values cut, then properties dropped past 64 KB; the numbers are the owner's ruling and documented in `docs/event-format.md`
+- **Inside a session, events are ordered and measured by `timestamp`** (one `received_at` covers a whole batch); a page's time window is still `received_at`. Every newest-first list orders by `NEWEST_FIRST` (`event_crud.py`), a total order
+- **`?app_id=` (empty) is All Apps**; with no `app_id` a page reads the nav cookie, which every tab shares
 - **`EVENT_TIMESTAMP_FUTURE_TOLERANCE`** defaults to 60 seconds
 
 ## Production Infrastructure

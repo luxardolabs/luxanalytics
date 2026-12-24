@@ -1,7 +1,7 @@
 """App CRUD — all app table queries. Deleted apps are hidden from every statement by the soft-delete
 hook (app/db/soft_delete.py); the reads that must see them say so (`include_deleted`)."""
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.soft_delete import INCLUDE_DELETED
@@ -84,14 +84,20 @@ class AppCRUD:
         return await self.update(db, app)
 
     async def search(self, db: AsyncSession, query_str: str) -> list[App]:
-        pattern = f"%{query_str}%"
         result = await db.execute(
             select(App)
             .where(
-                (App.name.ilike(pattern))
-                | (App.app_id.ilike(pattern))
-                | (App.organization.ilike(pattern))
-                | (App.public_id.ilike(pattern)),
+                or_(
+                    *(
+                        column.icontains(query_str, autoescape=True)
+                        for column in (
+                            App.name,
+                            App.app_id,
+                            App.organization,
+                            App.public_id,
+                        )
+                    )
+                )
             )
             .order_by(App.created_at.desc())
         )

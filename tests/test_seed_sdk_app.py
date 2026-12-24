@@ -59,3 +59,21 @@ async def test_the_dsn_points_at_the_project_ingest_route(db: AsyncSession) -> N
         "api.events.create_for_project", project_id=app.project_id
     )
     assert dsn == f"https://{app.public_id}@dev.example.com:4000{route}"
+
+
+@pytest.mark.parametrize(
+    "external_url",
+    ["", "collector.example.com", "//collector.example.com", "https://", "https:///x"],
+)
+async def test_an_external_url_that_makes_no_dsn_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    external_url: str,
+) -> None:
+    """The printed DSN is stored as a credential, so a broken one is never printed."""
+    monkeypatch.setattr(settings, "EXTERNAL_URL", external_url)
+
+    assert await seed_sdk_app.main() == 2
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert "EXTERNAL_URL" in printed.err

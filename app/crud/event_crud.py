@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 
 from sqlalchemy import (
@@ -9,9 +10,11 @@ from sqlalchemy import (
     Float,
     Integer,
     Row,
+    Text,
     and_,
     case,
     cast,
+    column,
     desc,
     func,
     literal,
@@ -21,6 +24,7 @@ from sqlalchemy import (
     true,
     tuple_,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
@@ -32,6 +36,20 @@ from app.models.event_model import Event
 
 # A WHERE clause as built by time_conditions(): SQLAlchemy boolean predicates, AND-ed by callers.
 Conditions = list[ColumnElement[bool]]
+
+# Newest first. A batch's events share one received_at, so its events are ordered by their own time,
+# then by id: without a total order a page boundary inside a batch repeats one row and loses another.
+NEWEST_FIRST = (
+    Event.received_at.desc(),
+    Event.timestamp.desc(),
+    Event.id.desc(),
+)
+
+# The explorer reads this much of an event: a client chooses how many properties it sends and how
+# long each is, and the analysis runs on the one event loop.
+EXPLORED_KEYS_PER_EVENT = 200
+EXPLORED_KEY_LENGTH = 255
+EXPLORED_VALUE_LENGTH = 200
 
 
 def _has_value(expr: ColumnElement[str]) -> ColumnElement[bool]:
@@ -114,7 +132,7 @@ class EventCRUD:
     ) -> int:
         result = await db.execute(
             select(func.count(func.distinct(Event.device_id))).where(
-                and_(true(), *conditions), Event.device_id.isnot(None)
+                and_(true(), *conditions), _has_device()
             )
         )
         return result.scalar() or 0
@@ -148,11 +166,7 @@ class EventCRUD:
             await db.execute(select(func.count(Event.id)).where(where))
         ).scalar() or 0
         query = (
-            select(Event)
-            .where(where)
-            .order_by(desc(Event.received_at))
-            .limit(limit)
-            .offset(skip)
+            select(Event).where(where).order_by(*NEWEST_FIRST).limit(limit).offset(skip)
         )
         result = await db.execute(query)
         return list(result.scalars().all()), total
@@ -176,7 +190,7 @@ class EventCRUD:
         q = (
             select(Event)
             .where(and_(true(), *conditions), match)
-            .order_by(desc(Event.received_at))
+            .order_by(*NEWEST_FIRST)
             .limit(limit)
         )
         result = await db.execute(q)
@@ -196,6 +210,14 @@ class EventCRUD:
         )
         result = await db.execute(query)
         return [{"name": row.name, "count": row.count} for row in result.all()]
+
+    async def count_event_names(self, db: AsyncSession, conditions: Conditions) -> int:
+        result = await db.execute(
+            select(func.count(func.distinct(Event.name))).where(
+                and_(true(), *conditions)
+            )
+        )
+        return result.scalar() or 0
 
     async def count_by_column[T](
         self,
@@ -241,7 +263,7 @@ class EventCRUD:
         query = (
             select(Event)
             .where(and_(true(), *conditions), Event.name.in_(names))
-            .order_by(desc(Event.received_at))
+            .order_by(*NEWEST_FIRST)
             .limit(limit)
         )
         result = await db.execute(query)
@@ -302,15 +324,19 @@ class EventCRUD:
     # ── Performance ───────────────────────────────────────────────────────
 
     @staticmethod
-    def _duration_ms() -> ColumnElement[float]:
-        """`properties.duration_ms` as a number when it is one (`150`, `12.5`), else NULL, which the
-        aggregates skip. A metadata value is whatever the SDK sent, so a plain CAST would fail the whole
-        page on one "12.5" or "abc"."""
-        raw = Event.properties["duration_ms"].astext
+    def _number(key: str) -> ColumnElement[float]:
+        """A property as a number when it is one (`150`, `12.5`), else NULL, which the aggregates
+        skip. A metadata value is whatever the SDK sent, so a plain CAST would fail the whole page on
+        one "abc", or on a fraction too long for a double. A Swift Double prints up to 17 digits."""
+        raw = Event.properties[key].astext
         return case(
-            (raw.regexp_match(r"^[0-9]{1,12}(\.[0-9]+)?$"), cast(raw, Float)),
+            (raw.regexp_match(r"^[0-9]{1,12}(\.[0-9]{1,30})?$"), cast(raw, Float)),
             else_=null(),
         )
+
+    @classmethod
+    def _duration_ms(cls) -> ColumnElement[float]:
+        return cls._number("duration_ms")
 
     async def performance_by_operation(
         self, db: AsyncSession, conditions: Conditions
@@ -361,7 +387,49 @@ class EventCRUD:
         ).where(and_(true(), *conditions), Event.properties.has_key("duration_ms"))
         return (await db.execute(query)).one()
 
-    # ── Conditions builder ────────────────────────────────────────────────
+    async def performance_bands(
+        self, db: AsyncSession, conditions: Conditions, bounds: Sequence[int]
+    ) -> dict[str | None, list[int]]:
+        """{operation: how many of its measurements fall in each band}: up to and including each
+        of the ascending `bounds` in whole milliseconds, then above the last."""
+        duration = func.floor(self._duration_ms())
+        operation = Event.properties["operation"].astext
+        edges = [None, *bounds, None]
+        bands = [
+            func.count().filter(
+                duration.isnot(None),
+                *([duration > low] if low is not None else []),
+                *([duration <= high] if high is not None else []),
+            )
+            for low, high in pairwise(edges)
+        ]
+        query = (
+            select(operation, *bands)
+            .where(and_(true(), *conditions), Event.properties.has_key("duration_ms"))
+            .group_by(operation)
+        )
+        return {row[0]: list(row[1:]) for row in (await db.execute(query)).all()}
+
+    # ── Feedback ──────────────────────────────────────────────────────────
+
+    async def feedback_summary(
+        self, db: AsyncSession, conditions: Conditions
+    ) -> Row[int, float | None, int]:
+        """(entries with a contact email, average length in characters, premium entries). The
+        length is the one the event states, else its content's."""
+        stated = self._number("feedback_length")
+        query = select(
+            func.count().filter(_has_value(Event.properties["contact_email"].astext)),
+            func.avg(
+                func.coalesce(
+                    stated, func.length(Event.properties["feedback_content"].astext)
+                )
+            ),
+            func.count().filter(Event.properties["is_premium"].astext == "true"),
+        ).where(and_(true(), *conditions))
+        return (await db.execute(query)).one()
+
+    # ── Apps ──────────────────────────────────────────────────────────────
 
     async def get_apps_with_stats(
         self, db: AsyncSession
@@ -426,13 +494,18 @@ class EventCRUD:
         query = (
             select(Event)
             .where(and_(true(), *conditions))
-            .order_by(desc(Event.received_at))
+            .order_by(*NEWEST_FIRST)
             .limit(limit)
         )
         result = await db.execute(query)
         return list(result.scalars().all())
 
     # ── User / Session queries ─────────────────────────────────────────
+    #
+    # SESSION_ORDER. What happened inside a session is ordered and measured by the events' own times
+    # (`timestamp`, from one device's clock, clamped at ingest): received_at is one value for a whole
+    # batch, and an offline session arrives at once. received_at, then id, break the ties. Which
+    # sessions a page's window holds is still decided by received_at, like every other page.
 
     async def get_events_by_session(
         self,
@@ -441,10 +514,11 @@ class EventCRUD:
         app_id: str | None = None,
         limit: int = 200,
     ) -> list[Event]:
+        """The session's first events, in the order they happened (see SESSION_ORDER)."""
         query = (
             select(Event)
             .where(Event.session_id == session_id, *self.app_conditions(app_id))
-            .order_by(Event.received_at)
+            .order_by(Event.timestamp, Event.received_at, Event.id)
             .limit(limit)
         )
         result = await db.execute(query)
@@ -453,27 +527,27 @@ class EventCRUD:
     async def get_session_span(
         self, db: AsyncSession, session_id: str, app_id: str | None = None
     ) -> Row[int, datetime | None, datetime | None]:
-        """(event count, first received_at, last received_at) over the WHOLE session, which the
+        """(event count, first event's time, last event's time) over the WHOLE session, which the
         capped event list cannot give."""
         query = select(
             func.count(Event.id),
-            func.min(Event.received_at),
-            func.max(Event.received_at),
+            func.min(Event.timestamp),
+            func.max(Event.timestamp),
         ).where(Event.session_id == session_id, *self.app_conditions(app_id))
         return (await db.execute(query)).one()
 
     async def get_user_sessions(
         self, db: AsyncSession, user_id: str, limit: int, app_id: str | None = None
     ) -> list[Row[str, str | None, int, datetime, datetime, Sequence[Any]]]:
-        """The user's `limit` most recent sessions, with first/last event and event count. A
-        session is an (app, session id) pair: apps choose their own session ids."""
+        """The user's `limit` most recently received sessions, with the times of the first and last
+        event and the event count. A session is an (app, session id) pair: apps choose their own session ids."""
         query = (
             select(
                 Event.app_id,
                 Event.session_id,
                 func.count(Event.id).label("event_count"),
-                func.min(Event.received_at).label("first_event"),
-                func.max(Event.received_at).label("last_event"),
+                func.min(Event.timestamp).label("first_event"),
+                func.max(Event.timestamp).label("last_event"),
                 func.array_agg(func.distinct(Event.name)).label("event_types"),
             )
             .where(
@@ -584,9 +658,8 @@ class EventCRUD:
                 SELECT
                     session_id,
                     properties->>'screen' AS screen,
-                    received_at,
                     LAG(properties->>'screen') OVER (
-                        PARTITION BY session_id ORDER BY received_at
+                        PARTITION BY session_id ORDER BY "timestamp", received_at, id
                     ) AS prev_screen
                 FROM events
                 WHERE name = 'screen_viewed'
@@ -623,7 +696,7 @@ class EventCRUD:
                   AND session_id IS NOT NULL
                   AND (:hours <= 0 OR received_at >= NOW() - make_interval(hours => :hours))
                   AND (CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id)
-                ORDER BY session_id, received_at
+                ORDER BY session_id, "timestamp", received_at, id
             )
             SELECT screen, COUNT(*) AS cnt
             FROM first_screens
@@ -645,9 +718,9 @@ class EventCRUD:
                 SELECT
                     session_id,
                     properties->>'screen' AS screen,
-                    received_at,
-                    LEAD(received_at) OVER (
-                        PARTITION BY session_id ORDER BY received_at
+                    "timestamp" AS event_at,
+                    LEAD("timestamp") OVER (
+                        PARTITION BY session_id ORDER BY "timestamp", received_at, id
                     ) AS next_event_at
                 FROM events
                 WHERE name = 'screen_viewed'
@@ -659,15 +732,15 @@ class EventCRUD:
             SELECT
                 screen,
                 COUNT(*) AS visit_count,
-                ROUND(AVG(EXTRACT(EPOCH FROM (next_event_at - received_at)))::numeric, 1) AS avg_seconds,
+                ROUND(AVG(EXTRACT(EPOCH FROM (next_event_at - event_at)))::numeric, 1) AS avg_seconds,
                 ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (
-                    ORDER BY EXTRACT(EPOCH FROM (next_event_at - received_at))
+                    ORDER BY EXTRACT(EPOCH FROM (next_event_at - event_at))
                 )::numeric, 1) AS median_seconds,
-                MAX(EXTRACT(EPOCH FROM (next_event_at - received_at)))::int AS max_seconds
+                MAX(EXTRACT(EPOCH FROM (next_event_at - event_at)))::int AS max_seconds
             FROM screen_events
             WHERE next_event_at IS NOT NULL
-              AND EXTRACT(EPOCH FROM (next_event_at - received_at)) < 600
-              AND EXTRACT(EPOCH FROM (next_event_at - received_at)) > 0
+              AND EXTRACT(EPOCH FROM (next_event_at - event_at)) < 600
+              AND EXTRACT(EPOCH FROM (next_event_at - event_at)) > 0
             GROUP BY screen
             ORDER BY avg_seconds DESC
         """),
@@ -682,7 +755,7 @@ class EventCRUD:
         result = await db.execute(
             text("""
             WITH bg_events AS (
-                SELECT app_id, session_id, received_at
+                SELECT id, app_id, session_id, "timestamp"
                 FROM events
                 WHERE name = 'app_entered_background'
                   AND session_id IS NOT NULL
@@ -690,7 +763,7 @@ class EventCRUD:
                   AND (CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id)
             ),
             last_screen AS (
-                SELECT DISTINCT ON (bg.app_id, bg.session_id, bg.received_at)
+                SELECT DISTINCT ON (bg.id)
                     bg.session_id,
                     e.properties->>'screen' AS screen
                 FROM bg_events bg
@@ -698,9 +771,9 @@ class EventCRUD:
                     AND e.app_id = bg.app_id
                     AND e.name = 'screen_viewed'
                     AND e.properties->>'screen' IS NOT NULL
-                    AND e.received_at < bg.received_at
-                    AND e.received_at > bg.received_at - INTERVAL '5 minutes'
-                ORDER BY bg.app_id, bg.session_id, bg.received_at, e.received_at DESC
+                    AND e."timestamp" <= bg."timestamp"
+                    AND e."timestamp" > bg."timestamp" - INTERVAL '5 minutes'
+                ORDER BY bg.id, e."timestamp" DESC, e.received_at DESC, e.id DESC
             )
             SELECT screen, COUNT(*) AS exit_count
             FROM last_screen
@@ -724,7 +797,7 @@ class EventCRUD:
                     COUNT(*) FILTER (WHERE name = 'screen_viewed') AS screen_count,
                     COUNT(*) AS event_count,
                     COUNT(*) FILTER (WHERE name = 'error_occurred') AS error_count,
-                    MAX(received_at) - MIN(received_at) AS duration
+                    MAX("timestamp") - MIN("timestamp") AS duration
                 FROM events
                 WHERE session_id IS NOT NULL
                   AND (:hours <= 0 OR received_at >= NOW() - make_interval(hours => :hours))
@@ -755,25 +828,65 @@ class EventCRUD:
             "sessions_with_errors": row.sessions_with_errors or 0,
         }
 
-    async def get_events_with_properties(
+    async def get_properties_to_explore(
         self, db: AsyncSession, conditions: Conditions, limit: int = 500
-    ) -> list[Event]:
-        """Get events whose properties are a JSON object with at least one key, for metadata
-        analysis. An event stored without properties (JSON null, SQL NULL, `{}`) or with a list,
-        string or number has no keys to analyse, and must not take a place in the newest-`limit`
-        read from one that does."""
-        query = (
-            select(Event)
+    ) -> list[Row[str, dict[str, Any]]]:
+        """(event name, properties) of the newest events whose properties are a JSON object with at
+        least one key, for metadata analysis. An event stored without properties (JSON null, SQL
+        NULL, `{}`) or with a list, string or number has no keys to analyse, and must not take a
+        place in the newest-`limit` read from one that does. Each event gives at most
+        EXPLORED_KEYS_PER_EVENT keys, none longer than EXPLORED_KEY_LENGTH, its text values cut to
+        EXPLORED_VALUE_LENGTH characters."""
+        newest = (
+            select(
+                Event.id,
+                Event.name,
+                Event.properties,
+                Event.received_at,
+                Event.timestamp,
+            )
             .where(
                 and_(true(), *conditions),
                 func.jsonb_typeof(Event.properties) == "object",
                 Event.properties != {},
             )
-            .order_by(desc(Event.received_at))
+            .order_by(*NEWEST_FIRST)
             .limit(limit)
+            .subquery("newest")
         )
-        result = await db.execute(query)
-        return list(result.scalars().all())
+        entry = func.jsonb_each(newest.c.properties).table_valued(
+            column("key", Text), column("value", JSONB), name="entry"
+        )
+        value = case(
+            (
+                func.jsonb_typeof(entry.c.value) == "string",
+                func.to_jsonb(
+                    func.left(
+                        entry.c.value.op("#>>")(text("'{}'")), EXPLORED_VALUE_LENGTH
+                    )
+                ),
+            ),
+            else_=entry.c.value,
+        ).label("value")
+        read = (
+            select(entry.c.key, value)
+            .where(func.length(entry.c.key) <= EXPLORED_KEY_LENGTH)
+            .limit(EXPLORED_KEYS_PER_EVENT)
+            .lateral("explored")
+        )
+        query = (
+            select(newest.c.name, func.jsonb_object_agg(read.c.key, read.c.value))
+            .select_from(newest.join(read, true()))
+            .group_by(
+                newest.c.id, newest.c.name, newest.c.received_at, newest.c.timestamp
+            )
+            .order_by(
+                newest.c.received_at.desc(),
+                newest.c.timestamp.desc(),
+                newest.c.id.desc(),
+            )
+        )
+        return list((await db.execute(query)).all())
 
     async def property_key_summary(
         self, db: AsyncSession, key: str, conditions: Conditions
@@ -808,7 +921,7 @@ class EventCRUD:
         query = (
             select(Event)
             .where(and_(true(), *conditions), _has_value(Event.properties[key].astext))
-            .order_by(desc(Event.received_at))
+            .order_by(*NEWEST_FIRST)
             .limit(limit)
         )
         result = await db.execute(query)

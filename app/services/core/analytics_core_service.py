@@ -32,6 +32,64 @@ KEY_VALUES_BY_EVENT = 100
 KEY_SAMPLES = 20
 
 
+# The timeline's buckets, widest window first to use each: (hours, key, what the page calls it).
+_TIMELINE_BUCKETS = (
+    (1, "5min", "5 minutes"),
+    (6, "30min", "30 minutes"),
+    (24, "1hour", "1 hour"),
+    (168, "6hour", "6 hours"),
+    (720, "1day", "1 day"),
+    (8760, "1week", "1 week"),
+)
+_FIXED_BUCKETS = {
+    "5min": timedelta(minutes=5),
+    "30min": timedelta(minutes=30),
+    "1hour": timedelta(hours=1),
+    "6hour": timedelta(hours=6),
+    "1day": timedelta(days=1),
+}
+MAX_TIMELINE_POINTS = 200
+
+# A measurement's band: up to the window's p50, p75, p90 and p95, then above.
+PERFORMANCE_CATEGORIES = ("excellent", "good", "average", "slow", "very_slow")
+
+# The explorer page: keys shown per event type, and keys the Copy All Keys button holds.
+PATTERN_KEYS_SHOWN = 100
+COPIED_KEYS = 1000
+
+# The Sankey's start node. Its id is one no screen can have (ingest refuses a NUL byte): a screen
+# named "App Start" would otherwise be linked to itself, and ECharts draws no chart with a cycle.
+SANKEY_START = {"id": "App Start\x00", "name": "App Start"}
+
+
+def _timeline_bucket(hours: int) -> tuple[str, str]:
+    """(bucket key, its name) for a window; months past a year and for "All" (hours=0)."""
+    for most, key, name in _TIMELINE_BUCKETS:
+        if 0 < hours <= most:
+            return key, name
+    return "1month", "1 month"
+
+
+def bucket_start(key: str, moment: datetime) -> datetime:
+    """The start of the bucket `moment` is in, as the query's date_bin and date_trunc cut them:
+    fixed buckets from midnight UTC, weeks from Monday, months from the 1st."""
+    midnight = moment.replace(hour=0, minute=0, second=0, microsecond=0)
+    if key == "1week":
+        return midnight - timedelta(days=midnight.weekday())
+    if key == "1month":
+        return midnight.replace(day=1)
+    size = _FIXED_BUCKETS[key]
+    return midnight + (moment - midnight) // size * size
+
+
+def next_bucket(key: str, start: datetime) -> datetime:
+    if key == "1week":
+        return start + timedelta(weeks=1)
+    if key == "1month":
+        return (start + timedelta(days=31)).replace(day=1)
+    return start + _FIXED_BUCKETS[key]
+
+
 def _as_text(value: object) -> str:
     """A JSONB value as Postgres's ->> renders it, so a sample matches the SQL distribution:
     a string as-is, anything else as JSON (true, 3, {"a": 1})."""
@@ -123,6 +181,15 @@ class AnalyticsCoreService:
                 "hours": hours,
             }
 
+    async def count_event_types(self, app_id: str | None, hours: int) -> int:
+        """How many different event names the window holds (the top list is capped)."""
+        with create_service_span(
+            "AnalyticsCoreService", "count_event_types", app_id=app_id
+        ):
+            return await event_crud.count_event_names(
+                self.db, event_crud.time_conditions(hours, app_id)
+            )
+
     # ── Apps Dropdown ─────────────────────────────────────────────────────
 
     async def get_apps_with_stats(self) -> list[dict[str, Any]]:
@@ -151,68 +218,33 @@ class AnalyticsCoreService:
         with create_service_span(
             "AnalyticsCoreService", "get_timeline_data", app_id=app_id
         ):
-            effective_hours = (
-                hours if hours > 0 else 87600
-            )  # All time = 10 years for bucketing
-            since = datetime.now(UTC) - timedelta(hours=effective_hours)
             conditions = event_crud.time_conditions(hours, app_id)
-
-            if effective_hours <= 1:
-                bucket_key = "5min"
-                bucket_size, delta = "5 minutes", timedelta(minutes=5)
-            elif effective_hours <= 6:
-                bucket_key = "30min"
-                bucket_size, delta = "30 minutes", timedelta(minutes=30)
-            elif effective_hours <= 24:
-                bucket_key = "1hour"
-                bucket_size, delta = "1 hour", timedelta(hours=1)
-            elif effective_hours <= 168:
-                bucket_key = "6hour"
-                bucket_size, delta = "6 hours", timedelta(hours=6)
-            elif effective_hours <= 720:
-                bucket_key = "1day"
-                bucket_size, delta = "1 day", timedelta(days=1)
-            elif effective_hours <= 8760:
-                bucket_key = "1week"
-                bucket_size, delta = "1 week", timedelta(weeks=1)
-            else:
-                bucket_key = "1month"
-                bucket_size, delta = "1 month", timedelta(days=30)
-
+            bucket_key, bucket_size = _timeline_bucket(hours)
             raw = await event_crud.timeline_buckets(self.db, bucket_key, conditions)
             if not raw:
                 return []
 
-            # Fill gaps
-            data_lookup = {}
-            for bt, count in raw:
-                if bt.tzinfo is None:
-                    bt = bt.replace(tzinfo=UTC)
-                data_lookup[bt] = count
-
-            current = since.replace(second=0, microsecond=0)
-            if hours <= 1:
-                current = current.replace(minute=(current.minute // 5) * 5)
-            elif hours <= 6:
-                current = current.replace(minute=(current.minute // 30) * 30)
-            elif hours <= 24:
-                current = current.replace(minute=0)
-            elif hours <= 168:
-                current = current.replace(minute=0, hour=(current.hour // 6) * 6)
-            else:
-                current = current.replace(minute=0, hour=0)
-
-            complete: list[dict[str, Any]] = []
+            # Fill the gaps, from the bucket the window starts in ("All" starts at its first event)
+            counts = {
+                (start if start.tzinfo else start.replace(tzinfo=UTC)): count
+                for start, count in raw
+            }
             end = datetime.now(UTC)
-            while current <= end and len(complete) < 200:
+            current = (
+                bucket_start(bucket_key, end - timedelta(hours=hours))
+                if hours > 0
+                else min(counts)
+            )
+            complete: list[dict[str, Any]] = []
+            while current <= end and len(complete) < MAX_TIMELINE_POINTS:
                 complete.append(
                     {
                         "hour": current.isoformat(),
-                        "count": data_lookup.get(current, 0),
+                        "count": counts.get(current, 0),
                         "bucket_size": bucket_size,
                     }
                 )
-                current += delta
+                current = next_bucket(bucket_key, current)
             return complete
 
     # ── Device Analytics ──────────────────────────────────────────────────
@@ -479,14 +511,10 @@ class AnalyticsCoreService:
                 )
 
             auth_conditions = conditions + [Event.name == "authentication_attempt"]
-            auth_failures_raw = await event_crud.count_by_property(
+            # The event names its method and no outcome: these are attempts, not failures.
+            auth_attempts = await event_crud.count_by_property(
                 self.db, "auth_method", auth_conditions
             )
-            auth_failures = [
-                (f"{m}:{r}", c)
-                for m, c in auth_failures_raw
-                for r, _ in [("failed", c)]
-            ]
 
             error_timeline_raw = await event_crud.hourly_counts(
                 self.db, error_conditions
@@ -496,10 +524,11 @@ class AnalyticsCoreService:
                 for row in error_timeline_raw
             ]
 
-            total_errors = sum(e["count"] for e in error_types) + len(auth_failures)
+            # Every error, one with no error_type included; the type list is capped.
+            total_errors = await event_crud.count(self.db, error_conditions)
             return {
                 "error_types": error_types,
-                "auth_failures": auth_failures,
+                "auth_attempts": auth_attempts,
                 "error_timeline": error_timeline,
                 "total_errors": total_errors,
             }
@@ -532,6 +561,10 @@ class AnalyticsCoreService:
                 for k in ["min", "max", "mean", "p50", "p75", "p90", "p95", "p99"]
             }
             gs["median"] = gs["p50"]
+            # The bands of the page's threshold cards, in PERFORMANCE_CATEGORIES order.
+            bands = await event_crud.performance_bands(
+                self.db, conditions, [gs["p50"], gs["p75"], gs["p90"], gs["p95"]]
+            )
 
             operations = []
             fast_ops, slow_ops, attention_ops = [], [], []
@@ -542,39 +575,19 @@ class AnalyticsCoreService:
                 is_slow = p95 > gs["p95"]
                 needs_attention = sr < 95 or is_slow
 
-                dist = {}
-                if median <= gs["p50"]:
-                    dist = {
-                        "excellent": {"count": 1, "percentage": 70.0},
-                        "good": {"count": 1, "percentage": 20.0},
-                        "average": {"count": 1, "percentage": 10.0},
-                        "slow": {"count": 0, "percentage": 0},
-                        "very_slow": {"count": 0, "percentage": 0},
+                counts = bands[row.operation]
+                measured = sum(counts)
+                dist = {
+                    category: {
+                        "count": count,
+                        "percentage": round(count / measured * 100, 1)
+                        if measured
+                        else 0,
                     }
-                elif median <= gs["p75"]:
-                    dist = {
-                        "excellent": {"count": 1, "percentage": 20.0},
-                        "good": {"count": 1, "percentage": 50.0},
-                        "average": {"count": 1, "percentage": 30.0},
-                        "slow": {"count": 0, "percentage": 0},
-                        "very_slow": {"count": 0, "percentage": 0},
-                    }
-                elif median <= gs["p90"]:
-                    dist = {
-                        "excellent": {"count": 0, "percentage": 0},
-                        "good": {"count": 1, "percentage": 20.0},
-                        "average": {"count": 1, "percentage": 50.0},
-                        "slow": {"count": 1, "percentage": 30.0},
-                        "very_slow": {"count": 0, "percentage": 0},
-                    }
-                else:
-                    dist = {
-                        "excellent": {"count": 0, "percentage": 0},
-                        "good": {"count": 0, "percentage": 0},
-                        "average": {"count": 1, "percentage": 20.0},
-                        "slow": {"count": 1, "percentage": 40.0},
-                        "very_slow": {"count": 1, "percentage": 40.0},
-                    }
+                    for category, count in zip(
+                        PERFORMANCE_CATEGORIES, counts, strict=True
+                    )
+                }
 
                 op = {
                     "operation": row.operation,
@@ -704,26 +717,35 @@ class AnalyticsCoreService:
             for screen, _ in entry_points:
                 screen_col[screen] = 1
 
-            for _ in range(10):
+            placed = True
+            while placed:
+                placed = False
                 for from_s, to_s, _ in transitions:
                     if from_s in screen_col and to_s not in screen_col:
                         screen_col[to_s] = screen_col[from_s] + 1
+                        placed = True
 
-            sankey_nodes = {"App Start"}
+            sankey_nodes = set()
             sankey_links = []
             back_navigations = []
 
             for screen, count in entry_points:
                 sankey_nodes.add(screen)
                 sankey_links.append(
-                    {"source": "App Start", "target": screen, "value": count}
+                    {
+                        "source": SANKEY_START["id"],
+                        "target": screen,
+                        "value": count,
+                    }
                 )
 
             for from_s, to_s, count in transitions:
                 if from_s == to_s:
                     continue
+                # A screen no entry point leads to stands in one column, whichever end it is on:
+                # a link kept here always goes to a higher column, so the links hold no cycle.
                 from_col = screen_col.get(from_s, 1)
-                to_col = screen_col.get(to_s, 2)
+                to_col = screen_col.get(to_s, 1)
                 if to_col <= from_col:
                     back_navigations.append(
                         {"from": from_s, "to": to_s, "count": count}
@@ -736,7 +758,7 @@ class AnalyticsCoreService:
                     )
 
             sankey_data = {
-                "nodes": [{"name": n} for n in sorted(sankey_nodes)],
+                "nodes": [SANKEY_START, *({"name": n} for n in sorted(sankey_nodes))],
                 "links": sankey_links,
             }
 
@@ -836,6 +858,9 @@ class AnalyticsCoreService:
             )
 
             recent_feedback = await event_crud.get_recent(self.db, conditions, limit=10)
+            with_email, avg_length, premium = await event_crud.feedback_summary(
+                self.db, conditions
+            )
 
             cat_list = [
                 {"name": c, "count": n, "percentage": round(n / total * 100, 1)}
@@ -847,11 +872,11 @@ class AnalyticsCoreService:
             return {
                 "total_feedback": total,
                 "unique_users": unique_users,
-                "with_email": 0,
-                "email_percentage": 0,
-                "avg_length": 0,
-                "premium_count": 0,
-                "premium_percentage": 0,
+                "with_email": with_email,
+                "email_percentage": round(with_email / total * 100, 1),
+                "avg_length": round(avg_length or 0),
+                "premium_count": premium,
+                "premium_percentage": round(premium / total * 100, 1),
                 "categories": cat_list,
                 "top_features": feat_list,
                 "top_screens": screen_list,
@@ -960,8 +985,8 @@ class AnalyticsCoreService:
                 self.db, session_id, app_id
             )
             first = events[0]
-            first_event = started or first.received_at
-            last_event = ended or events[-1].received_at
+            first_event = started or first.timestamp
+            last_event = ended or events[-1].timestamp
             duration = (last_event - first_event).total_seconds()
 
             # Extract flow
@@ -1017,55 +1042,42 @@ class AnalyticsCoreService:
             "AnalyticsCoreService", "get_metadata_analysis", app_id=app_id
         ):
             conditions = event_crud.time_conditions(hours, app_id, event_name)
-            events = await event_crud.get_events_with_properties(
+            events = await event_crud.get_properties_to_explore(
                 self.db, conditions, limit=500
             )
 
-            all_keys = set()
             key_counts: dict[str, int] = {}
             key_types: dict[str, list[str]] = {}
             key_examples: dict[str, list[Any]] = {}
             event_patterns: dict[str, dict[str, Any]] = {}
+            pattern_keys: dict[str, set[str]] = {}
 
-            for e in events:
-                props = e.properties
-                if not props:
-                    continue
-
-                ename = e.name
-                if ename not in event_patterns:
-                    event_patterns[ename] = {
-                        "count": 0,
-                        "json_keys": [],
-                        "examples": [],
-                    }
-                event_patterns[ename]["count"] += 1
-
-                for key in props:
-                    if key not in event_patterns[ename]["json_keys"]:
-                        event_patterns[ename]["json_keys"].append(key)
-                if len(event_patterns[ename]["examples"]) < 3:
-                    event_patterns[ename]["examples"].append(props)
+            for ename, props in events:
+                pattern = event_patterns.setdefault(ename, {"count": 0, "examples": []})
+                pattern["count"] += 1
+                pattern_keys.setdefault(ename, set()).update(props)
+                if len(pattern["examples"]) < 3:
+                    pattern["examples"].append(props)
 
                 for key, value in props.items():
-                    all_keys.add(key)
                     key_counts[key] = key_counts.get(key, 0) + 1
                     vtype = type(value).__name__
-                    if key not in key_types:
-                        key_types[key] = []
-                    if vtype not in key_types[key]:
-                        key_types[key].append(vtype)
-                    if key not in key_examples:
-                        key_examples[key] = []
-                    if len(key_examples[key]) < 10:
-                        key_examples[key].append(value)
+                    types = key_types.setdefault(key, [])
+                    if vtype not in types:
+                        types.append(vtype)
+                    examples = key_examples.setdefault(key, [])
+                    if len(examples) < 10:
+                        examples.append(value)
 
-            for ename in event_patterns:
-                event_patterns[ename]["json_keys"].sort()
+            for ename, pattern in event_patterns.items():
+                keys = sorted(pattern_keys[ename])
+                pattern["key_count"] = len(keys)
+                pattern["json_keys"] = keys[:PATTERN_KEYS_SHOWN]
 
             return {
                 "total_events": len(events),
-                "all_keys": sorted(all_keys),
+                "key_count": len(key_counts),
+                "all_keys": sorted(key_counts)[:COPIED_KEYS],
                 "key_counts": key_counts,
                 "key_types": key_types,
                 "key_examples": key_examples,

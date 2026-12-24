@@ -231,7 +231,8 @@ def sankey_chart_config(
                 "nodeAlign": "left",
                 "orient": "horizontal",
                 "draggable": True,
-                "label": {"color": "#e2e8f0", "fontSize": 12},
+                # {b} is the node's name; a node with an id would show the id.
+                "label": {"color": "#e2e8f0", "fontSize": 12, "formatter": "{b}"},
                 "lineStyle": {"color": "gradient", "curveness": 0.5, "opacity": 0.4},
                 "itemStyle": {"borderWidth": 0},
                 "data": nodes,
@@ -325,10 +326,23 @@ def cookie_app_id(request: Request) -> str | None:
 
 
 def selected_app_id(request: Request, app_id: TextFilter = None) -> str | None:
-    """The app a dashboard page is scoped to: ?app_id= first, then the nav selector's cookie."""
-    if app_id:
+    """The app a dashboard page is scoped to: ?app_id= first, then the nav selector's cookie. An
+    empty ?app_id= says All Apps, as an All Apps page's own links do: the cookie is every tab's, and
+    a switch in another one must not change what this page shows."""
+    if "app_id" in request.query_params:
         return app_id
     return cookie_app_id(request)
+
+
+def page_app_id(request: Request) -> str:
+    """The app of the page an htmx request was sent from (HX-Current-URL): the last ?app_id= in its
+    URL, else the cookie's; "" is All Apps."""
+    try:
+        query = urlsplit(request.headers.get("hx-current-url", "")).query
+    except ValueError:  # a malformed bracketed host, which no browser sends
+        query = ""
+    named = [v for k, v in parse_qsl(query, keep_blank_values=True) if k == "app_id"]
+    return named[-1] if named else cookie_app_id(request) or ""
 
 
 def switch_app_response(request: Request, current_url: str, app_id: str) -> Response:
@@ -381,15 +395,15 @@ class DashboardViewService:
     def _path(
         self, route: str, query: dict[str, Any] | None = None, **params: str
     ) -> str:
-        """A route's PATH resolved by name, plus an encoded query with empty values dropped
-        (luxarch --playbook url-in-view). A path, not an absolute URL: behind the proxy the request
+        """A route's PATH resolved by name, plus an encoded query with None values dropped: an
+        empty app_id is All Apps, not "no filter" (luxarch --playbook url-in-view). A path, not an absolute URL: behind the proxy the request
         scheme can read http, and an http:// link inside the https dashboard is blocked."""
         # Path values are SDK input (user ids, session ids, property keys): percent-encode them, so a
         # "?" or "#" stays part of the value and a "/" reaches the route's {…:sdkid} parameter.
         path = self._request.app.url_path_for(
             route, **{k: quote(v, safe="") for k, v in params.items()}
         )
-        kept = {k: v for k, v in (query or {}).items() if v not in (None, "")}
+        kept = {k: v for k, v in (query or {}).items() if v is not None}
         return f"{path}?{urlencode(kept)}" if kept else path
 
     def _panel_url(
@@ -443,9 +457,10 @@ class DashboardViewService:
         }
 
     @staticmethod
-    def _pill_filters(**filters: str | None) -> dict[str, str]:
-        """The filters a time pill carries to the page it reloads: the ones that are set."""
-        return {k: v for k, v in filters.items() if v}
+    def _pill_filters(app_id: str | None, **filters: str | None) -> dict[str, str]:
+        """The filters a time pill carries to the page it reloads: the app, always (empty is All
+        Apps), and the others that are set."""
+        return {"app_id": app_id or "", **{k: v for k, v in filters.items() if v}}
 
     def _filtered(self, app_id: str | None, hours: int, data: Context) -> Context:
         """A page's data plus the filters it echoes back into its time pills and app scope."""
@@ -460,10 +475,12 @@ class DashboardViewService:
         self, area: str, app_id: str | None, hours: int, data: Context
     ) -> Context:
         """A dashboard page's context: its filtered data plus `content_url`, the fragment its time
-        pills reload (the page's own `dashboard.<area>.content` route)."""
+        pills reload (the page's own `dashboard.<area>.content` route), and `page_url`, the page
+        itself: a pill puts the window it chose in the address bar."""
         return {
             **self._filtered(app_id, hours, data),
             "content_url": self._path(f"dashboard.{area}.content"),
+            "page_url": self._path(f"dashboard.{area}.page"),
         }
 
     # ── Nav ──────────────────────────────────────────────────────────────
@@ -471,10 +488,16 @@ class DashboardViewService:
     async def apps_dropdown_context(self, request: Request) -> Context:
         with create_service_span("DashboardViewService", "apps_dropdown_context"):
             apps = await self._core.get_apps_for_dropdown()
+            ids = [a["app_id"] for a in apps]
+            current = page_app_id(request)
+            # The page's app is listed even when it was deleted or has no events: a select with no
+            # selected option shows its first, "All Apps", over a page that is filtered.
+            if current and current not in ids:
+                ids.append(current)
             return {
                 "options": [{"value": "", "label": "All Apps"}]
-                + [{"value": a["app_id"], "label": a["app_id"]} for a in apps],
-                "current_app_id": cookie_app_id(request) or "",
+                + [{"value": app_id, "label": app_id} for app_id in ids],
+                "current_app_id": current,
                 "set_context_url": self._path("system.set_app_context"),
             }
 
@@ -485,7 +508,7 @@ class DashboardViewService:
             "DashboardViewService", "overview_context", app_id=app_id
         ):
             stats = await self._core.get_stats_overview(app_id=app_id, hours=hours)
-            scope = {"hours": hours, "app_id": app_id}
+            scope = {"hours": hours, "app_id": app_id or ""}
             urls = {
                 "timeline": self._path("dashboard.overview.timeline", scope),
                 "event_types": self._path("dashboard.overview.event_types", scope),
@@ -511,6 +534,9 @@ class DashboardViewService:
                 {
                     **stats,
                     "top_events": top_events,
+                    "event_type_count": await self._core.count_event_types(
+                        app_id, hours
+                    ),
                     # hours=0 is "All": a per-hour rate over an unbounded window means nothing.
                     "events_per_hour": round(total / hours, 1) if hours > 0 else None,
                     "urls": urls,
@@ -609,6 +635,7 @@ class DashboardViewService:
                 "pagination": pagination,
                 "columns": columns,
                 "event_name": event_name,
+                "search_q": search_q,
                 "pill_filters": self._pill_filters(
                     app_id=app_id, event_name=event_name
                 ),
@@ -617,17 +644,36 @@ class DashboardViewService:
                 "pagination_base_url": self._path("dashboard.events.page"),
                 # The fragment the filter form and the time pills reload the list from.
                 "content_url": self._path("dashboard.events.content"),
+                "page_url": self._path("dashboard.events.page"),
                 "query_params": {
-                    k: str(v)
-                    for k, v in {
-                        "hours": hours,
-                        "app_id": app_id,
-                        "event_name": event_name,
-                    }.items()
-                    if v not in (None, "")
+                    "hours": str(hours),
+                    "app_id": app_id or "",
+                    **({"event_name": event_name} if event_name else {}),
                 },
                 "rows": [self._event_row(e) for e in events],
             }
+
+    def events_address(
+        self,
+        app_id: str | None,
+        event_name: str | None,
+        hours: int,
+        search_q: str | None,
+    ) -> dict[str, str]:
+        """The headers that put the events list's filters, the typed ones included, in the address
+        bar: for a swap of the events page's own list, never for the list the overview loads."""
+        with create_service_span(
+            "DashboardViewService", "events_address", app_id=app_id
+        ):
+            if self._request.headers.get("hx-target") != "page-content":
+                return {}
+            query = {
+                "hours": hours,
+                "app_id": app_id or "",
+                "event_name": event_name,
+                "search_q": search_q,
+            }
+            return {"HX-Replace-Url": self._path("dashboard.events.page", query)}
 
     async def event_detail_context(self, event_id: str) -> Context:
         with create_service_span(
@@ -831,11 +877,15 @@ class DashboardViewService:
             data = await self._core.get_metadata_analysis(
                 app_id=app_id, hours=hours, event_name=event_name
             )
-            scope = {"hours": hours, "app_id": app_id}
-            key_urls = {
-                k: self._path("dashboard.explorer.key_panel", scope, key_name=k)
-                for k in data["all_keys"]
-            }
+            scope = {"hours": hours, "app_id": app_id or ""}
+
+            def key_url(key: str) -> str | None:
+                """The key's panel, or None for a dot segment, which a browser rewrites, and for a
+                key with nothing visible to click."""
+                if key in (".", "..") or blank(key):
+                    return None
+                return self._path("dashboard.explorer.key_panel", scope, key_name=key)
+
             total = data["total_events"]
             key_rows = [
                 {
@@ -844,7 +894,7 @@ class DashboardViewService:
                     "pct": round(count / total * 100, 1) if total else 0,
                     "types": data["key_types"][key],
                     "examples": data["key_examples"][key][:KEY_EXAMPLES_SHOWN],
-                    "url": key_urls[key],
+                    "url": key_url(key),
                 }
                 for key, count in data["most_common_keys"]
             ]
@@ -852,8 +902,9 @@ class DashboardViewService:
                 {
                     "name": name,
                     "count": pattern["count"],
+                    "key_count": pattern["key_count"],
                     "keys": [
-                        {"key": k, "url": key_urls[k]} for k in pattern["json_keys"]
+                        {"key": k, "url": key_url(k)} for k in pattern["json_keys"]
                     ],
                     "examples": pattern["examples"],
                 }
@@ -917,8 +968,10 @@ class DashboardViewService:
                 **profile,
                 "sessions": sessions,
                 "all_apps": not app_id,
-                # Calendar span, counting both ends: seen once is one day active.
-                "days_active": (last - first).days + 1 if first and last else None,
+                # Calendar days, counting both ends: seen once is one day active.
+                "days_active": (last.date() - first.date()).days + 1
+                if first and last
+                else None,
             }
 
     async def session_detail_context(

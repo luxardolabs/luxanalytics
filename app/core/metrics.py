@@ -18,6 +18,5 @@ def get_prometheus_metrics() -> bytes:
         size, _checked_in, checked_out, overflow = counters
         POOL_SIZE.set(size)
         POOL_CHECKED_OUT.set(checked_out)
-        # QueuePool.overflow() counts up from -pool_size; the series means connections beyond it.
-        POOL_OVERFLOW.set(max(0, overflow))
+        POOL_OVERFLOW.set(overflow)
     return generate_latest()

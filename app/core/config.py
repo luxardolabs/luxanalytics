@@ -10,6 +10,7 @@ from importlib.metadata import version as package_version
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlparse, urlsplit
 
+from limits import parse_many
 from opentelemetry.util.re import parse_env_headers
 from pydantic import (
     ConfigDict,
@@ -510,6 +511,20 @@ class Settings(BaseSettings):
                 "must not be able to fill the app's ceiling"
             )
         return self
+
+    @field_validator("LOGIN_RATE_LIMIT")
+    @classmethod
+    def login_limit_is_readable(cls, value: str) -> str:
+        """slowapi drops a limit it cannot read and serves the route with none."""
+        try:
+            parsed = parse_many(value)
+        except ValueError as exc:
+            raise ValueError(
+                'LOGIN_RATE_LIMIT must be a limit such as "5/minute"'
+            ) from exc
+        if any(limit.amount < 1 for limit in parsed):
+            raise ValueError("LOGIN_RATE_LIMIT must allow at least 1 sign-in attempt")
+        return value
 
     @model_validator(mode="after")
     def request_limits_fit(self) -> Settings:

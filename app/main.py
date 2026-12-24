@@ -24,6 +24,7 @@ from app.core.instrumentation import (
 from app.core.limiter import limiter
 from app.core.logging_config import configure_logging
 from app.core.middleware import (
+    FormBodyLimitMiddleware,
     LoggingMiddleware,
     RateLimitMiddleware,
     SecurityHeadersMiddleware,
@@ -186,9 +187,11 @@ def create_application() -> FastAPI:
     # Middleware. Starlette's add_middleware PREPENDS, so the LAST one added is the OUTERMOST.
     # Effective order, outer -> inner: PlainGuardRefusals, AllowedHosts, SameOrigin, PastTheGuards,
     # SecurityHeaders, CORS, RateLimit,
-    # Logging, Session. Host validation and the cross-site refusal (login CSRF,
+    # Logging, Session, FormBodyLimit. Host validation and the cross-site refusal (login CSRF,
     # FLEET-AUTH-SESSION-STANDARD §5) run before anything else touches the request and answer with
     # their own strict headers; every layer inside them is covered by SecurityHeaders.
+    # Innermost, so its refusals are logged, limited and carry the page policy like any answer.
+    app.add_middleware(FormBodyLimitMiddleware)
     app.add_middleware(
         SessionMiddleware,
         secret_key=get_session_secret(),
