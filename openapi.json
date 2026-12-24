@@ -2389,6 +2389,23 @@
           },
           {
             "in": "query",
+            "name": "search_q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search Q"
+            }
+          },
+          {
+            "in": "query",
             "name": "hours",
             "required": false,
             "schema": {
