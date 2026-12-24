@@ -53,3 +53,30 @@ async def test_the_toast_names_the_app_as_it_was_stored(
     padded = " " * 9000 + "Padded"
 
     assert await _create(dashboard_client, "padded", padded) == "App 'Padded' created"
+
+
+async def test_a_save_keeps_the_list_the_search_box_filtered(
+    dashboard_client: AsyncClient,
+) -> None:
+    await _create(dashboard_client, "first_app", "First")
+    await _create(dashboard_client, "other_app", "Other")
+    form = (await dashboard_client.get("/apps/first_app/edit")).text
+    assert 'hx-include="#q"' in form
+
+    saved = await dashboard_client.put(
+        "/apps/first_app", data={"name": "Renamed", "is_active": "true", "q": "first_"}
+    )
+
+    assert "Renamed" in saved.text
+    assert "/apps/other_app/" not in saved.text
+
+
+async def test_a_save_with_no_search_box_lists_every_app(
+    dashboard_client: AsyncClient,
+) -> None:
+    await _create(dashboard_client, "first_app", "First")
+    for typed in ("", "\x00"):
+        saved = await dashboard_client.post(
+            "/apps/", data={"app_id": f"new{len(typed)}", "name": "New", "q": typed}
+        )
+        assert "/apps/first_app/" in saved.text

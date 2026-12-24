@@ -6,8 +6,10 @@ from collections.abc import AsyncIterator
 
 import pytest
 from httpx import AsyncClient
+from starlette.types import Message
 
 from app.core.middleware.form_body_limit import FORM_BODY_MAX_BYTES
+from app.main import create_application
 from app.models.app_model import App
 
 pytestmark = pytest.mark.db
@@ -81,3 +83,38 @@ async def test_an_ingest_body_past_the_form_limit_is_accepted(
     )
 
     assert answer.status_code == 200
+
+
+async def test_a_client_that_leaves_mid_form_is_no_server_error() -> None:
+    incoming: list[Message] = [
+        {"type": "http.request", "body": b"username=a&pass", "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return incoming.pop(0) if len(incoming) > 1 else incoming[0]
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    await create_application()(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "https",
+            "path": "/login",
+            "raw_path": b"/login",
+            "root_path": "",
+            "query_string": b"",
+            "headers": [(b"host", b"localhost"), (b"content-length", b"40")],
+            "client": ("203.0.113.78", 1234),
+            "server": ("localhost", 443),
+        },
+        receive,
+        send,
+    )
+
+    assert [m["status"] for m in sent if m["type"] == "http.response.start"] == [499]

@@ -9,7 +9,7 @@
 {% call stat_grid(columns=4, class="mb-6") %}
     {{ stat_card("Events Analyzed", total_events | number_format, icon_name="magnifying-glass", color="brand") }}
     {{ stat_card("Unique Keys", key_count | number_format, icon_name="key", color="blue") }}
-    {{ stat_card("Event Types", event_patterns | length, icon_name="squares-2x2", color="green") }}
+    {{ stat_card("Event Types", pattern_count | number_format, icon_name="squares-2x2", color="green") }}
     {{ stat_card("Avg Keys/Event", avg_keys, icon_name="chart-bar", color="purple") }}
 {% endcall %}
 
@@ -62,7 +62,7 @@
 {# ── Event Patterns — which event types send which keys ── #}
 {% if patterns %}
 <div class="mb-6">
-{% call analytics_card("Event Type Patterns") %}
+{% call analytics_card("Event Type Patterns" if patterns | length == pattern_count else "Event Type Patterns (the " ~ patterns | length ~ " commonest of " ~ pattern_count ~ ")") %}
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {% for pattern in patterns %}
         <div class="bg-surface-10/50 border border-surface-20 rounded-lg p-4">

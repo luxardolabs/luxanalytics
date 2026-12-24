@@ -19,6 +19,7 @@ from sqlalchemy import (
     func,
     literal,
     null,
+    or_,
     select,
     text,
     true,
@@ -45,10 +46,18 @@ NEWEST_FIRST = (
     Event.id.desc(),
 )
 
+# A client names its own operations and screens, so a table of them shows the busiest.
+OPERATIONS_SHOWN = 100
+DWELL_SCREENS_SHOWN = 50
+
+# A session is measured between the device's own times, and a clock set back mid-session (to 2001,
+# say) makes one of years. One longer than this is left out of the averages.
+LONGEST_SESSION_HOURS = 24
+
 # The explorer reads this much of an event: a client chooses how many properties it sends and how
 # long each is, and the analysis runs on the one event loop.
 EXPLORED_KEYS_PER_EVENT = 200
-EXPLORED_KEY_LENGTH = 255
+EXPLORED_KEY_BYTES = 255
 EXPLORED_VALUE_LENGTH = 200
 
 
@@ -341,7 +350,7 @@ class EventCRUD:
     async def performance_by_operation(
         self, db: AsyncSession, conditions: Conditions
     ) -> list[Row[Any]]:
-        """Aggregate performance stats per operation using percentile_cont."""
+        """Performance stats of the OPERATIONS_SHOWN most measured operations (percentile_cont)."""
         duration_col = self._duration_ms()
         operation_col = Event.properties["operation"].astext
         success_col = Event.properties["success"].astext
@@ -365,7 +374,8 @@ class EventCRUD:
             )
             .where(and_(true(), *conditions), Event.properties.has_key("duration_ms"))
             .group_by(operation_col)
-            .order_by(desc("total_count"))
+            .order_by(desc("total_count"), operation_col)
+            .limit(OPERATIONS_SHOWN)
         )
         return list((await db.execute(query)).all())
 
@@ -376,6 +386,9 @@ class EventCRUD:
         duration_col = self._duration_ms()
         query = select(
             func.count().label("total"),
+            func.count(
+                func.distinct(func.coalesce(Event.properties["operation"].astext, ""))
+            ).label("operations"),
             func.min(duration_col).label("min"),
             func.max(duration_col).label("max"),
             func.avg(duration_col).label("mean"),
@@ -388,9 +401,13 @@ class EventCRUD:
         return (await db.execute(query)).one()
 
     async def performance_bands(
-        self, db: AsyncSession, conditions: Conditions, bounds: Sequence[int]
+        self,
+        db: AsyncSession,
+        conditions: Conditions,
+        operations: Sequence[str | None],
+        bounds: Sequence[int],
     ) -> dict[str | None, list[int]]:
-        """{operation: how many of its measurements fall in each band}: up to and including each
+        """{operation: how many of its measurements fall in each band}, for `operations`: up to and including each
         of the ascending `bounds` in whole milliseconds, then above the last."""
         duration = func.floor(self._duration_ms())
         operation = Event.properties["operation"].astext
@@ -405,7 +422,14 @@ class EventCRUD:
         ]
         query = (
             select(operation, *bands)
-            .where(and_(true(), *conditions), Event.properties.has_key("duration_ms"))
+            .where(
+                and_(true(), *conditions),
+                Event.properties.has_key("duration_ms"),
+                or_(
+                    operation.in_([name for name in operations if name is not None]),
+                    operation.is_(None),
+                ),
+            )
             .group_by(operation)
         )
         return {row[0]: list(row[1:]) for row in (await db.execute(query)).all()}
@@ -711,7 +735,8 @@ class EventCRUD:
     async def get_screen_dwell_times(
         self, db: AsyncSession, hours: int = 720, app_id: str | None = None
     ) -> list[Row[Any]]:
-        """Average time spent on each screen (seconds between arriving and leaving)."""
+        """Average time spent on the DWELL_SCREENS_SHOWN most visited screens (seconds between
+        arriving and leaving)."""
         result = await db.execute(
             text("""
             WITH screen_events AS (
@@ -742,9 +767,10 @@ class EventCRUD:
               AND EXTRACT(EPOCH FROM (next_event_at - event_at)) < 600
               AND EXTRACT(EPOCH FROM (next_event_at - event_at)) > 0
             GROUP BY screen
-            ORDER BY avg_seconds DESC
+            ORDER BY visit_count DESC, screen
+            LIMIT :limit
         """),
-            {"hours": hours, "app_id": app_id},
+            {"hours": hours, "app_id": app_id, "limit": DWELL_SCREENS_SHOWN},
         )
         return list(result.all())
 
@@ -808,14 +834,17 @@ class EventCRUD:
                 COUNT(*) AS total_sessions,
                 ROUND(AVG(screen_count)::numeric, 1) AS avg_screens,
                 ROUND(AVG(event_count)::numeric, 1) AS avg_events,
-                ROUND(AVG(EXTRACT(EPOCH FROM duration))::numeric, 0) AS avg_duration_seconds,
-                ROUND(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM duration))::numeric, 0) AS median_duration_seconds,
+                ROUND((AVG(EXTRACT(EPOCH FROM duration)) FILTER (WHERE measurable))::numeric, 0) AS avg_duration_seconds,
+                ROUND((PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM duration)) FILTER (WHERE measurable))::numeric, 0) AS median_duration_seconds,
                 SUM(error_count) AS total_errors,
                 COUNT(*) FILTER (WHERE error_count > 0) AS sessions_with_errors
-            FROM session_stats
+            FROM (
+                SELECT *, duration <= make_interval(hours => :longest) AS measurable
+                FROM session_stats
+            ) AS sessions
             WHERE event_count > 1
         """),
-            {"hours": hours, "app_id": app_id},
+            {"hours": hours, "app_id": app_id, "longest": LONGEST_SESSION_HOURS},
         )
         row = result.one()
         return {
@@ -835,7 +864,7 @@ class EventCRUD:
         least one key, for metadata analysis. An event stored without properties (JSON null, SQL
         NULL, `{}`) or with a list, string or number has no keys to analyse, and must not take a
         place in the newest-`limit` read from one that does. Each event gives at most
-        EXPLORED_KEYS_PER_EVENT keys, none longer than EXPLORED_KEY_LENGTH, its text values cut to
+        EXPLORED_KEYS_PER_EVENT keys, none over EXPLORED_KEY_BYTES of UTF-8, its text values cut to
         EXPLORED_VALUE_LENGTH characters."""
         newest = (
             select(
@@ -870,7 +899,7 @@ class EventCRUD:
         ).label("value")
         read = (
             select(entry.c.key, value)
-            .where(func.length(entry.c.key) <= EXPLORED_KEY_LENGTH)
+            .where(func.octet_length(entry.c.key) <= EXPLORED_KEY_BYTES)
             .limit(EXPLORED_KEYS_PER_EVENT)
             .lateral("explored")
         )

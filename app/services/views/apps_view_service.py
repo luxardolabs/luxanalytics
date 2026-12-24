@@ -248,10 +248,13 @@ class AppsViewService:
             return f"App '{app.name}' deleted"
 
     async def list_with_toast(self, message: str) -> Response:
-        """After a create/update/delete: the refreshed list, retargeted into #apps-list, toasted."""
+        """After a create/update/delete: the refreshed list, retargeted into #apps-list, toasted.
+        The form sends the search box along (hx-include), so the list stays what the box says."""
         with create_service_span("AppsViewService", "list_with_toast"):
+            q = (await self._request.form()).get("q")
+            typed = q if isinstance(q, str) and "\x00" not in q else ""
             response = templates.TemplateResponse(
-                self._request, "partials/apps/list.html", await self.list_context()
+                self._request, "partials/apps/list.html", await self.list_context(typed)
             )
             response.headers["HX-Trigger"] = json.dumps(
                 {"showtoast": {"message": message, "type": "success"}}

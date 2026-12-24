@@ -8,6 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.crud.event_crud import DWELL_SCREENS_SHOWN, OPERATIONS_SHOWN
 from app.models.event_model import Event
 from app.services.core.analytics_core_service import (
     AnalyticsCoreService,
@@ -296,3 +297,29 @@ async def test_the_sankey_shows_a_nodes_name_not_its_id(
 
     assert page.status_code == 200
     assert '"formatter": "{b}"' in page.text.replace("&#34;", '"')
+
+
+@pytest.mark.db
+async def test_the_tables_of_client_named_things_show_the_busiest(
+    dashboard_client: AsyncClient, db: AsyncSession
+) -> None:
+    """A client names its own operations and screens."""
+    for i in range(OPERATIONS_SHOWN + 5):
+        await _store(
+            db, "performance_measured", operation=f"op_{i:03d}", duration_ms="1"
+        )
+    for _ in range(2):
+        await _store(db, "performance_measured", operation="busy", duration_ms="1")
+    walk = [f"screen_{i:03d}" for i in range(DWELL_SCREENS_SHOWN + 5)]
+    await _sankey(db, [walk])
+
+    core = AnalyticsCoreService(db)
+    performance = await core.get_performance_analytics(APP, 24)
+    journey = await core.get_user_journey_analytics(APP, 24)
+
+    assert len(performance["operations"]) == OPERATIONS_SHOWN
+    assert performance["operations"][0]["operation"] == "busy"
+    assert performance["operation_count"] == OPERATIONS_SHOWN + 6
+    assert len(journey["dwell_times"]) == DWELL_SCREENS_SHOWN
+    page = await dashboard_client.get(f"/dashboard/performance/content?app_id={APP}")
+    assert page.status_code == 200

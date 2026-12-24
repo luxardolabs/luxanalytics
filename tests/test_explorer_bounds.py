@@ -14,6 +14,7 @@ from app.crud.event_crud import EXPLORED_KEYS_PER_EVENT, EXPLORED_VALUE_LENGTH
 from app.models.event_model import Event
 from app.services.core.analytics_core_service import (
     PATTERN_KEYS_SHOWN,
+    PATTERNS_SHOWN,
     AnalyticsCoreService,
 )
 
@@ -92,3 +93,36 @@ async def test_a_key_no_link_can_reach_is_shown_as_text(
     assert {link.partition("?")[0] for link in links} == {
         "/dashboard/explorer/key/plain"
     }
+
+
+async def test_the_page_is_bounded_however_many_event_types_there_are(
+    dashboard_client: AsyncClient, db: AsyncSession
+) -> None:
+    """A client names its own events and keys, and a key is percent-encoded into a link."""
+    now = datetime.now(UTC)
+    keys = {f"{i:03d}{'漢' * 200}": "漢" * 200 for i in range(100)}
+    keys |= {f"{i:03d}{'k' * 200}": "漢" * 200 for i in range(200)}
+    await db.execute(
+        insert(Event),
+        [
+            {
+                "id": uuid4(),
+                "app_id": APP,
+                "name": f"type_{i if i < 400 else 0}",
+                "timestamp": now,
+                "received_at": now,
+                "platform": "ios",
+                "properties": keys,
+            }
+            for i in range(500)
+        ],
+    )
+
+    analysis = await AnalyticsCoreService(db).get_metadata_analysis(APP, 24)
+    page = await dashboard_client.get(f"/dashboard/explorer/content?app_id={APP}")
+
+    assert analysis["pattern_count"] == 400
+    assert len(analysis["event_patterns"]) == PATTERNS_SHOWN
+    assert next(iter(analysis["event_patterns"])) == "type_0"
+    assert f"the {PATTERNS_SHOWN} commonest of 400" in page.text
+    assert len(page.content) < 5_000_000

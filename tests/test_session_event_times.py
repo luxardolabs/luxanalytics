@@ -19,7 +19,9 @@ START = datetime.now(UTC).replace(microsecond=0) - timedelta(minutes=30)
 WALK = ["home", "list", "detail", "cart"]
 
 
-async def _batch(db: AsyncSession, events: list[tuple[int, str, str]]) -> None:
+async def _batch(
+    db: AsyncSession, events: list[tuple[int, str, str]], session_id: str = "s1"
+) -> None:
     """(seconds after START, event name, screen), received together, inserted last event first."""
     received = datetime.now(UTC)
     for seconds, name, screen in reversed(events):
@@ -30,7 +32,7 @@ async def _batch(db: AsyncSession, events: list[tuple[int, str, str]]) -> None:
                 name=name,
                 timestamp=START + timedelta(seconds=seconds),
                 received_at=received,
-                session_id="s1",
+                session_id=session_id,
                 user_id="u1",
                 platform="ios",
                 properties={"screen": screen} if screen else None,
@@ -96,3 +98,23 @@ async def test_the_events_list_pages_through_a_batch_without_repeat_or_loss(
 
     assert ids == sorted(set(ids), reverse=True)
     assert len(ids) == 45
+
+
+async def test_a_clock_set_back_mid_session_is_left_out_of_the_averages(
+    db: AsyncSession,
+) -> None:
+    """One session that seems to last 25 years beside ten of a minute."""
+    long_ago = -int((START - datetime(2001, 1, 1, tzinfo=UTC)).total_seconds())
+    for number in range(11):
+        first = long_ago if number == 0 else 0
+        await _batch(
+            db,
+            [(first, "screen_viewed", "home"), (60, "screen_viewed", "list")],
+            session_id=f"s{number}",
+        )
+
+    metrics = await event_crud.get_session_metrics(db, 24, APP)
+
+    assert metrics["total_sessions"] == 11
+    assert metrics["avg_duration_seconds"] == 60
+    assert metrics["median_duration_seconds"] == 60

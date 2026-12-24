@@ -5,6 +5,7 @@ View services call this. This calls CRUD. Never the other way around.
 
 import json
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,8 +54,12 @@ MAX_TIMELINE_POINTS = 200
 # A measurement's band: up to the window's p50, p75, p90 and p95, then above.
 PERFORMANCE_CATEGORIES = ("excellent", "good", "average", "slow", "very_slow")
 
-# The explorer page: keys shown per event type, and keys the Copy All Keys button holds.
+# The explorer page: event types shown (commonest first), keys shown for each, keys and samples of
+# each example, and keys the Copy All Keys button holds. A client names its own events and keys.
+PATTERNS_SHOWN = 20
 PATTERN_KEYS_SHOWN = 100
+EXAMPLES_SHOWN = 3
+EXAMPLE_KEYS_SHOWN = 25
 COPIED_KEYS = 1000
 
 # The Sankey's start node. Its id is one no screen can have (ingest refuses a NUL byte): a screen
@@ -552,6 +557,7 @@ class AnalyticsCoreService:
                     "operations": [],
                     "performance_summary": {},
                     "total_measurements": 0,
+                    "operation_count": 0,
                     "insights": [],
                 }
 
@@ -563,7 +569,10 @@ class AnalyticsCoreService:
             gs["median"] = gs["p50"]
             # The bands of the page's threshold cards, in PERFORMANCE_CATEGORIES order.
             bands = await event_crud.performance_bands(
-                self.db, conditions, [gs["p50"], gs["p75"], gs["p90"], gs["p95"]]
+                self.db,
+                conditions,
+                [row.operation for row in rows],
+                [gs["p50"], gs["p75"], gs["p90"], gs["p95"]],
             )
 
             operations = []
@@ -648,6 +657,7 @@ class AnalyticsCoreService:
             return {
                 "operations": operations,
                 "total_measurements": int(global_result.total),
+                "operation_count": int(global_result.operations),
                 "performance_summary": {
                     "global_stats": gs,
                     "performance_thresholds": thresholds,
@@ -1056,8 +1066,10 @@ class AnalyticsCoreService:
                 pattern = event_patterns.setdefault(ename, {"count": 0, "examples": []})
                 pattern["count"] += 1
                 pattern_keys.setdefault(ename, set()).update(props)
-                if len(pattern["examples"]) < 3:
-                    pattern["examples"].append(props)
+                if len(pattern["examples"]) < EXAMPLES_SHOWN:
+                    pattern["examples"].append(
+                        dict(islice(props.items(), EXAMPLE_KEYS_SHOWN))
+                    )
 
                 for key, value in props.items():
                     key_counts[key] = key_counts.get(key, 0) + 1
@@ -1069,6 +1081,12 @@ class AnalyticsCoreService:
                     if len(examples) < 10:
                         examples.append(value)
 
+            pattern_count = len(event_patterns)
+            event_patterns = dict(
+                sorted(
+                    event_patterns.items(), key=lambda p: p[1]["count"], reverse=True
+                )[:PATTERNS_SHOWN]
+            )
             for ename, pattern in event_patterns.items():
                 keys = sorted(pattern_keys[ename])
                 pattern["key_count"] = len(keys)
@@ -1081,6 +1099,7 @@ class AnalyticsCoreService:
                 "key_counts": key_counts,
                 "key_types": key_types,
                 "key_examples": key_examples,
+                "pattern_count": pattern_count,
                 "event_patterns": event_patterns,
                 "most_common_keys": sorted(
                     key_counts.items(), key=lambda x: x[1], reverse=True
