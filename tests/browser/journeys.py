@@ -1,0 +1,130 @@
+# luxarch:browser-smoke-journeys asset v2 - emitted once by `luxarch --emit browser-smoke-journeys`; this file is yours, and re-emitting never replaces it.
+"""This repo's browser-smoke settings, sign-in and journeys (tests/browser/journeys.py). YOURS.
+
+`make smoke-browser` runs it with the guard's conftest.py and test_pages.py beside it. Write each
+journey as a person uses the page: find things by role and label (`page.get_by_role("button",
+name="Save")`, `page.get_by_label("Email")`), let Playwright's auto-waiting and `expect(...)` wait,
+and never sleep. Logic belongs in the pytest suite; a journey proves the browser half (an HTMX swap
+lands, a form posts, a script runs). --playbook browser-smoke.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+from playwright.sync_api import expect
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
+
+# --- EDIT THIS: the signed-in roles every page is judged as, one dev-stack test user each. A role
+# `member` signs in with the credentials sign_in takes (below), from the environment (or the
+# git-ignored SMOKE_BROWSER_ENV_FILE): SMOKE_BROWSER_MEMBER_USER and SMOKE_BROWSER_MEMBER_PASSWORD, or
+# SMOKE_BROWSER_MEMBER_PASSWORD alone for a sign-in with no user name (a PIN). A role missing any of
+# them fails the run. Empty: every page is judged signed out only, and a page that needs a sign-in
+# fails.
+ROLES: tuple[str, ...] = ("operator",)
+
+# --- EDIT THIS: pages the smoke must not visit, each with the reason (shown in every run). A page
+# whose visit changes state is one: a GET logout ends the signed-in session the other pages use.
+SKIP_PAGES: dict[str, str] = {
+    "/": "sends everyone on, to the sign-in page or the overview: both are judged",
+    "/api/v1/events/stats": "a JSON route that needs signed headers",
+    "/api/v2/events/stats": "a JSON route that needs signed headers",
+    "/apps/export/json": "a file download, which the pytest suite reads",
+    "/health": "internal: the proxy answers 404",
+    "/health/ready": "internal: the proxy answers 404",
+    "/metrics": "internal: the proxy answers 404",
+}
+
+# --- EDIT THIS: pages that send a signed-in person elsewhere on purpose (a landing page that forwards
+# to the app), each with the reason: judged signed out as any page; signed in, their move is expected.
+FORWARDS_SIGNED_IN: dict[str, str] = {
+    "/login": "sends someone already signed in to the overview",
+}
+
+# --- EDIT THIS: pages that answer an HTML fragment (what htmx swaps into a page), not a whole page,
+# each with the reason (shown in every run). axe still judges a fragment's content, without the rules
+# only a whole page can meet (a lang, a title, landmarks); a fragment path that answers a whole page
+# fails the run.
+FRAGMENTS: dict[str, str] = {
+    "/apps/list": "the apps table",
+    "/apps/new": "the new-app slide-over panel",
+    "/dashboard/apps-dropdown": "the nav's app picker",
+    "/dashboard/overview/event-types": "an overview card",
+    "/dashboard/overview/timeline": "an overview card",
+    "/dashboard/overview/top-screens": "an overview card",
+    "/dashboard/overview/content": "the page's content",
+    "/dashboard/events/content": "the page's content",
+    "/dashboard/devices/content": "the page's content",
+    "/dashboard/errors/content": "the page's content",
+    "/dashboard/performance/content": "the page's content",
+    "/dashboard/features/content": "the page's content",
+    "/dashboard/journey/content": "the page's content",
+    "/dashboard/feedback/content": "the page's content",
+    "/dashboard/explorer/content": "the page's content",
+}
+
+# --- EDIT THIS: axe impacts that fail a page. `serious` and `critical` always do; add "moderate"
+# (and "minor") to raise the bar.
+AXE_FAIL_IMPACTS: set[str] = {"serious", "critical"}
+
+
+# --- EDIT THIS: how a person signs in, through the app's real sign-in form. Called once per role per
+# run on a page whose base URL is the stack; the browser state it leaves is saved and reused by every
+# test of that role. Its parameters say what it takes: (page, user, password), or (page, password)
+# for a sign-in with no user name (a PIN); nothing else. End it by waiting for something only a
+# signed-in person sees, so a failed sign-in fails here and is never saved.
+def sign_in(page: Page, user: str, password: str) -> None:
+    page.goto("/login")
+    page.get_by_label("Username").fill(user)
+    page.get_by_label("Password").fill(password)
+    page.get_by_role("button", name="Sign In").click()
+    expect(page.get_by_role("button", name="Logout")).to_be_visible()
+
+
+# The app the dev stack is seeded with (app/scripts/seed_sdk_app.py).
+SEEDED_APP = "sdk-integration"
+SELECTED = re.compile(r"\bbg-brand-500\b")
+
+
+def test_a_time_pill_is_selected_and_reloads_the_page_for_its_window(
+    user_page: Page,
+) -> None:
+    user_page.goto("/dashboard/events")
+    week = user_page.get_by_role("button", name="7D", exact=True)
+    month = user_page.get_by_role("button", name="30D", exact=True)
+    for pill, other, hours in ((month, week, "720"), (week, month, "168")):
+        with user_page.expect_response(
+            lambda r, h=hours: "/events/content" in r.url and f"hours={h}" in r.url
+        ) as reload:
+            pill.click()
+        assert reload.value.status == 200
+        expect(pill).to_have_class(SELECTED)
+        expect(other).not_to_have_class(SELECTED)
+        expect(user_page).to_have_url(re.compile(rf"[?&]hours={hours}\b"))
+
+
+def test_the_copy_button_copies_the_dsn_then_resets(user_page: Page) -> None:
+    user_page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    user_page.goto("/apps/")
+    row = user_page.get_by_role("row").filter(has_text=SEEDED_APP)
+    row.get_by_role("button").first.click()
+    copy = user_page.get_by_role("button", name="Copy", exact=True)
+    copy.click()
+    expect(user_page.get_by_role("button", name="Copied!")).to_be_visible()
+    expect(copy).to_be_visible()
+    copied = user_page.evaluate("navigator.clipboard.readText()")
+    assert copied.startswith("https://")
+    expect(user_page.get_by_text(copied, exact=True)).to_be_visible()
+
+
+def test_a_button_glows_under_the_pointer(user_page: Page) -> None:
+    user_page.goto("/apps/")
+    row = user_page.get_by_role("row").filter(has_text=SEEDED_APP)
+    row.get_by_role("button").first.click()
+    copy = user_page.get_by_role("button", name="Copy", exact=True)
+    expect(copy).to_have_css("box-shadow", re.compile(r"rgba\(255, 165, 0, 0\.3\)"))
+    copy.hover()
+    expect(copy).to_have_css("box-shadow", re.compile(r"rgba\(255, 165, 0, 0\.6\)"))

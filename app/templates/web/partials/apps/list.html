@@ -8,7 +8,7 @@
             {% for app in apps %}
             <tr class="hover:bg-surface-10/50 transition-colors">
                 {% call td() %}<span class="font-medium text-fg">{{ app.name }}</span>{% endcall %}
-                {% call td() %}<span class="font-mono text-xs text-slate-500">{{ app.app_id }}</span>{% endcall %}
+                {% call td() %}<span class="font-mono text-xs text-fg-subtle">{{ app.app_id }}</span>{% endcall %}
                 {% call td() %}{{ app.organization | default('—', true) }}{% endcall %}
                 {% call td() %}
                     {% if app.is_active %}

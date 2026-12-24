@@ -31,22 +31,22 @@
                 {% for d in device_details %}
                 <tr class="hover:bg-surface-10/50 transition-colors">
                     {% call td() %}
-                        <span class="font-mono text-xs text-slate-500">{{ d.device_id }}</span>
+                        <span class="font-mono text-xs text-fg-subtle">{{ d.device_id }}</span>
                         <div class="text-xs text-fg mt-0.5">{{ d.app_id }}</div>
-                        <div class="text-xs text-slate-500 mt-0.5">{{ d.locale }} · {{ d.timezone.split('/')[-1] if '/' in d.timezone else d.timezone }}</div>
+                        <div class="text-xs text-fg-subtle mt-0.5">{{ d.locale }} · {{ d.timezone.split('/')[-1] if '/' in d.timezone else d.timezone }}</div>
                     {% endcall %}
                     {% call td() %}
                         <span class="font-medium text-fg">{{ d.model }}</span>
-                        <div class="text-xs text-slate-500">iOS {{ d.ios_version }}</div>
-                        <div class="text-xs text-slate-500">{{ d.screen_resolution }}</div>
+                        <div class="text-xs text-fg-subtle">iOS {{ d.ios_version }}</div>
+                        <div class="text-xs text-fg-subtle">{{ d.screen_resolution }}</div>
                     {% endcall %}
                     {% call td() %}
                         <span class="text-fg">{{ d.app_version }}</span>
-                        <div class="text-xs text-slate-500">Build {{ d.build_number }}</div>
+                        <div class="text-xs text-fg-subtle">Build {{ d.build_number }}</div>
                     {% endcall %}
                     {% call td(class="text-right") %}
                         <span class="font-semibold text-fg tabular-nums">{{ d.total_events | number_format }}</span>
-                        <div class="text-xs text-slate-500">{{ d.event_types }} types</div>
+                        <div class="text-xs text-fg-subtle">{{ d.event_types }} types</div>
                     {% endcall %}
                     {% call td(class="text-right tabular-nums") %}{{ d.days_active }}{% endcall %}
                     {% call td() %}
@@ -89,17 +89,17 @@
     {% call analytics_card("App Security & Lifecycle") %}
         {% if launch_types %}
         <div class="mb-4">
-            <h5 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Launch Types</h5>
+            <h5 class="text-xs font-semibold text-fg-subtle uppercase tracking-wider mb-2">Launch Types</h5>
             {{ value_breakdown(launch_types) }}
         </div>
         {% endif %}
         <div class="mb-3">
-            <h5 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Authentication</h5>
+            <h5 class="text-xs font-semibold text-fg-subtle uppercase tracking-wider mb-2">Authentication</h5>
             <div class="flex justify-between text-sm"><span class="text-slate-300">Required</span><span class="text-fg font-medium tabular-nums">{{ authentication_stats.required }}</span></div>
             <div class="flex justify-between text-sm"><span class="text-slate-300">Not Required</span><span class="text-fg font-medium tabular-nums">{{ authentication_stats.not_required }}</span></div>
         </div>
         <div>
-            <h5 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Onboarding</h5>
+            <h5 class="text-xs font-semibold text-fg-subtle uppercase tracking-wider mb-2">Onboarding</h5>
             <div class="flex justify-between text-sm"><span class="text-slate-300">Shown</span><span class="text-fg font-medium tabular-nums">{{ onboarding_stats.shown }}</span></div>
             <div class="flex justify-between text-sm"><span class="text-slate-300">Skipped</span><span class="text-fg font-medium tabular-nums">{{ onboarding_stats.not_shown }}</span></div>
         </div>

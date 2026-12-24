@@ -41,7 +41,7 @@
                         {% endfor %}
                     {% endcall %}
                     {% call td() %}
-                        <span class="text-xs text-slate-500 truncate max-w-[200px] inline-block">
+                        <span class="text-xs text-fg-subtle truncate max-w-[200px] inline-block">
                             {{ row.examples | join(', ') | truncate(60) }}
                         </span>
                     {% endcall %}
@@ -69,21 +69,21 @@
             <div class="flex items-center justify-between mb-3">
                 <div>
                     <h4 class="text-sm font-medium text-fg">{{ pattern.name | friendly_name }}</h4>
-                    <span class="text-xs text-slate-500">{{ pattern.count }} events</span>
+                    <span class="text-xs text-fg-subtle">{{ pattern.count }} events</span>
                 </div>
                 {{ badge((pattern.key_count | string) ~ " keys", variant="default") }}
             </div>
 
             {# Keys this event type sends #}
             <div class="mb-3">
-                <h5 class="text-xs text-slate-500 uppercase tracking-wider mb-2">JSON Keys ({% if pattern["keys"] | length < pattern.key_count %}first {{ pattern["keys"] | length }} of {% endif %}{{ pattern.key_count }}):</h5>
+                <h5 class="text-xs text-fg-subtle uppercase tracking-wider mb-2">JSON Keys ({% if pattern["keys"] | length < pattern.key_count %}first {{ pattern["keys"] | length }} of {% endif %}{{ pattern.key_count }}):</h5>
                 <div class="flex flex-wrap gap-1">
                     {% for k in pattern["keys"] %}
                     {% if k.url %}
                     {{ button(k.key, variant='neutral', size='xs', extra_classes='font-mono',
                               hx_get=k.url, hx_target='#panel-container', hx_swap='innerHTML') }}
                     {% else %}
-                    <span class="px-2 py-1 text-xs font-mono text-slate-500">{{ k.key }}</span>
+                    <span class="px-2 py-1 text-xs font-mono text-fg-subtle">{{ k.key }}</span>
                     {% endif %}
                     {% endfor %}
                 </div>
@@ -92,12 +92,12 @@
             {# Sample JSON #}
             {% if pattern.examples %}
             <details class="bg-surface-0 rounded-lg overflow-hidden">
-                <summary class="px-3 py-2 text-xs text-slate-500 cursor-pointer hover:bg-surface-10 transition-colors">
+                <summary class="px-3 py-2 text-xs text-fg-subtle cursor-pointer hover:bg-surface-10 transition-colors">
                     Sample JSON ({{ pattern.examples | length }} samples)
                 </summary>
                 <div class="px-3 pb-3">
                     {% for example in pattern.examples %}
-                    <pre class="text-xs text-slate-300 font-mono bg-surface-10 rounded p-2 mt-2 overflow-x-auto max-h-[150px] overflow-y-auto">{{ example | tojson_safe(indent=2) }}</pre>
+                    <pre tabindex="0" class="text-xs text-slate-300 font-mono bg-surface-10 rounded p-2 mt-2 overflow-x-auto max-h-[150px] overflow-y-auto">{{ example | tojson_safe(indent=2) }}</pre>
                     {% endfor %}
                 </div>
             </details>

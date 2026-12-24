@@ -32,7 +32,7 @@
         <div>
             <h1 class="text-2xl font-bold text-fg">{{ title }}</h1>
             {% if description %}
-            <p class="mt-1 text-sm text-slate-500">{{ description }}</p>
+            <p class="mt-1 text-sm text-fg-subtle">{{ description }}</p>
             {% endif %}
         </div>
         {% if caller is defined %}
@@ -88,11 +88,11 @@
 {% macro empty_state(title, description=none, icon_name="inbox", action_text=none, action_url=none, action_htmx=none, class="") %}
 <div class="text-center py-12 {{ class }}">
     <div class="mx-auto w-16 h-16 rounded-xl flex items-center justify-center bg-brand-500/10" >
-        {{ icon(icon_name, class="h-8 w-8 text-slate-500") }}
+        {{ icon(icon_name, class="h-8 w-8 text-fg-subtle") }}
     </div>
     <h3 class="mt-4 text-sm font-medium text-fg">{{ title }}</h3>
     {% if description %}
-    <p class="mt-1 text-sm text-slate-500">{{ description }}</p>
+    <p class="mt-1 text-sm text-fg-subtle">{{ description }}</p>
     {% endif %}
     {% if action_text and (action_url or action_htmx) %}
     <div class="mt-6">
@@ -113,10 +113,10 @@
 {# Compact empty state for smaller containers #}
 {% macro empty_state_compact(message, icon_name="inbox") %}
 <div class="text-center py-6">
-    <div class="mx-auto h-8 w-8 text-slate-500">
+    <div class="mx-auto h-8 w-8 text-fg-subtle">
         {{ icon(icon_name, class="h-8 w-8") }}
     </div>
-    <p class="mt-2 text-sm text-slate-500">{{ message }}</p>
+    <p class="mt-2 text-sm text-fg-subtle">{{ message }}</p>
 </div>
 {% endmacro %}
 
@@ -128,7 +128,7 @@
 
 {# Loading state with spinner #}
 {% macro loading(text="Loading...") %}
-<div class="p-6 text-center text-slate-500">
+<div class="p-6 text-center text-fg-subtle">
     <svg class="animate-spin h-5 w-5 mx-auto text-brand-500" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
         <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
         <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>

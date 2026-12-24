@@ -31,12 +31,12 @@
 {% if threshold_cards %}
 <div class="mb-6">
 {% call analytics_card("Dynamic Performance Categories") %}
-    <p class="text-sm text-slate-500 mb-4">Categories auto-calculated from your actual performance distribution:</p>
+    <p class="text-sm text-fg-subtle mb-4">Categories auto-calculated from your actual performance distribution:</p>
     <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         {% for card in threshold_cards %}
         <div class="rounded-lg border p-3 {{ card.classes }}">
             <div class="font-semibold capitalize text-sm">{{ card.category | replace('_', ' ') }}</div>
-            <div class="text-xs text-slate-500 mt-1">{{ card.threshold }}</div>
+            <div class="text-xs text-fg-subtle mt-1">{{ card.threshold }}</div>
         </div>
         {% endfor %}
     </div>
@@ -46,7 +46,7 @@
 
 {# ── Operations — grid of cards ── #}
 {% if operations | length < operation_count %}
-<p class="text-sm text-slate-500 mb-4">The {{ operations | length }} most measured of {{ operation_count | number_format }} operations:</p>
+<p class="text-sm text-fg-subtle mb-4">The {{ operations | length }} most measured of {{ operation_count | number_format }} operations:</p>
 {% endif %}
 <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
     {% for op in operations %}
@@ -57,7 +57,7 @@
             <div class="flex justify-between items-start gap-3">
                 <div>
                     <h4 class="text-fg font-semibold">{{ op.operation | friendly_name }}</h4>
-                    <div class="text-xs text-slate-500 mt-1">
+                    <div class="text-xs text-fg-subtle mt-1">
                         {{ op.total_count | number_format }} measurements
                         {% if op.is_fast_operation %}
                         <span class="text-green-400 font-medium ml-1">· Fast</span>
@@ -73,15 +73,15 @@
                 <div class="flex gap-4 text-center shrink-0">
                     <div>
                         <div class="text-lg font-bold {% if op.success_rate >= 99 %}text-green-400{% elif op.success_rate >= 95 %}text-amber-400{% else %}text-red-400{% endif %}">{{ op.success_rate }}%</div>
-                        <div class="text-xs text-slate-500">Success</div>
+                        <div class="text-xs text-fg-subtle">Success</div>
                     </div>
                     <div>
                         <div class="text-lg font-bold text-blue-400">{{ op.median_ms }}ms</div>
-                        <div class="text-xs text-slate-500">Median</div>
+                        <div class="text-xs text-fg-subtle">Median</div>
                     </div>
                     <div>
                         <div class="text-lg font-bold text-purple-400">{{ op.p95_ms }}ms</div>
-                        <div class="text-xs text-slate-500">P95</div>
+                        <div class="text-xs text-fg-subtle">P95</div>
                     </div>
                 </div>
             </div>
@@ -91,7 +91,7 @@
         <div class="p-4">
             {# Performance Distribution Bar #}
             <div class="mb-4">
-                <h5 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Performance Distribution</h5>
+                <h5 class="text-xs font-semibold text-fg-subtle uppercase tracking-wider mb-2">Performance Distribution</h5>
                 <div class="flex h-5 rounded overflow-hidden mb-2 bg-surface-20">
                     {% for row in op.distribution_rows %}
                     <div class="w-[var(--bar-w)] {{ row.bar_class }}" style="--bar-w: {{ row.percentage }}%"
@@ -103,7 +103,7 @@
                     <span class="flex items-center gap-1">
                         <span class="w-2.5 h-2.5 rounded-sm {{ row.dot_class }}"></span>
                         <strong class="capitalize">{{ row.category | replace('_', ' ') }}:</strong>
-                        <span class="text-slate-500">{{ row.percentage }}% ({{ row.count }})</span>
+                        <span class="text-fg-subtle">{{ row.percentage }}% ({{ row.count }})</span>
                     </span>
                     {% endfor %}
                 </div>
@@ -111,7 +111,7 @@
 
             {# Duration Range #}
             <div>
-                <h5 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">Duration Range</h5>
+                <h5 class="text-xs font-semibold text-fg-subtle uppercase tracking-wider mb-2">Duration Range</h5>
                 <div class="flex justify-between items-center bg-surface-10/50 rounded-lg p-3 text-sm">
                     <span class="text-slate-300">Min: <strong class="text-fg">{{ op.min_ms }}ms</strong></span>
                     <span class="text-slate-300">Mean: <strong class="text-fg">{{ op.mean_ms }}ms</strong></span>

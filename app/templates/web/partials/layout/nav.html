@@ -20,7 +20,7 @@
                  hx-get="{{ nav.apps_dropdown }}"
                  hx-trigger="load"
                  hx-swap="innerHTML">
-                <span class="text-xs text-slate-500">Loading apps...</span>
+                <span class="text-xs text-fg-subtle">Loading apps...</span>
             </div>
 
             {# Page Nav #}
@@ -31,7 +31,7 @@
                           {% if page.active %}
                           bg-brand-500/15 text-brand-400 font-medium
                           {% else %}
-                          text-slate-500 hover:text-fg hover:bg-surface-10
+                          text-fg-subtle hover:text-fg hover:bg-surface-10
                           {% endif %}">
                     {{ page.label }}
                 </a>
@@ -40,10 +40,10 @@
 
             {# Right side #}
             <div class="flex items-center gap-3 shrink-0">
-                <a href="{{ nav.apps }}" class="text-xs text-slate-500 hover:text-slate-300 transition-colors hidden sm:inline">Manage Apps</a>
+                <a href="{{ nav.apps }}" class="text-xs text-fg-subtle hover:text-slate-300 transition-colors hidden sm:inline">Manage Apps</a>
                 <span class="text-xs text-surface-20 hidden sm:inline">|</span>
-                <a href="{{ nav.health }}" class="text-xs text-slate-500 hover:text-slate-300 transition-colors">Health</a>
-                <span class="text-xs text-surface-20">v{{ version }}</span>
+                <a href="{{ nav.health }}" class="text-xs text-fg-subtle hover:text-slate-300 transition-colors">Health</a>
+                <span class="text-xs text-fg-subtle">v{{ version }}</span>
                 <form method="POST" action="{{ nav.logout }}">
                     {{ button('Logout', variant='ghost', size='xs', type='submit') }}
                 </form>
@@ -58,7 +58,7 @@
                       {% if page.active %}
                       bg-brand-500/15 text-brand-400 font-medium
                       {% else %}
-                      text-slate-500 hover:text-fg
+                      text-fg-subtle hover:text-fg
                       {% endif %}">
                 {{ page.label }}
             </a>

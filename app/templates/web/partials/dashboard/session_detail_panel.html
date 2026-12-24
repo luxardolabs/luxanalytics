@@ -54,7 +54,7 @@
                     {% for screen in screen_flow %}
                     {{ badge(screen | friendly_name, variant="default") }}
                     {% if not loop.last %}
-                    <span class="text-slate-500 text-xs">→</span>
+                    <span class="text-fg-subtle text-xs">→</span>
                     {% endif %}
                     {% endfor %}
                 </div>
@@ -67,7 +67,7 @@
                 {% for tap in button_taps %}
                 <div class="flex items-center justify-between text-sm py-1">
                     <span class="text-slate-300">
-                        <span class="text-slate-500">{{ tap.screen | friendly_name }}</span>
+                        <span class="text-fg-subtle">{{ tap.screen | friendly_name }}</span>
                         → <span class="text-fg font-medium">{{ tap.button | friendly_name }}</span>
                     </span>
                 </div>
@@ -93,7 +93,7 @@
                 {% for e in errors %}
                 <div class="flex items-center justify-between text-sm py-1.5">
                     <span class="text-red-400">{{ e.name | friendly_name }}</span>
-                    <span class="text-xs text-slate-500">{{ e.timestamp | time('short') }}</span>
+                    <span class="text-xs text-fg-subtle">{{ e.timestamp | time('short') }}</span>
                 </div>
                 {% endfor %}
             {% endcall %}
@@ -105,11 +105,11 @@
                     {% for e in events %}
                     <div class="flex items-center justify-between text-xs py-1 {% if not loop.last %}border-b border-surface-20{% endif %}">
                         <div class="flex items-center gap-2">
-                            <span class="text-slate-500 tabular-nums w-16">{{ e.timestamp | time('short') }}</span>
+                            <span class="text-fg-subtle tabular-nums w-16">{{ e.timestamp | time('short') }}</span>
                             <span class="text-fg font-medium">{{ e.name | friendly_name }}</span>
                         </div>
                         {% if e.properties %}
-                        <span class="text-slate-500 truncate ml-2 max-w-[200px]">
+                        <span class="text-fg-subtle truncate ml-2 max-w-[200px]">
                             {% if e.properties.get('screen') %}{{ e.properties.screen }}{% endif %}
                             {% if e.properties.get('button') %} · {{ e.properties.button }}{% endif %}
                             {% if e.properties.get('operation') %} · {{ e.properties.operation }} {{ e.properties.get('duration_ms', '') }}ms{% endif %}

@@ -50,9 +50,11 @@ column = "device_type"
 evidence = "Apple's UIDevice.current.model, stored verbatim from the iOS SDK (docs/ios-sdk-platform-field.md:22); Apple adds device families, so the set is open"
 
 # The semantic color palette (luxarch --playbook design-system): token -> the Tailwind color it
-# stands for. `text-fg` is the app's neutral foreground (tailwind.config.js, --color-fg).
+# stands for. `text-fg` is the app's neutral foreground and `text-fg-subtle` its muted text
+# (tailwind.config.js, --color-fg and --color-fg-subtle).
 [color_tokens]
 fg = "white"
+fg-subtle = "slate-400"
 
 # Templates render; the view computes (luxarch --playbook template-logic). This app's pages are
 # Jinja + HTMX, so the rule applies.

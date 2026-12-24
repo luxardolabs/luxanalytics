@@ -30,7 +30,7 @@
             {% if meta.get('feedback_content') %}
             {% call detail_section("Feedback Content") %}
                 <p class="text-sm text-slate-300 leading-relaxed">{{ meta.feedback_content }}</p>
-                <div class="text-xs text-slate-500 mt-2">{{ meta.get('feedback_length', '0') }} characters</div>
+                <div class="text-xs text-fg-subtle mt-2">{{ meta.get('feedback_length', '0') }} characters</div>
             {% endcall %}
             {% endif %}
 
@@ -93,7 +93,7 @@
                 <div class="space-y-1.5">
                     {% for key, value in event.properties.items() %}
                     <div class="flex items-start justify-between text-sm">
-                        <span class="text-slate-500 shrink-0 mr-3">{{ key }}</span>
+                        <span class="text-fg-subtle shrink-0 mr-3">{{ key }}</span>
                         <span class="text-slate-300 text-right font-mono text-xs break-all">{{ value }}</span>
                     </div>
                     {% endfor %}
@@ -104,11 +104,11 @@
             {# ── Raw JSON (collapsed) ── #}
             {% if event.properties %}
             <details class="bg-surface-10/50 rounded-lg overflow-hidden">
-                <summary class="px-4 py-3 text-xs font-semibold text-slate-500 uppercase tracking-wider cursor-pointer hover:bg-surface-10 transition-colors">
+                <summary class="px-4 py-3 text-xs font-semibold text-fg-subtle uppercase tracking-wider cursor-pointer hover:bg-surface-10 transition-colors">
                     Properties JSON
                 </summary>
                 <div class="px-4 pb-4">
-                    <pre class="text-xs text-slate-300 font-mono bg-surface-0 rounded p-3 overflow-x-auto max-h-[300px] overflow-y-auto">{{ event.properties | tojson_safe(indent=2) }}</pre>
+                    <pre tabindex="0" class="text-xs text-slate-300 font-mono bg-surface-0 rounded p-3 overflow-x-auto max-h-[300px] overflow-y-auto">{{ event.properties | tojson_safe(indent=2) }}</pre>
                 </div>
             </details>
             {% endif %}

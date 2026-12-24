@@ -20,7 +20,7 @@
                 {{ badge("Inactive", variant="default") }}
                 {% endif %}
                 {% if app.organization %}
-                <span class="text-sm text-slate-500">{{ app.organization }}</span>
+                <span class="text-sm text-fg-subtle">{{ app.organization }}</span>
                 {% endif %}
             </div>
 
@@ -33,7 +33,7 @@
             {# DSN #}
             {% call detail_section("DSN (for iOS SDK)") %}
                 <div class="flex items-center gap-2">
-                    <code class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="dsn-{{ app.app_id }}">{{ app.dsn }}</code>
+                    <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="dsn-{{ app.app_id }}">{{ app.dsn }}</code>
                     {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
                 </div>
             {% endcall %}
@@ -64,7 +64,7 @@
             </div>
 
             {% if app.description %}
-            <p class="text-sm text-slate-500">{{ app.description }}</p>
+            <p class="text-sm text-fg-subtle">{{ app.description }}</p>
             {% endif %}
         </div>
     {% endcall %}

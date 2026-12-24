@@ -21,7 +21,7 @@
                     {{ button(event.user_id | truncate(16), variant='link', size='xs', extra_classes='font-mono',
                               hx_get=row.user_url, hx_target='#panel-container', hx_swap='innerHTML') }}
                     {% else %}
-                    <span class="text-xs font-mono text-slate-500">{{ (event.user_id | truncate(16)) if event.user_id else '—' }}</span>
+                    <span class="text-xs font-mono text-fg-subtle">{{ (event.user_id | truncate(16)) if event.user_id else '—' }}</span>
                     {% endif %}
                 {% endcall %}
                 {% call td() %}
@@ -29,14 +29,14 @@
                     {{ button(event.session_id | truncate(10), variant='link', size='xs', extra_classes='font-mono',
                               hx_get=row.session_url, hx_target='#panel-container', hx_swap='innerHTML') }}
                     {% else %}
-                    <span class="text-xs font-mono text-slate-500">{{ (event.session_id | truncate(10)) if event.session_id else '—' }}</span>
+                    <span class="text-xs font-mono text-fg-subtle">{{ (event.session_id | truncate(10)) if event.session_id else '—' }}</span>
                     {% endif %}
                 {% endcall %}
                 {% call td() %}
                     <span class="text-xs">{{ event.device_model | default('—', true) }}</span>
                 {% endcall %}
                 {% call td() %}
-                    <span class="text-xs text-slate-500">{{ event.os_version | default('—', true) }}</span>
+                    <span class="text-xs text-fg-subtle">{{ event.os_version | default('—', true) }}</span>
                 {% endcall %}
                 {% call td() %}
                     {% if event.properties %}
@@ -45,16 +45,16 @@
                         {% elif event.name in ('button_tap', 'button_tapped') and event.properties.get('button') %}
                             {{ badge(event.properties.button, variant="default") }}
                             {% if event.properties.get('screen') %}
-                            <span class="text-xs text-slate-500">on {{ event.properties.screen }}</span>
+                            <span class="text-xs text-fg-subtle">on {{ event.properties.screen }}</span>
                             {% endif %}
                         {% elif event.name == 'performance_measured' and event.properties.get('operation') %}
                             {{ badge(event.properties.operation, variant="default") }}
                             {% if event.properties.get('duration_ms') %}
-                            <span class="text-xs text-slate-500">{{ event.properties.duration_ms }}ms</span>
+                            <span class="text-xs text-fg-subtle">{{ event.properties.duration_ms }}ms</span>
                             {% endif %}
                         {% elif event.name == 'app_launched' %}
                             {% if event.properties.get('launch_count') %}
-                            <span class="text-xs text-slate-500">Launch #{{ event.properties.launch_count }}</span>
+                            <span class="text-xs text-fg-subtle">Launch #{{ event.properties.launch_count }}</span>
                             {% endif %}
                             {% if event.properties.get('is_authenticated') == 'true' %}
                             {{ badge("Auth", variant="success") }}
@@ -64,10 +64,10 @@
                         {% elif event.name == 'feedback_submitted' and event.properties.get('feedback_category') %}
                             {{ badge(event.properties.feedback_category | friendly_name, variant="success") }}
                         {% else %}
-                            <span class="text-xs text-slate-500">{{ event.properties.keys() | list | join(', ') | truncate(40) }}</span>
+                            <span class="text-xs text-fg-subtle">{{ event.properties.keys() | list | join(', ') | truncate(40) }}</span>
                         {% endif %}
                     {% else %}
-                        <span class="text-slate-500">—</span>
+                        <span class="text-fg-subtle">—</span>
                     {% endif %}
                 {% endcall %}
                 {% call td() %}

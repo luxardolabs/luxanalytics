@@ -27,7 +27,7 @@
             <div>
                 <div class="flex items-center justify-between mb-1">
                     <span class="text-sm text-fg">{{ cat.name | friendly_name }}</span>
-                    <span class="text-xs text-slate-500">{{ cat.count }} ({{ cat.percentage }}%)</span>
+                    <span class="text-xs text-fg-subtle">{{ cat.count }} ({{ cat.percentage }}%)</span>
                 </div>
                 <div class="w-full h-1.5 bg-surface-20 rounded-full overflow-hidden">
                     <div class="w-[var(--bar-w)] h-full bg-brand-500/60 rounded-full" style="--bar-w: {{ cat.percentage }}%"></div>
@@ -47,7 +47,7 @@
             {% for feat in top_features %}
             <div class="flex items-center justify-between text-sm">
                 <span class="text-slate-300">{{ feat.name | friendly_name }}</span>
-                <span class="text-slate-500 text-xs tabular-nums">{{ feat.count }}</span>
+                <span class="text-fg-subtle text-xs tabular-nums">{{ feat.count }}</span>
             </div>
             {% endfor %}
         </div>
@@ -63,7 +63,7 @@
             {% for screen in top_screens %}
             <div class="flex items-center justify-between text-sm">
                 <span class="text-slate-300">{{ screen.name | friendly_name }}</span>
-                <span class="text-slate-500 text-xs tabular-nums">{{ screen.count }}</span>
+                <span class="text-fg-subtle text-xs tabular-nums">{{ screen.count }}</span>
             </div>
             {% endfor %}
         </div>
@@ -93,7 +93,7 @@
                         {% if fb.properties and fb.properties.get('feedback_content') %}
                         <span class="text-slate-300">{{ fb.properties.feedback_content | truncate(60) }}</span>
                         {% else %}
-                        <span class="text-slate-500">No content</span>
+                        <span class="text-fg-subtle">No content</span>
                         {% endif %}
                     {% endcall %}
                     {% call td() %}

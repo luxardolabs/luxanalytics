@@ -172,6 +172,7 @@ make db-verify        # Migrate an EMPTY DB to head and diff it against the mode
 make db-drift         # Compare the dev stack's database with the models, read-only (exit 1 drift, 2 refused; DB_DRIFT_CONTAINER)
 make migrate          # Run Alembic migrations
 make migrate-create   # Create new migration (interactive)
+make smoke-browser    # Chromium over every page of the deployed dev stack, signed out and in, plus tests/browser/journeys.py (luxarch --playbook browser-smoke); `make smoke`, so `make dev-deploy`, ends with it. Needs the git-ignored tests/browser/.env: SMOKE_BROWSER_OPERATOR_USER / _PASSWORD, the dev dashboard's sign-in
 make css-watch        # Live stylesheet rebuilds (Node in a throwaway container; app.css gitignored)
 make stack-status     # Health check + container status
 make backup           # Backup local database
@@ -250,7 +251,7 @@ make prod-release
 
 - **Orange primary**: `#ffa500` with warm dark surfaces (`#121212`)
 - Colors from colorffy flat palette — all custom in `tailwind.config.js`
-- Neutral foreground is the semantic token `text-fg` (`--color-fg` in `input.css`, declared in `.luxarch.toml [color_tokens]`), never a bare `text-white`/`text-gray-*`; white stays only on a fixed brand background (luxarch --playbook design-system)
+- Neutral foreground is the semantic token `text-fg`, and muted text is `text-fg-subtle`, the faintest text allowed (4.5:1 on every surface) (`--color-fg`, `--color-fg-subtle` in `input.css`, declared in `.luxarch.toml [color_tokens]`), never a bare `text-white`/`text-gray-*`; white stays only on a fixed brand background (luxarch --playbook design-system)
 - Slider panels for all detail views, never modals
 - `info_box` macro for notices (from `macros/badges.html`)
 - `pagination_controls` macro for paged tables (emitted, in `macros/tables.html`; state from `build_pagination()` in the view)

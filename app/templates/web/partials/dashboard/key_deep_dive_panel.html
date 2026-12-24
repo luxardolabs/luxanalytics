@@ -29,7 +29,7 @@
                             <div class="w-20 h-1.5 bg-surface-20 rounded-full overflow-hidden">
                                 <div class="w-[var(--bar-w)] h-full bg-brand-500/60 rounded-full" style="--bar-w: {{ row.pct }}%"></div>
                             </div>
-                            <span class="text-slate-500 text-xs tabular-nums w-16 text-right">{{ row.count }} ({{ row.pct }}%)</span>
+                            <span class="text-fg-subtle text-xs tabular-nums w-16 text-right">{{ row.count }} ({{ row.pct }}%)</span>
                         </div>
                     </div>
                     {% endfor %}
@@ -46,7 +46,7 @@
                     {% for val, cnt in values.items() %}
                     <div class="flex justify-between text-xs py-0.5">
                         <span class="text-slate-300 font-mono truncate mr-2">{{ val }}</span>
-                        <span class="text-slate-500 tabular-nums">{{ cnt }}</span>
+                        <span class="text-fg-subtle tabular-nums">{{ cnt }}</span>
                     </div>
                     {% endfor %}
                 </div>
@@ -62,10 +62,10 @@
                     <div class="flex items-center justify-between text-xs py-1.5 {% if not loop.last %}border-b border-surface-20{% endif %}">
                         <div>
                             <span class="text-fg font-medium">{{ s.event_name | friendly_name }}</span>
-                            <span class="text-slate-500 ml-2">{{ s.key_value }}</span>
+                            <span class="text-fg-subtle ml-2">{{ s.key_value }}</span>
                         </div>
                         <div class="flex items-center gap-2">
-                            <span class="text-slate-500">{{ s.received_at | timeago }}</span>
+                            <span class="text-fg-subtle">{{ s.received_at | timeago }}</span>
                         </div>
                     </div>
                     {% endfor %}

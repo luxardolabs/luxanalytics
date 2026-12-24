@@ -50,7 +50,7 @@
                     {% endcall %}
                     {% call td() %}
                         {% for msg, cnt in error.top_messages %}
-                        <span class="text-xs text-slate-500">{{ msg | truncate(60) }}</span>{% if not loop.last %}<br>{% endif %}
+                        <span class="text-xs text-fg-subtle">{{ msg | truncate(60) }}</span>{% if not loop.last %}<br>{% endif %}
                         {% endfor %}
                     {% endcall %}
                 </tr>

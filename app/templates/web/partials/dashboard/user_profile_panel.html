@@ -48,9 +48,9 @@
                     <div>
                         <span class="text-fg font-medium">{{ d.device_model }}</span>
                         {% if all_apps %}<span class="text-xs text-brand-500 ml-2">{{ d.app_id | truncate(24) }}</span>{% endif %}
-                        <span class="text-slate-500 text-xs ml-2">iOS {{ d.os_version }} · v{{ d.app_version }}</span>
+                        <span class="text-fg-subtle text-xs ml-2">iOS {{ d.os_version }} · v{{ d.app_version }}</span>
                     </div>
-                    <div class="text-xs text-slate-500 tabular-nums">{{ d.event_count }} events</div>
+                    <div class="text-xs text-fg-subtle tabular-nums">{{ d.event_count }} events</div>
                 </div>
                 {% endfor %}
             {% endcall %}
@@ -68,12 +68,12 @@
                         {% else %}
                         <span class="font-mono text-sm text-fg">{{ s.session_id | truncate(12) }}</span>
                         {% endif %}
-                        <div class="flex items-center gap-3 text-xs text-slate-500">
+                        <div class="flex items-center gap-3 text-xs text-fg-subtle">
                             <span class="tabular-nums">{{ s.event_count }} events</span>
                             <span class="tabular-nums">{{ s.duration_seconds | duration }}</span>
                         </div>
                     </div>
-                    <div class="text-xs text-slate-500 mt-0.5">
+                    <div class="text-xs text-fg-subtle mt-0.5">
                         {{ s.app_id | truncate(24) }} · {{ s.first_event | datetime('friendly') }}
                     </div>
                     {% if s.types_shown %}
@@ -82,7 +82,7 @@
                         {{ badge(et | friendly_name, variant="default") }}
                         {% endfor %}
                         {% if s.types_more %}
-                        <span class="text-xs text-slate-500">+{{ s.types_more }} more</span>
+                        <span class="text-xs text-fg-subtle">+{{ s.types_more }} more</span>
                         {% endif %}
                     </div>
                     {% endif %}
@@ -97,7 +97,7 @@
                 {% for e in errors %}
                 <div class="flex items-center justify-between text-sm py-1.5">
                     <span class="text-red-400">{{ e.name | friendly_name }}{% if all_apps %} <span class="text-xs text-brand-500">{{ e.app_id | truncate(24) }}</span>{% endif %}</span>
-                    <span class="text-xs text-slate-500">{{ e.received_at | timeago }}</span>
+                    <span class="text-xs text-fg-subtle">{{ e.received_at | timeago }}</span>
                 </div>
                 {% endfor %}
             {% endcall %}

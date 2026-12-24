@@ -40,7 +40,7 @@
        {% if hx_trigger %}hx-trigger="{{ hx_trigger }}"{% endif %}
        class="block w-full rounded-md bg-surface-10 border-surface-20 text-fg placeholder-slate-500 shadow-sm focus:border-brand-500 focus:ring-brand-500 sm:text-sm {{ class }}">
 {% if help %}
-<p class="mt-1 text-xs text-slate-500">{{ help }}</p>
+<p class="mt-1 text-xs text-fg-subtle">{{ help }}</p>
 {% endif %}
 {% endmacro %}
 
@@ -71,7 +71,7 @@
     {% endfor %}
 </select>
 {% if help %}
-<p class="mt-1.5 text-xs text-slate-500">{{ help }}</p>
+<p class="mt-1.5 text-xs text-fg-subtle">{{ help }}</p>
 {% endif %}
 {% endmacro %}
 
@@ -88,7 +88,7 @@
            {% if required %}required{% endif %}
            class="block w-full px-2.5 py-2 border border-surface-20 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500 text-sm bg-surface-10 text-fg placeholder-slate-500">
     {% if help %}
-    <p class="mt-0.5 text-xs text-slate-500">{{ help }}</p>
+    <p class="mt-0.5 text-xs text-fg-subtle">{{ help }}</p>
     {% endif %}
 </div>
 {% endmacro %}
@@ -109,7 +109,7 @@
           {% if required %}required{% endif %}
           class="block w-full rounded-md bg-surface-10 border-surface-20 text-fg placeholder-slate-500 shadow-sm focus:border-brand-500 focus:ring-brand-500 sm:text-sm {{ class }}">{{ value }}</textarea>
 {% if help %}
-<p class="mt-1 text-xs text-slate-500">{{ help }}</p>
+<p class="mt-1 text-xs text-fg-subtle">{{ help }}</p>
 {% endif %}
 {% endmacro %}
 
@@ -127,7 +127,7 @@
     <div class="ml-3 text-sm">
         <label for="{{ name }}" class="font-medium text-slate-300">{{ label }}</label>
         {% if help %}
-        <p class="text-slate-500">{{ help }}</p>
+        <p class="text-fg-subtle">{{ help }}</p>
         {% endif %}
     </div>
 </div>
@@ -140,7 +140,7 @@
     <div>
         <label for="{{ name }}" class="text-sm font-medium text-slate-300">{{ label }}</label>
         {% if help %}
-        <p class="text-xs text-slate-500">{{ help }}</p>
+        <p class="text-xs text-fg-subtle">{{ help }}</p>
         {% endif %}
     </div>
     <label class="relative inline-flex items-center cursor-pointer">

@@ -9,10 +9,12 @@
 @tailwind utilities;
 
 @layer base {
-  /* Semantic color tokens (tailwind.config.js `fg`). The app is dark-only today; a light mode
-     overrides these variables and every `text-fg` follows. */
+  /* Semantic color tokens (tailwind.config.js `fg`, `fg-subtle`). The app is dark-only today; a
+     light mode overrides these variables and every `text-fg` follows. `fg-subtle` is the faintest
+     text: at least 4.5:1 on every surface it sits on (WCAG AA; `make smoke-browser` measures it). */
   :root {
     --color-fg: 255 255 255;
+    --color-fg-subtle: 148 163 184;
   }
 
   [x-cloak] {

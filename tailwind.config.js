@@ -66,6 +66,7 @@ export default {
         // Semantic foreground token (luxarch --playbook design-system): the one class a neutral
         // text color uses, defined by --color-fg in input.css so a light mode flips it there.
         fg: 'rgb(var(--color-fg) / <alpha-value>)',
+        'fg-subtle': 'rgb(var(--color-fg-subtle) / <alpha-value>)',
 
         // Dark surfaces — warm-tinted from colorffy
         surface: {

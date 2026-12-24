@@ -50,7 +50,7 @@
     'warning': {'bg': 'bg-amber-500/10', 'border': 'border-amber-500/30', 'icon_color': 'text-amber-400', 'title_color': 'text-amber-300', 'text_color': 'text-amber-400/80', 'rgb': '251, 191, 36'},
     'danger': {'bg': 'bg-red-500/10', 'border': 'border-red-500/30', 'icon_color': 'text-red-400', 'title_color': 'text-red-300', 'text_color': 'text-red-400/80', 'rgb': '239, 68, 68'},
     'success': {'bg': 'bg-emerald-500/10', 'border': 'border-emerald-500/30', 'icon_color': 'text-emerald-400', 'title_color': 'text-emerald-300', 'text_color': 'text-emerald-400/80', 'rgb': '52, 211, 153'},
-    'neutral': {'bg': 'bg-surface-20/10', 'border': 'border-surface-20/30', 'icon_color': 'text-slate-500', 'title_color': 'text-slate-300', 'text_color': 'text-slate-500/80', 'rgb': '100, 116, 139'}
+    'neutral': {'bg': 'bg-surface-20/10', 'border': 'border-surface-20/30', 'icon_color': 'text-fg-subtle', 'title_color': 'text-slate-300', 'text_color': 'text-fg-subtle', 'rgb': '100, 116, 139'}
 } %}
 {% set config = variant_config.get(variant, variant_config.brand) %}
 <div class="rounded-xl border {{ config.border }} p-4 {{ config.bg }} transition-all duration-300"

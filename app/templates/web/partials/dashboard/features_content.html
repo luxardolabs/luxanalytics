@@ -23,7 +23,7 @@
             <div>
                 <div class="flex items-center justify-between mb-1">
                     <span class="text-sm font-medium text-fg">{{ feature.name | friendly_name }}</span>
-                    <span class="text-xs text-slate-500 tabular-nums">{{ feature.total | number_format }} events</span>
+                    <span class="text-xs text-fg-subtle tabular-nums">{{ feature.total | number_format }} events</span>
                 </div>
                 {% if feature.top_events %}
                 <div class="flex flex-wrap gap-1">
@@ -48,7 +48,7 @@
             <div>
                 <div class="flex items-center justify-between mb-1">
                     <span class="text-sm font-medium text-fg">{{ screen.name | friendly_name }}</span>
-                    <span class="text-xs text-slate-500 tabular-nums">{{ screen.total | number_format }} views</span>
+                    <span class="text-xs text-fg-subtle tabular-nums">{{ screen.total | number_format }} views</span>
                 </div>
                 {% if screen.top_events %}
                 <div class="flex flex-wrap gap-1">

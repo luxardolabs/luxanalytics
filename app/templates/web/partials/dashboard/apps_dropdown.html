@@ -1,5 +1,5 @@
 {% from "macros/forms.html" import select %}
-<span class="text-xs text-slate-500 hidden md:inline">App:</span>
+<span class="text-xs text-fg-subtle hidden md:inline">App:</span>
 {# The server answers with HX-Redirect to this page minus ?app_id, so the new choice applies. #}
 {{ select("app_id", options, value=current_app_id, aria_label="App", id="nav-app-select",
           hx_post=set_context_url, hx_swap="none", class="min-w-[140px] py-1") }}
