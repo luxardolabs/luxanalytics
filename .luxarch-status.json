@@ -418,7 +418,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (7 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
+          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (8 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2760,7 +2760,7 @@
         "XPASS": 0,
         "INERT": 34
       },
-      "unrendered_bodies": 68
+      "unrendered_bodies": 61
     }
   ],
   "shared": {
@@ -3964,6 +3964,6 @@
     "XPASS": 0,
     "INERT": 40
   },
-  "commit": "b6926910b300cc205245d99a287f6e6412c5d373",
-  "generated_at": "2026-12-26T18:51:09Z"
+  "commit": "75f7318aea2a0a7035cc497c8aff2eda6d0df279",
+  "generated_at": "2026-12-26T21:13:43Z"
 }
