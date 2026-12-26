@@ -43,6 +43,7 @@ from app.db.db_wait import wait_for_database
 from app.models import App, Device, Event  # noqa: F401
 from app.schemas.envelope_schema import ERROR_RESPONSES
 from app.schemas.event_schema import INGEST_BODY_COMPONENTS
+from app.schemas.web_event_schema import WEB_BODY_COMPONENTS
 from app.utils.exception_handlers import install_error_handlers
 from app.utils.v1_errors import (
     V1_ERROR_RESPONSES,
@@ -126,11 +127,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def _publish_ingest_schemas(app: FastAPI) -> None:
-    """Add the ingest body's models (EventCreate, BatchEventRequest) to the OpenAPI components.
-    The ingest routes declare their body by reference (INGEST_OPENAPI), not through a parameter,
+    """Add the ingest bodies' models (EventCreate, BatchEventRequest, WebEventBatch) to the OpenAPI
+    components. The ingest routes declare their body by reference (INGEST_OPENAPI, WEB_OPENAPI), not through a parameter,
     so FastAPI does not collect them. app.openapi() caches the dict it returns and serves it."""
     components = app.openapi().setdefault("components", {}).setdefault("schemas", {})
     components.update(INGEST_BODY_COMPONENTS)
+    components.update(WEB_BODY_COMPONENTS)
 
 
 # The cross-site guard reads an entry ending in "/" as a subtree, so "/api/v1/events/" exempts every

@@ -30,7 +30,8 @@ NOWHERE = Location()
 def _reader(path: str) -> maxminddb.Reader | None:
     """The open file, once per process: a new file is read from the next start."""
     try:
-        return maxminddb.open_database(path)
+        # In memory, not mapped: a mapped file that is overwritten in place kills the process.
+        return maxminddb.open_database(path, maxminddb.MODE_MEMORY)
     except (OSError, ValueError, maxminddb.InvalidDatabaseError) as e:
         logger.warning(
             "Location file unreadable: visits are stored without a location",

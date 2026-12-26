@@ -11,30 +11,38 @@ The site serves the beacon from its own domain, so a `connect-src 'self'` conten
 **1. The proxy.** Two locations in the site's nginx server block. `PROJECT_ID` is the website's, and `analytics.example.com` the LuxAnalytics host (one of its `ALLOWED_HOSTS`).
 
 ```nginx
+# Docker's own DNS, asked again while nginx runs: with a literal host in proxy_pass, nginx does not
+# start while LuxAnalytics is down, and keeps its old address after a deploy.
+resolver 127.0.0.11 valid=10s ipv6=off;
+set $luxanalytics luxanalytics_app;
+
 location = /_lx/b.js {
-    proxy_pass http://luxanalytics_app:4000/static/js/beacon.js;
+    proxy_pass http://$luxanalytics:4000/static/js/beacon.js;
     proxy_set_header Host analytics.example.com;
     proxy_set_header Cookie "";
+    proxy_set_header Referer "";
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_hide_header Set-Cookie;
     expires 1h;
 }
 location = /_lx/e {
     client_max_body_size 64k;
-    proxy_pass http://luxanalytics_app:4000/api/v2/web/PROJECT_ID/events;
+    proxy_pass http://$luxanalytics:4000/api/v2/web/PROJECT_ID/events;
     proxy_set_header Host analytics.example.com;
     proxy_set_header Cookie "";
+    proxy_set_header Referer "";
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_hide_header Set-Cookie;
 }
 ```
 
 - `Cookie ""` matters: the browser sends the site's own cookies, a signed-in session among them, to every path of the site.
+- `Referer ""` keeps the page's full address, query string included, from leaving the site: the browser adds it to the request by itself.
 - `$remote_addr` must be the visitor's address. Behind Cloudflare or another proxy, set `real_ip_header` and `set_real_ip_from` first.
 - This nginx's address must be in the LuxAnalytics `TRUSTED_PROXIES`, or every visitor shares one address: one rate limit, one location.
 - Do not include a shared proxy file that sets `Host` as well: nginx would send two.
 
-**2. The pages.** On each page to count:
+**2. The pages.** In the `<head>` of each page to count:
 
 ```html
 <script defer src="/_lx/b.js"></script>
@@ -42,17 +50,17 @@ location = /_lx/e {
 
 Leave it out of admin pages and of any page whose **path** holds a secret (a confirm or sign-in link). Query strings are never sent; paths are.
 
-**3. Consent.** The beacon keeps two random ids in the visitor's `localStorage`, which in many places needs consent. The site decides: print the tag only for a visitor who agreed. When a visitor agrees on the page they are on, add the tag then, and that page and its referrer are still counted. When a visitor withdraws, call `window.lxForget()`: it stops the counting and removes both ids.
+**3. Consent.** The beacon keeps two random ids in the visitor's `localStorage`, which in many places needs consent. The site decides: print the tag only for a visitor who agreed. When a visitor agrees on the page they are on, add the tag then, and that page and its referrer are still counted. When a visitor withdraws, call `window.lxForget()`: it removes both ids, and every open tab of the site stops counting. On a page without the tag, removing `lx_visitor` and `lx_session` from `localStorage` does the same.
 
 ## Location
 
 Country, region and city come from a local file in MaxMind format. Without one, visits are stored with no location.
 
-1. Download [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) (MMDB), updated monthly and free under CC BY 4.0, which asks for a credit link to DB-IP where the data is shown.
+1. Download and unpack [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) (MMDB), updated monthly and free under CC BY 4.0, which asks for a credit link to DB-IP where the data is shown.
 1. Mount it read-only into the app container and set `GEOIP_DB_PATH` to its path there.
-1. Restart the app: the file is read once per start.
+1. Restart the app. The file is read into memory once per start, so allow the app its size in memory, and restart again after each update.
 
-The visitor's address is looked up in memory. It is not stored.
+The visitor's address is looked up in memory. LuxAnalytics neither stores nor logs it; the web server in front of it may keep an access log of its own.
 
 ## What is recorded
 
@@ -64,7 +72,7 @@ The visitor's address is looked up in memory. It is not stored.
 | `leave` | `page_left`     | `screen`, `view_id`, `visible_ms`, and for a page load `ttfb_ms`, `load_ms`, `lcp_ms`, `inp_ms`, `cls` |
 
 - **Visitor:** the random id, stored as `device_id`. **Visit:** `session_id`, shared by the site's tabs and ended by 30 idle minutes.
-- **A page hidden more than once sends a `leave` each time.** `visible_ms` counts since the last one, so add them up; the timings are the latest known, so take the largest. `view_id` ties them together.
+- **A page hidden more than once sends a `leave` each time.** `visible_ms` counts since the last one, so add them up; the timings are the latest known, so take the largest. A stretch over an hour is left out. A page first seen after it was painted, as in a background tab, has no `lcp_ms`. `view_id` ties them together.
 - **From the request:** browser, operating system and device type, read from the user agent, and the location. `platform` is `web`.
 - **Never recorded:** the address, query strings (but `utm_*`), fragments, page titles, the referrer beyond its host.
 
@@ -73,6 +81,8 @@ The visitor's address is looked up in memory. It is not stored.
 | 204    | Accepted. Also the answer to a crawler or a script, whose events are dropped. |
 | 403    | The `Origin` is not one of the website's hosts.                               |
 | 404    | No active website has this project id.                                        |
+| 400    | The body is not JSON.                                                         |
+| 413    | The body is over 64 KB.                                                       |
 | 422    | A field is missing or malformed. Nothing of the batch is stored.              |
 | 429    | Over an ingest limit ([event-format.md](event-format.md)).                    |
 

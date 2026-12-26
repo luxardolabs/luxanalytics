@@ -138,7 +138,6 @@ class LoggingMiddleware(BaseHTTPMiddleware):
                 "key_id": request.headers.get("x-key-id"),
                 "body_size": len(body) if body else 0,
                 "compressed": content_encoding == "deflate",
-                "client_ip": request.client.host if request.client else None,
             },
         )
 
@@ -213,6 +212,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         )
 
         # The real client behind the proxy; request.client is nginx for every caller.
+        # Read here and never logged (docs/adrs/002-what-is-collected-and-what-never-is.md).
         client_ip = client_ip_from_request(request)
         # One budget per client, not per address: an IPv6 host holds a whole /64 and an IPv4
         # client may arrive inside an IPv6 address (the ingest address budget's key).
@@ -222,15 +222,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # check: wrapping call_next in it routed every exception the app raised into the
         # Redis fallback, which swallowed it and ran the request a second time.
         try:
-            allowed, ip_metadata = await self._redis_decision(
-                limiter, client_ip, budget_key
-            )
+            allowed, ip_metadata = await self._redis_decision(limiter, budget_key)
         except Exception:
             # A Redis outage is handled and logged inside the limiter; what reaches here is a bug.
             logger.exception("Request limit check failed, using in-memory fallback")
-            allowed, ip_metadata = await self._memory_decision(
-                limiter, client_ip, budget_key
-            )
+            allowed, ip_metadata = await self._memory_decision(limiter, budget_key)
 
         if not allowed:
             return await refuse(
@@ -246,7 +242,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             # Client disconnected during processing
             logger.debug(
                 "Client disconnected during request processing",
-                extra={"client_ip": client_ip, "route": route_template(request)},
+                extra={"route": route_template(request)},
             )
             return await refuse(request, 499, "Client closed request")
 
@@ -261,7 +257,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return response
 
     async def _redis_decision(
-        self, limiter: RateLimiter, client_ip: str, budget_key: str
+        self, limiter: RateLimiter, budget_key: str
     ) -> tuple[bool, dict[str, Any]]:
         """The IP limit: whether to proceed, and the limiter's metadata."""
         ip_allowed, ip_metadata = await limiter.is_allowed(budget_key)
@@ -269,10 +265,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not ip_allowed:
             logger.warning(
                 "Rate limit exceeded",
-                extra={
-                    "client_ip": client_ip,
-                    "retry_after": ip_metadata.get("retry_after"),
-                },
+                extra={"retry_after": ip_metadata.get("retry_after")},
             )
             return False, ip_metadata
 
@@ -281,7 +274,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return True, ip_metadata
 
     async def _memory_decision(
-        self, limiter: RateLimiter, client_ip: str, budget_key: str
+        self, limiter: RateLimiter, budget_key: str
     ) -> tuple[bool, dict[str, Any]]:
         """In-memory IP limit for when Redis is unavailable: whether to proceed, and when to retry."""
         now = datetime.now(UTC)
@@ -301,7 +294,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 logger.warning(
                     "Rate limit exceeded (in-memory)",
                     extra={
-                        "client_ip": client_ip,
                         "requests_count": len(self.requests[budget_key]),
                     },
                 )

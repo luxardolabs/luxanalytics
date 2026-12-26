@@ -774,6 +774,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Cls"
           },
           "id": {
@@ -790,6 +791,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Inp Ms"
           },
           "lcp_ms": {
@@ -801,6 +803,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Lcp Ms"
           },
           "load_ms": {
@@ -812,6 +815,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Load Ms"
           },
           "path": {
@@ -829,6 +833,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Referrer Host"
           },
           "timestamp": {
@@ -846,6 +851,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Ttfb Ms"
           },
           "type": {
@@ -866,6 +872,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Utm Campaign"
           },
           "utm_content": {
@@ -878,6 +885,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Utm Content"
           },
           "utm_medium": {
@@ -890,6 +898,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Utm Medium"
           },
           "utm_source": {
@@ -902,6 +911,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Utm Source"
           },
           "utm_term": {
@@ -914,6 +924,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Utm Term"
           },
           "view_id": {
@@ -930,6 +941,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Visible Ms"
           }
         },
@@ -964,6 +976,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Locale"
           },
           "screen_resolution": {
@@ -976,6 +989,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Screen Resolution"
           },
           "session_id": {
@@ -993,6 +1007,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "Timezone"
           },
           "user_id": {
@@ -1005,6 +1020,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "title": "User Id"
           },
           "visitor_id": {
@@ -1939,6 +1955,7 @@
               }
             }
           },
+          "description": "One visitor's events, at most 64 KB.",
           "required": true
         },
         "responses": {

@@ -136,13 +136,16 @@ def test_a_button_glows_under_the_pointer(user_page: Page) -> None:
 # A site that serves the deployed beacon from its own domain, as docs/web-analytics.md sets one up,
 # with the content policy the fleet's sites have. Every request to it is answered here.
 SITE = "https://beacon.test"
+BEACON_TAG = '<script defer src="/_lx/b.js"></script>'
 SITE_PAGE = """<!doctype html><html lang="en"><head><title>private title</title>
 <script defer src="/_lx/b.js"></script></head><body><h1>Page</h1>
 <button onclick="history.pushState({}, '', '/second')">Next</button></body></html>"""
 
 
-def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> None:
+def _beacon_site(page: Page, tags: int = 1) -> list[dict[str, Any]]:
+    """Serve SITE to the page's browser, the tag `tags` times over; returns the batches it posts."""
     script = page.request.get("/static/js/beacon.js").text()
+    html = SITE_PAGE.replace(BEACON_TAG, BEACON_TAG * tags)
     batches: list[dict[str, Any]] = []
 
     def answer(route: Route) -> None:
@@ -154,7 +157,7 @@ def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> No
             route.fulfill(body=script, content_type="text/javascript")
         else:
             route.fulfill(
-                body=SITE_PAGE,
+                body=html,
                 content_type="text/html",
                 headers={
                     "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self'"
@@ -163,9 +166,14 @@ def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> No
 
     page.context.route(f"{SITE}/**", answer)
     # The beacon counts no automated browser; this one stands in for a person's.
-    page.add_init_script(
+    page.context.add_init_script(
         "Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false})"
     )
+    return batches
+
+
+def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> None:
+    batches = _beacon_site(page)
 
     def events() -> list[dict[str, Any]]:
         return [event for batch in batches for event in batch["events"]]
@@ -198,3 +206,43 @@ def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> No
 
     page.evaluate("window.lxForget()")
     assert page.evaluate("Object.keys(localStorage)") == []
+
+
+def test_a_tag_met_twice_counts_once(page: Page) -> None:
+    batches = _beacon_site(page, tags=2)
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/first")
+    with page.expect_response(
+        lambda r: (
+            '"/second"' in (r.request.post_data or "")
+            and '"view"' in (r.request.post_data or "")
+        )
+    ):
+        page.get_by_role("button", name="Next").click()
+    views = [e["path"] for b in batches for e in b["events"] if e["type"] == "view"]
+    assert views == ["/first", "/second"]
+
+
+def test_consent_withdrawn_in_one_tab_ends_the_counting_in_the_others(
+    page: Page,
+) -> None:
+    batches = _beacon_site(page)
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/first")
+    other = page.context.new_page()
+    with other.expect_response(f"{SITE}/_lx/e"):
+        other.goto(f"{SITE}/other")
+    other.evaluate("window.lxForget()")
+    sent = len(batches)
+
+    page.get_by_role("button", name="Next").click()
+    expect(page).to_have_url(f"{SITE}/second")
+    # A tag added after a new consent counts again, under a new id: by its first post, whatever
+    # the withdrawn tab was going to send has been sent.
+    with other.expect_response(f"{SITE}/_lx/e"):
+        other.goto(f"{SITE}/agreed")
+    after = batches[sent:]
+    assert [(e["type"], e["path"]) for b in after for e in b["events"]] == [
+        ("view", "/agreed")
+    ]
+    assert after[0]["visitor_id"] != batches[0]["visitor_id"]

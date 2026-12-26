@@ -1,12 +1,14 @@
 """What the web beacon (app/static/js/beacon.js) posts: one visitor's page views and departures."""
 
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
 
 # A page posts one or two events at a time; this leaves room for a queue, not for a flood.
 MAX_WEB_EVENTS = 20
+# Several times a full batch of ordinary events.
+WEB_BODY_MAX_BYTES = 64 * 1024
 HOST = re.compile(
     r"(?=.{1,253}\Z)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
 )
@@ -25,6 +27,14 @@ def _host_or_none(value: object) -> str | None:
     if isinstance(value, str) and HOST.fullmatch(value.lower()):
         return value.lower()
     return None
+
+
+def _whole_characters(value: object) -> object:
+    """A tag cut inside an emoji ends in half a character, which no database stores: the half goes,
+    the page view stays."""
+    if isinstance(value, str):
+        return value.encode("utf-8", errors="ignore").decode()
+    return value
 
 
 def _measured(value: object, limit: float) -> float | None:
@@ -53,7 +63,9 @@ PagePath = Annotated[
 HostName = Annotated[str | None, BeforeValidator(_host_or_none)]
 Milliseconds = Annotated[int | None, BeforeValidator(_milliseconds)]
 LayoutShift = Annotated[float | None, BeforeValidator(_shift)]
-Label = Annotated[str, StringConstraints(max_length=200)]
+Label = Annotated[
+    str, BeforeValidator(_whole_characters), StringConstraints(max_length=200)
+]
 
 
 class WebEvent(BaseModel):
@@ -89,3 +101,25 @@ class WebEventBatch(BaseModel):
     locale: str | None = Field(None, max_length=35)
     timezone: str | None = Field(None, max_length=64)
     events: list[WebEvent] = Field(min_length=1, max_length=MAX_WEB_EVENTS)
+
+
+# The body in the OpenAPI document. The route reads the raw body itself, after it has checked the
+# site, because FastAPI parses a declared body before any dependency runs.
+_BODY_SCHEMA = WebEventBatch.model_json_schema(
+    ref_template="#/components/schemas/{model}"
+)
+WEB_BODY_COMPONENTS: dict[str, Any] = {
+    **_BODY_SCHEMA.pop("$defs", {}),
+    "WebEventBatch": _BODY_SCHEMA,
+}
+WEB_OPENAPI: dict[str, Any] = {
+    "requestBody": {
+        "required": True,
+        "description": f"One visitor's events, at most {WEB_BODY_MAX_BYTES // 1024} KB.",
+        "content": {
+            "application/json": {
+                "schema": {"$ref": "#/components/schemas/WebEventBatch"}
+            }
+        },
+    }
+}

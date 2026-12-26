@@ -280,7 +280,7 @@ def city_file(monkeypatch: pytest.MonkeyPatch) -> _CityFile:
     )
     # A path of its own: the app opens each file once per process.
     monkeypatch.setattr(settings, "GEOIP_DB_PATH", f"/geo/{uuid4()}.mmdb")
-    monkeypatch.setattr(maxminddb, "open_database", lambda path: file)
+    monkeypatch.setattr(maxminddb, "open_database", lambda path, mode: file)
     return file
 
 

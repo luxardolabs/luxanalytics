@@ -10,6 +10,9 @@
 
     var script = document.currentScript;
     if (!script || !navigator.sendBeacon || navigator.webdriver) return;
+    // A tag met twice (htmx swaps a body back in, a layout includes it twice) counts once.
+    if (window.lxCounting) return;
+    window.lxCounting = true;
 
     var ENDPOINT = script.src.replace(/b\.js(\?.*)?$/, 'e');
     var VISITOR_KEY = 'lx_visitor';
@@ -22,6 +25,24 @@
     var view = null;
     // Used when the browser refuses storage: the ids then last as long as the page.
     var memory = {};
+    // The visitor id this page found or made, once it is known to be in storage.
+    var stored = null;
+
+    // The ids went from storage: consent was withdrawn in another tab, or on a page opened after
+    // this one, or the visitor cleared the site's data. This page then sends nothing more.
+    function forgotten() {
+        if (stopped) return true;
+        try {
+            if (stored && localStorage.getItem(VISITOR_KEY) !== stored) stop();
+        } catch { /* storage closed since: the ids are in memory */ }
+        return stopped;
+    }
+
+    function stop() {
+        stopped = true;
+        memory = {};
+        window.lxCounting = false;
+    }
 
     function read(key) {
         try { return localStorage.getItem(key) || memory[key] || null; } catch { return memory[key] || null; }
@@ -43,6 +64,7 @@
             id = randomId();
             write(VISITOR_KEY, id);
         }
+        try { if (localStorage.getItem(VISITOR_KEY) === id) stored = id; } catch { /* in memory only */ }
         return id;
     }
 
@@ -83,7 +105,26 @@
         } catch { /* a browser without this entry type sends no such timing */ }
     }
 
-    observe('largest-contentful-paint', {}, function(entry) { timing.lcp_ms = entry.startTime; });
+    // A page prepared ahead of the click counts its time from when it was shown.
+    function sinceShown(time) {
+        var load = performance.getEntriesByType('navigation')[0];
+        return Math.max(0, time - ((load && load.activationStart) || 0));
+    }
+
+    // When the page was first out of sight. What is painted after that waited for the visitor, not
+    // for the page: opened in a background tab, it would report the minutes until it was looked at.
+    var firstHidden = Infinity;
+    if (document.visibilityState === 'hidden' && !document.prerendering) firstHidden = 0;
+    performance.getEntriesByType('visibility-state').forEach(function(entry) {
+        if (entry.name === 'hidden' && !document.prerendering) firstHidden = Math.min(firstHidden, entry.startTime);
+    });
+    document.addEventListener('visibilitychange', function(event) {
+        if (document.visibilityState === 'hidden') firstHidden = Math.min(firstHidden, event.timeStamp);
+    });
+
+    observe('largest-contentful-paint', {}, function(entry) {
+        if (entry.startTime < firstHidden) timing.lcp_ms = sinceShown(entry.startTime);
+    });
 
     // Cumulative layout shift: the worst burst of shifts, each within 1 s of the last, 5 s at most.
     var burst = { value: 0, first: 0, last: 0 };
@@ -110,8 +151,8 @@
     function pageTiming() {
         var load = performance.getEntriesByType('navigation')[0];
         if (load) {
-            if (load.responseStart > 0) timing.ttfb_ms = load.responseStart;
-            if (load.loadEventEnd > 0) timing.load_ms = load.loadEventEnd;
+            if (load.responseStart > 0) timing.ttfb_ms = sinceShown(load.responseStart);
+            if (load.loadEventEnd > 0) timing.load_ms = sinceShown(load.loadEventEnd);
         }
         return timing;
     }
@@ -119,7 +160,7 @@
     // ── Views ──
 
     function open(first) {
-        if (stopped) return;
+        if (forgotten()) return;
         view = {
             id: randomId(),
             path: location.pathname.slice(0, LONGEST_PATH),
@@ -131,7 +172,7 @@
         if (first) {
             var query = new URLSearchParams(location.search);
             UTM.forEach(function(tag) {
-                if (query.get(tag)) event[tag] = query.get(tag).slice(0, 200);
+                if (query.get(tag)) event[tag] = Array.from(query.get(tag)).slice(0, 200).join('');
             });
             try {
                 var from = new URL(document.referrer).hostname;
@@ -143,7 +184,7 @@
 
     // The time visible since the last call; a page never shown since then has nothing to say.
     function leave() {
-        if (stopped || !view || view.visibleSince === null) return;
+        if (!view || view.visibleSince === null || forgotten()) return;
         var event = newEvent('leave');
         event.visible_ms = performance.now() - view.visibleSince;
         view.visibleSince = null;
@@ -164,7 +205,7 @@
 
         document.addEventListener('visibilitychange', function() {
             if (document.visibilityState === 'hidden') return leave();
-            if (stopped) return;
+            if (forgotten()) return;
             // Back after 30 idle minutes is a new visit, which begins with a view.
             if (sessionId() !== view.session) return open(false);
             if (view.visibleSince === null) view.visibleSince = performance.now();
@@ -177,15 +218,15 @@
         var push = history.pushState;
         history.pushState = function() {
             var result = push.apply(this, arguments);
-            navigated();
+            // The site's own navigation never fails because of the counting.
+            try { navigated(); } catch { /* this view is lost */ }
             return result;
         };
         window.addEventListener('popstate', navigated);
     }
 
     window.lxForget = function() {
-        stopped = true;
-        memory = {};
+        stop();
         try {
             localStorage.removeItem(VISITOR_KEY);
             localStorage.removeItem(SESSION_KEY);
