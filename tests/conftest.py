@@ -513,15 +513,15 @@ EXEMPT: frozenset[str] = frozenset(
 UNRENDERED: dict[str, int] = {
     # Recorded by `luxarch --record-unrendered`: a number only goes down.
     "app/templates/web/partials/apps/detail_panel.html": 2,
-    "app/templates/web/partials/dashboard/devices_content.html": 4,
+    "app/templates/web/partials/dashboard/devices_content.html": 1,
     "app/templates/web/partials/dashboard/errors_content.html": 2,
-    "app/templates/web/partials/dashboard/events_content.html": 7,
+    "app/templates/web/partials/dashboard/events_content.html": 6,
     "app/templates/web/partials/dashboard/features_content.html": 2,
     "app/templates/web/partials/dashboard/feedback_content.html": 15,
-    "app/templates/web/partials/dashboard/journey_content.html": 12,
+    "app/templates/web/partials/dashboard/journey_content.html": 11,
     "app/templates/web/partials/dashboard/performance_content.html": 4,
     "app/templates/web/partials/dashboard/session_detail_panel.html": 17,
-    "app/templates/web/partials/dashboard/user_profile_panel.html": 3,
+    "app/templates/web/partials/dashboard/user_profile_panel.html": 1,
 }
 
 # ── recording (do not edit below) ──────────────────────────────────────────────────────────────
