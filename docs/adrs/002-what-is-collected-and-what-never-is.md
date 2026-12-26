@@ -18,7 +18,7 @@ Counting returning visitors needs an id that lasts. That holds for a phone and a
 
 **2. Fixed for everyone, with no setting to turn it off:**
 
-- the sender's address is never stored with an event: it is used for rate limits and, for a website, the approximate location;
+- the sender's address is never stored or logged: it is used for rate limits, which count a keyed hash of it, and, for a website, for the approximate location;
 - no advertising id;
 - a website's query strings (but `utm_*` tags), fragments, page titles and full referrers are never sent, and are cut on the server if they arrive;
 - a website visitor's id belongs to one site: it cannot follow a person from one site to another;
@@ -35,7 +35,7 @@ These have no setting because a promise that depends on a flag is not one an ope
 | Which pages are counted      | The site leaves the script tag out                           |
 | Whether a user id is sent    | An app passes one; none is sent by default. A website cannot |
 
-**4. Consent belongs to the app or site, not to this software.** The host knows its users, its law and its policy. LuxAnalytics gives it the means: the SDK can be switched off, its queue emptied and its id reset, and the beacon does nothing until the site adds it and forgets on `lxForget()`, in every tab and for pages printed before. A switch in a host's settings must show the real state and act at once.
+**4. Consent belongs to the app or site, not to this software.** The host knows its users, its law and its policy. LuxAnalytics gives it the means: the SDK can be switched off, its queue emptied and its id reset, and the beacon does nothing until the site adds it and forgets on `lxForget()`, in every tab of that host and for pages printed before. A switch in a host's settings must show the real state and act at once.
 
 **5. Personal data is kept out by the sender.** Event properties are free-form, so the server cannot know what is personal. The SDK offers redaction; the contract tells senders to use it.
 

@@ -56,13 +56,15 @@ location = /_lx/e {
 
 Leave it out of admin pages and of any page whose **path** holds a secret (a confirm or sign-in link). Query strings are never sent; paths are.
 
-**3. Consent.** The beacon keeps two random ids in the visitor's `localStorage`, which in many places needs consent. The site decides: print the tag only for a visitor who agreed. When a visitor agrees on the page they are on, add the tag then, and that page and its referrer are still counted. When a visitor withdraws, call `window.lxForget()`: it removes both ids, every open tab of the site stops counting, and a page printed before the withdrawal does not start again. On a page without the tag, do the same by hand:
+**3. Consent.** The beacon keeps two random ids in the visitor's `localStorage`, which in many places needs consent. The site decides: print the tag only for a visitor who agreed. When a visitor agrees on the page they are on, add the tag then, and that page and its referrer are still counted. When a visitor withdraws, call `window.lxForget()`: it removes both ids, every open tab on the same host stops counting, and a page printed before the withdrawal does not start again. On a page without the tag, do the same by hand:
 
 ```js
 localStorage.removeItem("lx_visitor");
 localStorage.removeItem("lx_session");
 localStorage.setItem("lx_withdrawn", "1");
 ```
+
+A browser keeps storage per host. A site that answers on more than one (`example.com` and `www.example.com`) should redirect to a single one, or run these steps on each: a withdrawal on one host is unknown to the other.
 
 When the visitor agrees again, remove the mark before adding the tag: `localStorage.removeItem("lx_withdrawn")`.
 
@@ -74,7 +76,7 @@ Country, region and city come from a local file in MaxMind format. Without one, 
 1. Mount it read-only into the app container and set `GEOIP_DB_PATH` to its path there.
 1. Restart the app. The file is read into memory once per start, so allow the app its size in memory, and restart again after each update.
 
-The visitor's address is looked up in memory. LuxAnalytics neither stores nor logs it; the web server in front of it may keep an access log of its own.
+The visitor's address is looked up in memory. LuxAnalytics neither stores nor logs it (its rate limits count a keyed hash of it for a minute); the web server in front of it may keep an access log of its own.
 
 ## What is recorded
 

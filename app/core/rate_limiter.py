@@ -1,9 +1,11 @@
 """Redis-based distributed rate limiter with sliding window algorithm."""
 
 import hashlib
+import hmac
 import json
 import logging
 import math
+import secrets
 import time
 import uuid
 from collections import OrderedDict
@@ -517,6 +519,12 @@ def _ip_rate_limit_events() -> int:
     return settings.IP_RATE_LIMIT_EVENTS
 
 
+def _site_rate_limit_events() -> int:
+    """Half the app's ceiling, so one network cannot have everyone else's events refused, and never
+    under one address's budget."""
+    return max(settings.IP_RATE_LIMIT_EVENTS, settings.APP_RATE_LIMIT_EVENTS // 2)
+
+
 def _device_rate_limit_events() -> int:
     return settings.DEVICE_RATE_LIMIT_EVENTS
 
@@ -534,6 +542,11 @@ def _ingest_rate_limit_window() -> int:
 _ip_event_limiter = RateLimiter(
     key_prefix="ip_event_limit",
     default_requests=_ip_rate_limit_events,
+    default_window=_ingest_rate_limit_window,
+)
+_site_event_limiter = RateLimiter(
+    key_prefix="site_event_limit",
+    default_requests=_site_rate_limit_events,
     default_window=_ingest_rate_limit_window,
 )
 _device_limiter = RateLimiter(
@@ -592,6 +605,35 @@ def address_identifier(client_ip: str) -> str:
     return str(address)
 
 
+# IPv6 is handed out to a home or an office as a /48 to a /56, so one of them holds up to 65,536
+# /64s, each a client budget of its own.
+IPV6_SITE_PREFIX = 48
+
+
+def site_identifier(client_ip: str) -> str | None:
+    """The /48 a native IPv6 client is in; None for IPv4, whose address is the whole budget."""
+    try:
+        address = ip_address(client_ip)
+    except ValueError:
+        return None
+    if not isinstance(address, IPv6Address) or _embedded_ipv4(address) is not None:
+        return None
+    return str(IPv6Network((int(address), IPV6_SITE_PREFIX), strict=False))
+
+
+_PROCESS_KEY = secrets.token_hex(32)
+
+
+def address_key(identifier: str) -> str:
+    """An address as a limit stores it. Redis writes its keys to disk, and an address is never kept
+    (docs/adrs/002-what-is-collected-and-what-never-is.md). Keyed, because a plain hash of an IPv4
+    address is undone by hashing them all. The key outlives a restart where one is configured."""
+    secret = settings.DASHBOARD_SESSION_SECRET or _PROCESS_KEY
+    return hmac.new(
+        f"rate-limit:{secret}".encode(), identifier.encode(), hashlib.sha256
+    ).hexdigest()
+
+
 def _device_identifier(app_id: str, device_id: str | None) -> str:
     """One fixed-length key per (app, device): a device id is client-chosen, of any content."""
     return hashlib.sha256(json.dumps([app_id, device_id]).encode()).hexdigest()
@@ -601,7 +643,7 @@ async def enforce_ingest_limits(
     app_id: str, client_ip: str, events_per_device: Mapping[str | None, int]
 ) -> Spent:
     """The ingest limits, for a batch that authenticated (HMAC or DSN) and parsed, counted in
-    events and spent all or nothing: the batch against its client address's budget, each device's
+    events and spent all or nothing: the batch against its client address's budget (and an IPv6 client's /48's), each device's
     events against that device's, and the batch against the app's ceiling.
 
     An ingest credential (the DSN's public_id, an HMAC key id) ships in the app binary, so a budget
@@ -612,8 +654,10 @@ async def enforce_ingest_limits(
     device_id share one budget per app. A refused batch spends nothing. Returns what the batch
     spent: `refund` gives it back when the batch then fails to store."""
     total = sum(events_per_device.values())
+    site = site_identifier(client_ip)
     budgets = [
-        Budget(_ip_event_limiter, address_identifier(client_ip), total),
+        Budget(_ip_event_limiter, address_key(address_identifier(client_ip)), total),
+        *([Budget(_site_event_limiter, address_key(site), total)] if site else []),
         *(
             Budget(_device_limiter, _device_identifier(app_id, device_id), count)
             for device_id, count in events_per_device.items()
@@ -624,7 +668,7 @@ async def enforce_ingest_limits(
     if refused is None:
         return spent
     limiter = budgets[refused].limiter
-    if limiter is _ip_event_limiter:
+    if limiter in (_ip_event_limiter, _site_event_limiter):
         error = "Rate limit exceeded"
     elif limiter is _device_limiter:
         error = "Device rate limit exceeded"

@@ -19,6 +19,7 @@ from app.core.rate_limiter import (
     RateLimiter,
     StaticRateLimiter,
     address_identifier,
+    address_key,
     limit_headers,
 )
 from app.core.request_route import route_template
@@ -216,7 +217,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         client_ip = client_ip_from_request(request)
         # One budget per client, not per address: an IPv6 host holds a whole /64 and an IPv4
         # client may arrive inside an IPv6 address (the ingest address budget's key).
-        budget_key = address_identifier(client_ip)
+        budget_key = address_key(address_identifier(client_ip))
 
         # Decide FIRST, then run the request exactly once. The try covers only the limit
         # check: wrapping call_next in it routed every exception the app raised into the

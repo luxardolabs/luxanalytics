@@ -15,7 +15,7 @@ from starlette.requests import Request
 
 from app.core.client_ip import client_ip_from_request
 from app.core.config import settings
-from app.core.rate_limiter import address_identifier
+from app.core.rate_limiter import address_identifier, address_key
 from app.core.redis_client import with_default_timeouts
 
 # slowapi's storage is redis-py's synchronous client, called in the request path: each call blocks
@@ -31,7 +31,7 @@ REQUEST_LIMITER_TIMEOUT_SECONDS = 1.0
 def client_key(request: Request) -> str:
     """One budget per client, as the ingest and request limits key it: an IPv4 address, or a
     native IPv6 address's /64, which one host or subscriber holds whole."""
-    return address_identifier(client_ip_from_request(request))
+    return address_key(address_identifier(client_ip_from_request(request)))
 
 
 limiter = Limiter(

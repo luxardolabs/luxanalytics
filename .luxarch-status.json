@@ -386,13 +386,13 @@
         },
         {
           "rule": "fw.enum_model_exists",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.1.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "list this repo's enums under [enums].declared to enforce they live in the enum module. See --playbook enum-typing.",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -418,7 +418,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (6 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
+          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (7 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -1010,13 +1010,13 @@
         },
         {
           "rule": "fw.enum_column_roundtrips",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.26.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "list this repo's enums under [enums].declared to enforce enum columns round-trip to the enum (not raw str). See --playbook enum-typing.",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2286,13 +2286,13 @@
         },
         {
           "rule": "fw.enum_validates_strings",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.374.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "the rule reads every model column whose type is (or SQLAlchemy infers) an Enum. See --playbook enum-typing.",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2754,11 +2754,11 @@
         }
       ],
       "summary": {
-        "PASS": 173,
+        "PASS": 176,
         "FAIL": 1,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 37
+        "INERT": 34
       },
       "unrendered_bodies": 68
     }
@@ -3958,12 +3958,12 @@
     }
   },
   "summary": {
-    "PASS": 258,
+    "PASS": 261,
     "FAIL": 1,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 43
+    "INERT": 40
   },
-  "commit": "7645b526e03263a253fdc3c106ce9673484049bb",
-  "generated_at": "2026-12-26T05:15:43Z"
+  "commit": "31bf79539b619b06898a6ac5791fa1595c67c819",
+  "generated_at": "2026-12-26T18:39:58Z"
 }

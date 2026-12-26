@@ -220,20 +220,30 @@
         open(false);
     }
 
+    // Between the browser putting this page away whole and showing it again.
+    var putAway = false;
+
     function start() {
         if (forgotten()) return;
         open(true);
 
         document.addEventListener('visibilitychange', function() {
             if (document.visibilityState === 'hidden') return leave();
-            if (forgotten()) return;
+            // Restored by the Back button: pageshow, which follows, counts the view.
+            if (putAway || forgotten()) return;
             // Back after 30 idle minutes is a new visit, which begins with a view.
             if (sessionId() !== view.session) return open(false);
             if (view.visibleSince === null) view.visibleSince = performance.now();
         });
-        window.addEventListener('pagehide', leave);
+        window.addEventListener('pagehide', function(event) {
+            putAway = event.persisted;
+            leave();
+        });
         // The Back button restored this page whole: no script ran again, so count the view here.
-        window.addEventListener('pageshow', function(event) { if (event.persisted) open(false); });
+        window.addEventListener('pageshow', function(event) {
+            putAway = false;
+            if (event.persisted) open(false);
+        });
 
         // HTMX and single-page navigation change the URL without loading a page.
         var push = history.pushState;
