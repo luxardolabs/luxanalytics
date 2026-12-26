@@ -175,15 +175,17 @@ def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> No
             f"{SITE}/first?token=s3cret&utm_source=mail#s3cret",
             referer="https://news.example/search?q=s3cret",
         )
-    with page.expect_response(
-        lambda r: r.url == f"{SITE}/_lx/e" and "/second" in (r.request.post_data or "")
+    # The page left and the page opened are sent together, and may be answered in either order.
+    with (
+        page.expect_response(lambda r: '"leave"' in (r.request.post_data or "")),
+        page.expect_response(lambda r: '"/second"' in (r.request.post_data or "")),
     ):
         page.get_by_role("button", name="Next").click()
 
     # A page left by loading another reports as it unloads, which interception does not see.
-    seen = [(event["type"], event["path"]) for event in events()]
-    assert seen == [("view", "/first"), ("leave", "/first"), ("view", "/second")]
-    landing, left = events()[:2]
+    seen = {(event["type"], event["path"]): event for event in events()}
+    assert set(seen) == {("view", "/first"), ("leave", "/first"), ("view", "/second")}
+    landing, left = seen["view", "/first"], seen["leave", "/first"]
     assert landing["referrer_host"] == "news.example"
     assert landing["utm_source"] == "mail"
     assert left["view_id"] == landing["view_id"]
