@@ -71,7 +71,7 @@
 {% call analytics_card("Page Timing") %}
     {% if timings %}
     <p class="text-xs text-fg-subtle mb-3">75th percentile: three loads in four were at least this fast. Green is good, amber needs improvement, red is poor.</p>
-    {% call data_table(["Page", {"label": "Loads", "class": "text-right"}] + timing_headings) %}
+    {% call data_table(timing_columns) %}
         {% for row in timings %}
         <tr class="hover:bg-surface-10/50 transition-colors">
             {% call td() %}<span class="block max-w-xl truncate text-fg font-medium" title="{{ row.path or 'All pages' }}">{{ row.path or "All pages" }}</span>{% endcall %}

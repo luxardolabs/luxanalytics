@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.core.constants import VISITOR_NOT_KEPT
-from app.crud.event_crud import Conditions, event_crud, property_number
+from app.crud._event_predicates import Conditions, property_number, time_conditions
 from app.models.event_model import Event
 
 PAGES_SHOWN = 50
@@ -40,7 +40,7 @@ def _property(key: str) -> ColumnElement[str]:
 def _views(app_id: str, hours: int) -> Conditions:
     """The page views of the window."""
     return [
-        *event_crud.time_conditions(hours, app_id, "screen_viewed"),
+        *time_conditions(hours, app_id, "screen_viewed"),
         _property("screen") != "",
     ]
 
@@ -242,7 +242,7 @@ class WebCRUD:
                 func.sum(property_number("visible_ms")).label("ms"),
             )
             .where(
-                *event_crud.time_conditions(hours, app_id, "page_left"),
+                *time_conditions(hours, app_id, "page_left"),
                 *([screen.in_(paths)] if paths is not None else []),
             )
             .group_by(screen, _property("view_id"))
@@ -277,7 +277,7 @@ class WebCRUD:
                 *(func.max(property_number(key)).label(key) for key in TIMINGS),
             )
             .where(
-                *event_crud.time_conditions(hours, app_id, "page_left"),
+                *time_conditions(hours, app_id, "page_left"),
                 screen != "",
                 func.coalesce(*(property_number(key) for key in TIMINGS)).isnot(None),
             )

@@ -67,6 +67,7 @@ COPIED_KEYS = 1000
 # The Sankey's start node. Its id is one no screen can have (ingest refuses a NUL byte): a screen
 # named "App Start" would otherwise be linked to itself, and ECharts draws no chart with a cycle.
 SANKEY_START = {"id": "App Start\x00", "name": "App Start"}
+WEBSITE_SANKEY_START = {**SANKEY_START, "name": "Visit Start"}
 
 
 def _timeline_bucket(hours: int) -> tuple[str, str]:
@@ -794,7 +795,10 @@ class AnalyticsCoreService:
                     )
 
             sankey_data = {
-                "nodes": [SANKEY_START, *({"name": n} for n in sorted(sankey_nodes))],
+                "nodes": [
+                    WEBSITE_SANKEY_START if website else SANKEY_START,
+                    *({"name": n} for n in sorted(sankey_nodes)),
+                ],
                 "links": sankey_links,
             }
 
@@ -819,7 +823,7 @@ class AnalyticsCoreService:
 
             # Dwell times, exit screens, session metrics
             if website:
-                dwell_list = website.dwell_times
+                dwell_list = [d.model_dump() for d in website.dwell_times]
                 exit_screens = website.exit_pages
                 session_metrics = None
             else:

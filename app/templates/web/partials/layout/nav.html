@@ -44,7 +44,7 @@
                 <a href="{{ nav.data }}" class="text-xs text-fg-subtle hover:text-slate-300 transition-colors hidden sm:inline">Data</a>
                 <span class="text-xs text-surface-20 hidden sm:inline">|</span>
                 <a href="{{ nav.health }}" class="text-xs text-fg-subtle hover:text-slate-300 transition-colors">Health</a>
-                <span class="text-xs text-fg-subtle">v{{ version }}</span>
+                <span class="text-xs text-fg-subtle hidden sm:inline">v{{ version }}</span>
                 <form method="POST" action="{{ nav.logout }}">
                     {{ button('Logout', variant='ghost', size='xs', type='submit') }}
                 </form>

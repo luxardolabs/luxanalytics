@@ -7,18 +7,15 @@ from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
-    Float,
     Integer,
     Row,
     Text,
     and_,
     case,
-    cast,
     column,
     desc,
     func,
     literal,
-    null,
     select,
     text,
     true,
@@ -30,12 +27,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.selectable import ScalarSelect, Subquery
 
+from app.crud._event_predicates import Conditions, property_number, time_conditions
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
 from app.models.event_model import Event
 
-# A WHERE clause as built by time_conditions(): SQLAlchemy boolean predicates, AND-ed by callers.
-Conditions = list[ColumnElement[bool]]
+# Conditions is part of this module's interface: services annotate what they pass in with it.
+__all__ = ["Conditions", "event_crud"]
 
 # Newest first. A batch's events share one received_at, so its events are ordered by their own time,
 # then by id: without a total order a page boundary inside a batch repeats one row and loses another.
@@ -64,17 +62,6 @@ def _has_value(expr: ColumnElement[str]) -> ColumnElement[bool]:
     """A JSONB property that carries a value: present, not JSON null, not an empty string.
     One rule for every property aggregate, so a panel's totals and its rows agree."""
     return and_(expr.isnot(None), expr != "")
-
-
-def property_number(key: str) -> ColumnElement[float]:
-    """A property as a number when it is one (`150`, `12.5`), else NULL, which the aggregates
-    skip. A metadata value is whatever the SDK sent, so a plain CAST would fail the whole page on
-    one "abc", or on a fraction too long for a double. A Swift Double prints up to 17 digits."""
-    raw = Event.properties[key].astext
-    return case(
-        (raw.regexp_match(r"^[0-9]{1,12}(\.[0-9]{1,30})?$"), cast(raw, Float)),
-        else_=null(),
-    )
 
 
 def _has_device() -> ColumnElement[bool]:
@@ -975,16 +962,8 @@ class EventCRUD:
     def time_conditions(
         hours: int, app_id: str | None = None, event_name: str | None = None
     ) -> Conditions:
-        """Build standard time + app_id filter conditions. hours=0 means all time."""
-        conditions: Conditions = []
-        if hours > 0:
-            since = datetime.now(UTC) - timedelta(hours=hours)
-            conditions.append(Event.received_at >= since)
-        if app_id:
-            conditions.append(Event.app_id == app_id)
-        if event_name:
-            conditions.append(Event.name == event_name)
-        return conditions
+        """The window, app and event-name filter (_event_predicates.time_conditions)."""
+        return time_conditions(hours, app_id, event_name)
 
 
 event_crud = EventCRUD()

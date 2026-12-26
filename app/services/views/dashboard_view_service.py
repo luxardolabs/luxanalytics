@@ -81,6 +81,7 @@ MOBILE_WORDS = {
     "exits": "Where Users Leave",
     "exits_note": "Last screen viewed before app goes to background",
     "popularity": "Screen Popularity",
+    "seen": "Visits",
 }
 WEBSITE_WORDS = {
     "flow": "Visitor Flow",
@@ -91,6 +92,7 @@ WEBSITE_WORDS = {
     "exits": "Where Visitors Leave",
     "exits_note": "Last page of each visit",
     "popularity": "Page Popularity",
+    "seen": "Views",
 }
 
 _CHART_TOOLTIP = {
@@ -858,6 +860,7 @@ class DashboardViewService:
             data = await self._core.get_user_journey_analytics(
                 app_id=app_id, hours=hours, kind=kind
             )
+            words = WEBSITE_WORDS if kind is AppKind.WEB else MOBILE_WORDS
             # The heatmap grows a row per screen; its height is layout data the view decides.
             heatmap = data["transition_heatmap"]
             heatmap_height = 80 + 32 * len(heatmap["screens"])
@@ -888,7 +891,14 @@ class DashboardViewService:
                 {
                     **data,
                     "requires_app": False,
-                    "words": WEBSITE_WORDS if kind is AppKind.WEB else MOBILE_WORDS,
+                    "words": words,
+                    "dwell_columns": [
+                        words["screen"],
+                        *(
+                            {"label": label, "class": "text-right"}
+                            for label in (words["seen"], "Avg Time", "Median", "Max")
+                        ),
+                    ],
                     "heatmap_height": heatmap_height,
                     # charts.js builds the cell tooltip as HTML from these, and a screen name is
                     # whatever any DSN holder sent: the text of each, escaped. The axes keep the

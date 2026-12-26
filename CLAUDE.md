@@ -131,9 +131,11 @@ app/
 ├── schemas/
 │   ├── envelope_schema.py   # Emitted (luxarch --emit api-envelope): DataResponse, ErrorResponse
 │   ├── event_schema.py      # Event Pydantic schemas
+│   ├── web_analytics_schema.py  # A website's visit summary and journey
 │   └── app_schema.py        # App Pydantic schemas
 ├── crud/
 │   ├── event_crud.py        # ALL event queries (raw SQL for analytics)
+│   ├── _event_predicates.py # The window, app and number predicates event_crud and web_crud share
 │   ├── web_crud.py          # A website's visitors, visits, pages and page timing
 │   ├── device_crud.py       # Device queries with time filtering
 │   ├── app_crud.py          # App CRUD

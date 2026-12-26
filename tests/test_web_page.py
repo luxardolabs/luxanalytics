@@ -379,6 +379,7 @@ async def test_a_websites_journey_ends_where_its_visits_end(
     assert (dwell["screen"], dwell["median_seconds"]) == ("/", 3.0)
     assert journey["transitions"] == [("/", "/my_page", 1)]
     assert journey["session_metrics"] is None
+    assert journey["sankey_data"]["nodes"][0]["name"] == "Visit Start"
     assert journey["visit_metrics"].visits == 1
 
 
@@ -402,6 +403,7 @@ async def test_the_journey_page_speaks_of_pages_or_screens(
     page = (await dashboard_client.get(f"/dashboard/journey?app_id={app_id}")).text
     assert words in page
     assert others not in page
+    assert ("· 1 views" in page) is (app_id == SITE)
     assert "/my_page" in page
     assert "/My Page" not in page
 

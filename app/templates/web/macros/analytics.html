@@ -35,7 +35,7 @@ Usage:
     (8760, '1Y'),
     (0, 'All'),
 ] %}
-<div class="flex gap-1" data-selected="{{ current_hours }}" x-data="{ selected: Number($el.dataset.selected) }">
+<div class="flex flex-wrap gap-1" data-selected="{{ current_hours }}" x-data="{ selected: Number($el.dataset.selected) }">
     {% if form %}
     <input type="hidden" name="hours" value="{{ current_hours }}" :value="selected" form="{{ form }}">
     {% endif %}

@@ -44,7 +44,7 @@
         {% if popular_screens %}
         <div class="bg-surface-10/50 rounded-lg p-4">
             <h5 class="text-xs font-semibold text-brand-500 uppercase tracking-wider mb-1">Most Popular</h5>
-            <p class="text-sm text-slate-300"><strong class="text-fg break-all">{{ popular_screens[0][0] | friendly_name }}</strong> · {{ popular_screens[0][1] }} visits</p>
+            <p class="text-sm text-slate-300"><strong class="text-fg break-all">{{ popular_screens[0][0] | friendly_name }}</strong> · {{ popular_screens[0][1] }} {{ words.seen | lower }}</p>
         </div>
         {% endif %}
         {% if button_flows %}
@@ -99,10 +99,10 @@
     {# Dwell Times #}
     {% if dwell_times %}
     {% call analytics_card(words.dwell) %}
-        {% call data_table([words.screen, {"label": "Visits", "class": "text-right"}, {"label": "Avg Time", "class": "text-right"}, {"label": "Median", "class": "text-right"}, {"label": "Max", "class": "text-right"}]) %}
+        {% call data_table(dwell_columns) %}
                     {% for d in dwell_times %}
                     <tr class="hover:bg-surface-10/50 transition-colors">
-                        {% call td() %}<span class="block max-w-md truncate text-fg font-medium" title="{{ d.screen | friendly_name }}">{{ d.screen | friendly_name }}</span>{% endcall %}
+                        {% call td() %}<span class="block max-w-52 truncate text-fg font-medium" title="{{ d.screen | friendly_name }}">{{ d.screen | friendly_name }}</span>{% endcall %}
                         {% call td(class="text-right tabular-nums") %}{{ d.visits }}{% endcall %}
                         {% call td(class="text-right tabular-nums") %}
                             <span class="{% if d.avg_seconds > 30 %}text-green-400{% elif d.avg_seconds > 5 %}text-fg{% else %}text-fg-subtle{% endif %}">

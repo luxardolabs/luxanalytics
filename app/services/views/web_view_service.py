@@ -108,7 +108,11 @@ class WebViewService:
                     }
                     for title, dimension in _BREAKDOWNS
                 ],
-                "timing_headings": [heading for _, heading, _ in _TIMINGS],
+                "timing_columns": [
+                    "Page",
+                    {"label": "Loads", "class": "text-right"},
+                    *(heading for _, heading, _ in _TIMINGS),
+                ],
                 "timings": [
                     {
                         "path": row["path"],

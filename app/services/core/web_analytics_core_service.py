@@ -1,37 +1,14 @@
 """Website analytics: the figures of the Web page, and a website's part of the Journey page."""
 
-from typing import Any, NamedTuple
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.telemetry import create_service_span
 from app.crud.web_crud import TIMINGS, web_crud
+from app.schemas.web_analytics_schema import PageDwell, VisitSummary, WebsiteJourney
 
 JOURNEY_PAGES = 20
-
-
-class VisitSummary(NamedTuple):
-    """`unkept_views` are the page views of browsers that keep no id: views, but no visit."""
-
-    views: int
-    unkept_views: int
-    visitors: int
-    returning: int
-    visits: int
-    bounces: int
-    views_per_visit: float
-    median_seconds: float | None
-
-    @property
-    def bounce_rate(self) -> float | None:
-        return round(self.bounces / self.visits * 100, 1) if self.visits else None
-
-
-class WebsiteJourney(NamedTuple):
-    summary: VisitSummary
-    entry_points: list[tuple[str, int]]
-    exit_pages: list[tuple[str, int]]
-    dwell_times: list[dict[str, Any]]
 
 
 def _seconds(milliseconds: float) -> float:
@@ -116,13 +93,13 @@ class WebAnalyticsCoreService:
                 entry_points=visits_by["entry"],
                 exit_pages=visits_by["exit"],
                 dwell_times=[
-                    {
-                        "screen": row.path,
-                        "visits": row.views,
-                        "avg_seconds": _seconds(row.average),
-                        "median_seconds": _seconds(row.median),
-                        "max_seconds": round(row.longest / 1000),
-                    }
+                    PageDwell(
+                        screen=row.path,
+                        visits=row.views,
+                        avg_seconds=_seconds(row.average),
+                        median_seconds=_seconds(row.median),
+                        max_seconds=round(row.longest / 1000),
+                    )
                     for row in sorted(times, key=lambda r: (-r.views, r.path or ""))
                 ],
             )
