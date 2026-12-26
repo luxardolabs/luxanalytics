@@ -13,12 +13,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.telemetry import create_service_span, record_exception_in_span
 from app.schemas.app_schema import RetentionDays
+from app.schemas.retention_schema import PersonFound
 from app.services.core.erasure_core_service import ErasureCoreService
 from app.services.core.retention_core_service import RetentionCoreService
 from app.services.views.apps_view_service import retention_text
 from app.web.templates import templates
 
 _DAYS: TypeAdapter[int | None] = TypeAdapter(RetentionDays)
+
+
+def _held(found: PersonFound) -> bool:
+    return bool(found.events_by_app or found.device_apps)
 
 
 class DataViewService:
@@ -81,12 +86,17 @@ class DataViewService:
                 },
             )
 
-    async def find(self, person: str, app_id: str) -> Response:
-        """What is held under the id, with the button that erases it."""
+    async def find(self, person: str, app_id: str, page: int) -> Response:
+        """What is held under the id, with the button that erases it. An id copied with a space around it
+        is looked for without it when nothing carries it as typed."""
         with create_service_span("DataViewService", "find", app_id=app_id):
-            if not person.strip():
+            if not person:
                 return self._refused("#person-result", "Enter an id to look for")
-            found = await self._erasure.find(person, app_id or None)
+            found = await self._erasure.find(person, app_id or None, page)
+            typed, trimmed = person, person.strip()
+            if trimmed not in ("", typed) and not _held(found):
+                person = trimmed
+                found = await self._erasure.find(person, app_id or None, page)
             return templates.TemplateResponse(
                 self._request,
                 "partials/data/person.html",
@@ -97,7 +107,8 @@ class DataViewService:
                     "events_by_app": found.events_by_app,
                     "device_apps": found.device_apps,
                     "linked_ids": found.linked_ids,
-                    "held": bool(found.events_by_app or found.device_apps),
+                    "next_page": page + 1 if found.more_linked else None,
+                    "held": _held(found),
                     "find_url": self._url("data.find"),
                     "erase_url": self._url("data.erase"),
                 },
@@ -105,7 +116,7 @@ class DataViewService:
 
     async def erase(self, person: str, app_id: str) -> Response:
         with create_service_span("DataViewService", "erase", app_id=app_id):
-            if not person.strip():
+            if not person:
                 return self._refused("#person-result", "Enter an id to erase")
             erased = await self._erasure.erase(person, app_id or None)
             return templates.TemplateResponse(

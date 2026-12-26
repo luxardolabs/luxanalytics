@@ -7,6 +7,7 @@ from sqlalchemy import Date, Row, and_, cast, delete, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import VISITOR_NOT_KEPT
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
 from app.models.daily_total_model import DailyTotal
@@ -17,7 +18,8 @@ from app.models.event_model import Event
 _PURGE_LOCK = 205_001
 
 # A stored total outlives the people in it, and a path can carry someone's name or a private link.
-# A screen fewer visitors than this opened is left out.
+# A screen fewer visitors than this opened is left out, and an id its browser did not keep counts as
+# none: one person would be a new visitor on every page.
 MIN_SCREEN_VISITORS = 3
 SCREENS_STORED = 50
 SCREEN_LENGTH = 255
@@ -121,7 +123,9 @@ class RetentionCRUD:
                 .where(on_the_day, Event.name == "screen_viewed", screen != "")
                 .group_by(screen)
                 .having(
-                    func.count(func.distinct(func.nullif(Event.device_id, "")))
+                    func.count(func.distinct(func.nullif(Event.device_id, ""))).filter(
+                        Event.properties[VISITOR_NOT_KEPT].astext.is_(None)
+                    )
                     >= MIN_SCREEN_VISITORS
                 )
                 .order_by(desc("views"), screen)

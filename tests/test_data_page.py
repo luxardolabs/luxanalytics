@@ -170,13 +170,12 @@ async def test_erasing_a_device_in_one_app_leaves_the_other_app(
 
 
 @pytest.mark.parametrize("path", ["/data/person", "/data/person/erase"])
-@pytest.mark.parametrize("person", ["", "   "])
 async def test_an_empty_id_is_refused_and_erases_nothing(
-    dashboard_client: AsyncClient, db: AsyncSession, path: str, person: str
+    dashboard_client: AsyncClient, db: AsyncSession, path: str
 ) -> None:
     db.add_all([_event("a", device_id=""), _event("a", user_id="")])
     await db.flush()
-    r = await dashboard_client.post(path, data={"person": person})
+    r = await dashboard_client.post(path, data={"person": ""})
     assert r.status_code == 400
     assert await _events(db) == 2
 

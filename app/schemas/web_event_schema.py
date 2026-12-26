@@ -97,6 +97,8 @@ class WebEventBatch(BaseModel):
     """No user id: anyone can post here, and a user's profile gathers every app's events by it."""
 
     visitor_id: Identifier
+    # Whether the browser kept the id. When it did not, every page it opens has another.
+    visitor_kept: bool = False
     session_id: Identifier
     screen_resolution: str | None = Field(None, max_length=20)
     locale: str | None = Field(None, max_length=35)

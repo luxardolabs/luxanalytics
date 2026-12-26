@@ -35,7 +35,7 @@ Under 30 is refused at startup and in the form: a typo must not empty a database
 
 **4. The operator can look first.** The dashboard's Data page shows, per app, how many events are past their retention and how old the oldest is, for the current settings or for a number being tried. It changes nothing. The daily pass first runs ten minutes after a start, so a wrong number can still be taken back.
 
-**5. Totals before deletion.** A day's totals per app (events, visitors, visits, and the top pages or screens) are stored before that day is deleted, and kept for good. They hold no visitor, device, user or session id. A page's path or a screen's name can itself carry a name or a private link, so only one that three or more visitors opened that day is stored. A day whose totals are not stored is not deleted.
+**5. Totals before deletion.** A day's totals per app (events, visitors, visits, and the top pages or screens) are stored before that day is deleted, and kept for good. They hold no visitor, device, user or session id. A page's path or a screen's name can itself carry a name or a private link, so only one that three or more visitors opened that day is stored. That counts ids, not people: a browser that refuses storage is left out, because it has a new id on every page, but one person on three devices, or in three private windows, still counts as three. Leave the beacon off pages whose path is a secret. A day whose totals are not stored is not deleted.
 
 **6. Age is measured from `received_at`,** the server's clock. A device's own clock can be wrong by years. Days are deleted whole, in UTC, so that their totals are whole: an event goes in the first daily pass after all of its day is past the retention, at most two days after it is itself.
 
@@ -47,7 +47,7 @@ Under 30 is refused at startup and in the form: a typo must not empty a database
 
 - An operator can keep the promise their policy makes, and answer an erasure request.
 - Session details, journeys and per-user pages reach back only as far as the retention. Long trends come from the totals.
-- A deletion cannot be undone except from a backup, and backups hold deleted events until they expire (14 days with the bundled backup service). A policy should say so. Restoring a backup brings back the people erased since it was taken: erase them again.
+- A deletion cannot be undone except from a backup, and backups hold deleted events until they expire (14 days with the bundled backup service; one you make yourself never does). A policy should say so. Restoring a backup brings back the people erased since it was taken: erase them again.
 - Erasing by id works only for an id the person can give. An anonymous visitor whose browser has lost its id cannot be found, by them or by the operator.
 
 ## Alternatives considered

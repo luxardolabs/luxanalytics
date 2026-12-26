@@ -2,7 +2,17 @@
 
 from typing import Any
 
-from sqlalchemy import ColumnElement, Delete, Row, delete, func, or_, select, tuple_
+from sqlalchemy import (
+    ColumnElement,
+    Delete,
+    Row,
+    and_,
+    delete,
+    func,
+    or_,
+    select,
+    tuple_,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
@@ -51,22 +61,26 @@ class ErasureCRUD:
         return list((await db.execute(query.order_by(Device.app_id))).scalars().all())
 
     async def linked_ids(
-        self, db: AsyncSession, person: str, app_id: str | None
+        self, db: AsyncSession, person: str, app_id: str | None, offset: int
     ) -> list[str]:
-        """Other ids on the same events: the devices a user signed in on, the users of a device. They
-        may be the same person's, whose events from before a sign-in carry no user id."""
+        """Other ids on the same events, the busiest first: the devices a user signed in on, the users
+        of a device. They may be the same person's, whose events from before a sign-in carry no user
+        id. One more than LINKED_IDS_SHOWN when there are more: a client chooses its ids, so it can
+        put any number of them beside someone else's."""
         about = _about(person, app_id)
-        pairs = (
+        carried = (
             select(Event.device_id.label("other"))
             .where(*about)
-            .union(select(Event.user_id.label("other")).where(*about))
+            .union_all(select(Event.user_id.label("other")).where(*about))
             .subquery()
         )
         result = await db.execute(
-            select(pairs.c.other)
-            .where(pairs.c.other.isnot(None), pairs.c.other.notin_(["", person]))
-            .order_by(pairs.c.other)
-            .limit(LINKED_IDS_SHOWN)
+            select(carried.c.other)
+            .where(carried.c.other.isnot(None), carried.c.other.notin_(["", person]))
+            .group_by(carried.c.other)
+            .order_by(func.count().desc(), carried.c.other)
+            .offset(offset)
+            .limit(LINKED_IDS_SHOWN + 1)
         )
         others: list[str | None] = list(result.scalars())
         return [other for other in others if other is not None]
@@ -74,33 +88,38 @@ class ErasureCRUD:
     async def erase(
         self, db: AsyncSession, person: str, app_id: str | None
     ) -> tuple[int, int]:
-        """Delete every event that carries the id, its device rows, and the row of any device left with
-        no event. Returns (events, devices) deleted."""
+        """Delete every event that carries the id, its device rows, and the row of any device whose
+        every event carries it. Returns (events, devices) deleted. The devices go first, while their
+        events still say whose they are, and in SQL: a client chooses how many a user id is on."""
         about = _about(person, app_id)
-        used = (
-            await db.execute(
-                select(Event.app_id, Event.device_id)
-                .where(*about, Event.device_id.isnot(None))
-                .distinct()
-            )
-        ).all()
-        events = await _delete(db, delete(Event).where(*about), Event.id)
+        on_the_events = (
+            select(Event.app_id, Event.device_id)
+            .where(*about, Event.device_id.isnot(None))
+            .distinct()
+        )
+        someone_elses = select(Event.id).where(
+            Event.app_id == Device.app_id,
+            Event.device_id == Device.device_id,
+            Event.device_id != person,
+            Event.user_id.is_distinct_from(person),
+        )
         own = [Device.device_id == person]
         if app_id:
             own.append(Device.app_id == app_id)
-        devices = await _delete(db, delete(Device).where(*own), Device.device_id)
-        if used:
-            emptied = delete(Device).where(
-                tuple_(Device.app_id, Device.device_id).in_(
-                    [(row.app_id, row.device_id) for row in used]
-                ),
-                ~select(Event.id)
-                .where(
-                    Event.app_id == Device.app_id, Event.device_id == Device.device_id
+        devices = await _delete(
+            db,
+            delete(Device).where(
+                or_(
+                    and_(*own),
+                    and_(
+                        tuple_(Device.app_id, Device.device_id).in_(on_the_events),
+                        ~someone_elses.exists(),
+                    ),
                 )
-                .exists(),
-            )
-            devices += await _delete(db, emptied, Device.device_id)
+            ),
+            Device.device_id,
+        )
+        events = await _delete(db, delete(Event).where(*about), Event.id)
         return events, devices
 
 

@@ -33,6 +33,7 @@ class PersonFound(BaseModel):
     events_by_app: dict[str, int]
     device_apps: list[str]
     linked_ids: list[str]
+    more_linked: bool
 
 
 class PersonErased(BaseModel):

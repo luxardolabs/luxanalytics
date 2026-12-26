@@ -2,6 +2,7 @@
 site's own domain, stored as ordinary events without what a page must not give away."""
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -14,7 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.geoip import NOWHERE, locate
+from app.jobs.retention_job import run_pass
 from app.models.app_model import App
+from app.models.daily_total_model import DailyTotal
 from app.models.device_model import Device
 from app.models.enum_model import AppKind
 from app.models.event_model import Event
@@ -66,17 +69,20 @@ async def _post(
     origin: str | None = ORIGIN,
     user_agent: str = SAFARI,
     project: str = PROJECT,
+    **batch: Any,
 ) -> Response:
     headers = {"User-Agent": user_agent, **({"Origin": origin} if origin else {})}
     return await client.post(
         f"/api/v2/web/{project}/events",
         json={
             "visitor_id": VISITOR,
+            "visitor_kept": True,
             "session_id": SESSION,
             "screen_resolution": "390x844",
             "locale": "en-US",
             "timezone": "America/New_York",
             "events": list(events),
+            **batch,
         },
         headers=headers,
     )
@@ -313,3 +319,27 @@ def test_a_missing_or_broken_file_is_no_location(
     for path in (None, str(tmp_path / "absent.mmdb"), str(broken)):
         monkeypatch.setattr(settings, "GEOIP_DB_PATH", path)
         assert locate("203.0.113.1") == NOWHERE
+
+
+@pytest.mark.parametrize(("kept", "stored"), [(True, ["/invite/alice"]), (False, [])])
+async def test_a_browser_that_keeps_no_id_leaves_no_path_in_the_totals(
+    client: AsyncClient,
+    db: AsyncSession,
+    site: App,
+    monkeypatch: pytest.MonkeyPatch,
+    kept: bool,
+    stored: list[str],
+) -> None:
+    """One person opening a private link three times has three ids there."""
+    monkeypatch.setattr(settings, "EVENT_RETENTION_DAYS", 30)
+    for n in range(3):
+        event = _event(id=f"event-{n:04}", path="/invite/alice")
+        sent = await _post(
+            client, event, visitor_id=f"visitor-{n:04}", visitor_kept=kept
+        )
+        assert sent.status_code == 204
+
+    assert await run_pass(datetime.now(UTC) + timedelta(days=60)) == 3
+
+    [total] = (await db.execute(select(DailyTotal))).scalars()
+    assert [s["screen"] for s in total.screens] == stored

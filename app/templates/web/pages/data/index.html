@@ -30,7 +30,7 @@
 
     {% call analytics_card("Erase one person's data") %}
         <p class="text-sm text-slate-300 mb-4">Finds everything stored under one device, visitor or user id. Turn analytics off on their device first, or it will send new events.</p>
-        <form hx-post="{{ urls.find }}" hx-target="#person-result" hx-swap="innerHTML" class="space-y-4 max-w-xl">
+        <form method="post" action="{{ urls.find }}" hx-post="{{ urls.find }}" hx-target="#person-result" hx-swap="innerHTML" class="space-y-4 max-w-xl">
             {{ input("person", label="Device, visitor or user id", required=true) }}
             {{ select("app_id", app_options, label="App", id="person-app") }}
             {{ button("Find", variant='primary', size='sm', type='submit') }}

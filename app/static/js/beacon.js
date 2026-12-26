@@ -98,6 +98,8 @@
     function send(session, event) {
         var body = JSON.stringify({
             visitor_id: visitorId(),
+            // False when the browser refuses storage: the next page is then a new visitor.
+            visitor_kept: Boolean(stored),
             session_id: session,
             screen_resolution: screen.width + 'x' + screen.height,
             locale: navigator.language,

@@ -229,6 +229,21 @@ def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> No
     assert page.evaluate("Object.keys(localStorage)") == ["lx_withdrawn"]
 
 
+def test_the_beacon_says_whether_the_browser_kept_its_id(page: Page) -> None:
+    batches = _beacon_site(page)
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/first")
+    page.context.add_init_script(
+        "Object.defineProperty(window, 'localStorage', {get: () => { throw new Error('refused'); }})"
+    )
+    sent = len(batches)
+    with page.expect_response(lambda r: '"/other"' in (r.request.post_data or "")):
+        page.goto(f"{SITE}/other")
+    assert batches[0]["visitor_kept"] is True
+    other = [b for b in batches[sent:] if b["events"][0]["path"] == "/other"]
+    assert other[0]["visitor_kept"] is False
+
+
 def test_a_tag_met_twice_counts_once(page: Page) -> None:
     batches = _beacon_site(page, tags=2)
     with page.expect_response(f"{SITE}/_lx/e"):

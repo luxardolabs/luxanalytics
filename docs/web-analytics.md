@@ -87,7 +87,7 @@ The visitor's address is looked up in memory. LuxAnalytics neither stores nor lo
 | `view`  | `screen_viewed` | `screen` (the path), `view_id`; on the page a visit lands on, `referrer_host` and `utm_*`              |
 | `leave` | `page_left`     | `screen`, `view_id`, `visible_ms`, and for a page load `ttfb_ms`, `load_ms`, `lcp_ms`, `inp_ms`, `cls` |
 
-- **Visitor:** the random id, stored as `device_id`. **Visit:** `session_id`, shared by the site's tabs and ended by 30 idle minutes.
+- **Visitor:** the random id, stored as `device_id`. A browser that refuses storage has a new one on every page: its batches say `visitor_kept: false`, and its events carry `visitor_not_kept`. **Visit:** `session_id`, shared by the site's tabs and ended by 30 idle minutes.
 - **A page hidden more than once sends a `leave` each time.** `visible_ms` counts since the last one, so add them up; the timings are the latest known, so take the largest. A stretch over an hour is left out. A page first seen after it was painted, as in a background tab, has no `lcp_ms`. `view_id` ties them together.
 - **From the request:** browser, operating system and device type, read from the user agent, and the location. `platform` is `web`.
 - **Never recorded:** a user id, the address, query strings (but `utm_*`), fragments, page titles, the referrer beyond its host.

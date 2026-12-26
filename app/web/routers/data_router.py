@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_auth
-from app.core.query_params import AppIdForm, PersonIdForm, TextFilter
+from app.core.query_params import AppIdForm, PageForm, PersonIdForm, TextFilter
 from app.db.database import get_db
 from app.services.views.data_view_service import DataViewService
 from app.web.templates import templates
@@ -52,10 +52,11 @@ async def find_person(
     request: Request,
     person: PersonIdForm = "",
     app_id: AppIdForm = "",
+    page: PageForm = 1,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
     """What is held under one id. A POST that changes nothing, so the id stays out of the URL."""
-    return await DataViewService(db, request).find(person, app_id)
+    return await DataViewService(db, request).find(person, app_id, page)
 
 
 @router.post("/person/erase", response_class=HTMLResponse, name="data.erase")

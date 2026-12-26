@@ -22,3 +22,6 @@ DEVICE_CONTEXT_KEYS = frozenset(
 METADATA_TO_COLUMN = {
     "system_version": "os_version",
 }
+
+# On a website's event whose browser kept no visitor id: the id lasts one page, so it counts no one.
+VISITOR_NOT_KEPT = "visitor_not_kept"

@@ -4,6 +4,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import VISITOR_NOT_KEPT
 from app.core.geoip import Location, locate
 from app.core.telemetry import create_service_span
 from app.core.user_agent import Browser, browser_from
@@ -24,6 +25,7 @@ def _metadata(
     values = {
         "platform": "web",
         "device_id": batch.visitor_id,
+        VISITOR_NOT_KEPT: None if batch.visitor_kept else "true",
         "device_type": browser.device_type,
         "system_version": " ".join(
             part for part in (browser.os, browser.os_version) if part

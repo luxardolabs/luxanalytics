@@ -273,6 +273,13 @@
             "title": "App Id",
             "type": "string"
           },
+          "page": {
+            "default": 1,
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
           "person": {
             "default": "",
             "maxLength": 1000,
@@ -1069,6 +1076,11 @@
             "pattern": "^[A-Za-z0-9_-]{8,64}$",
             "title": "Visitor Id",
             "type": "string"
+          },
+          "visitor_kept": {
+            "default": false,
+            "title": "Visitor Kept",
+            "type": "boolean"
           }
         },
         "required": [

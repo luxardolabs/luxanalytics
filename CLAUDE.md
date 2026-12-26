@@ -301,7 +301,7 @@ make prod-release
 - **Image**: one per release (`IMAGES := app`). The backup service is the stock `postgres:16-alpine` with `scripts/backup.sh` bind-mounted; the deploy sends the script (`PROD_FILES`)
 - **Migrations**: the deploy runs `alembic upgrade head` once (`DEV_MIGRATE` / `PROD_MIGRATE`); the app's start never migrates (`repo.migrations_run_at_deploy`). The lifespan's first statement is the emitted db-wait (`app/db/db_wait.py`); readiness answers from its `database_ready`
 - **Port mapping**: 4000:4000 (no mental remapping)
-- **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`, bind-mounted): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. A purged day or an erased person stays in the dumps until they expire
+- **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`, bind-mounted): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. A purged day or an erased person stays in the daily dumps until they expire, and in a hand-made one until it is deleted
 
 ## Environment Variables
 

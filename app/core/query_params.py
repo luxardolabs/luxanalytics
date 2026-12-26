@@ -52,4 +52,5 @@ def _fits_a_cookie(value: str) -> str:
 
 # A person's id typed into a form: a device, visitor or user id, exactly as events carry it.
 PersonIdForm = Annotated[str, Form(pattern=_NO_NUL, max_length=1000)]
+PageForm = Annotated[int, Form(ge=1, le=MAX_PAGE)]
 AppIdForm = Annotated[str, Form(pattern=_NO_NUL), AfterValidator(_fits_a_cookie)]
