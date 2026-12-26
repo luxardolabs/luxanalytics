@@ -58,6 +58,17 @@
               }
             ],
             "title": "Organization"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
           }
         },
         "title": "AppEditForm",
@@ -202,6 +213,11 @@
               }
             ],
             "title": "Organization"
+          },
+          "retention_days": {
+            "default": "",
+            "title": "Retention Days",
+            "type": "string"
           }
         },
         "title": "Body_apps_create_apps__post",
@@ -228,6 +244,44 @@
           "password"
         ],
         "title": "Body_auth_login_login_post",
+        "type": "object"
+      },
+      "Body_data_erase_data_person_erase_post": {
+        "properties": {
+          "app_id": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "App Id",
+            "type": "string"
+          },
+          "person": {
+            "default": "",
+            "maxLength": 1000,
+            "pattern": "^[^\\x00]*$",
+            "title": "Person",
+            "type": "string"
+          }
+        },
+        "title": "Body_data_erase_data_person_erase_post",
+        "type": "object"
+      },
+      "Body_data_find_data_person_post": {
+        "properties": {
+          "app_id": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "App Id",
+            "type": "string"
+          },
+          "person": {
+            "default": "",
+            "maxLength": 1000,
+            "pattern": "^[^\\x00]*$",
+            "title": "Person",
+            "type": "string"
+          }
+        },
+        "title": "Body_data_find_data_person_post",
         "type": "object"
       },
       "Body_system_set_app_context_set_app_context_post": {
@@ -4388,6 +4442,250 @@
         "summary": "Dashboard.Users.Profile Panel",
         "tags": [
           "dashboard"
+        ]
+      }
+    },
+    "/data/": {
+      "get": {
+        "operationId": "data_page_data__get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Page",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/data/person": {
+      "post": {
+        "description": "What is held under one id. A POST that changes nothing, so the id stays out of the URL.",
+        "operationId": "data_find_data_person_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_data_find_data_person_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Find",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/data/person/erase": {
+      "post": {
+        "description": "Delete everything held under one id.",
+        "operationId": "data_erase_data_person_erase_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_data_erase_data_person_erase_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Erase",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/data/report": {
+      "get": {
+        "description": "What each app holds and how much is past its retention; `days` tries another server setting.",
+        "operationId": "data_report_data_report_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Report",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/data/totals": {
+      "get": {
+        "description": "The stored daily totals, as JSON.",
+        "operationId": "data_totals_data_totals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Totals",
+        "tags": [
+          "data"
         ]
       }
     },
