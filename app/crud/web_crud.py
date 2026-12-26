@@ -3,27 +3,30 @@
 A visit is a `session_id`, a visitor a `device_id`. A browser that keeps no ids (VISITOR_NOT_KEPT) has
 new ones on every page, so its page views are counted as views and make no visitor and no visit."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from sqlalchemy import (
     CTE,
     ColumnElement,
+    Integer,
     Row,
     Text,
     and_,
+    case,
     cast,
+    column,
     desc,
     func,
     literal,
     select,
+    true,
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.constants import VISITOR_NOT_KEPT
-from app.core.visible_text import BLANK_CHARACTERS
+from app.core.visible_text import DRAWN, DRAWN_TEXT
 from app.crud._event_predicates import Conditions, property_number, time_conditions
 from app.models.event_model import Event
 
@@ -50,22 +53,19 @@ def _path() -> ColumnElement[str]:
     return func.left(_property("screen"), PATH_LENGTH)
 
 
-def _trimmed(
-    value: ColumnElement[str] | InstrumentedAttribute[str | None],
-) -> ColumnElement[str]:
-    return func.btrim(value, BLANK_CHARACTERS)
+def _drawn(value: ColumnElement[Any]) -> ColumnElement[str | None]:
+    """The value without the characters at its ends that draw nothing; NULL when no other is left."""
+    return func.substring(value, DRAWN_TEXT)
 
 
-def _label(
-    value: ColumnElement[str] | InstrumentedAttribute[str | None],
-) -> ColumnElement[str | None]:
-    """A value to count visits by, cut to LABEL_LENGTH; NULL when nothing of it can be seen."""
-    return func.nullif(_trimmed(func.left(_trimmed(value), LABEL_LENGTH)), "")
+def _label(value: ColumnElement[Any]) -> ColumnElement[str | None]:
+    """A value to count visits by, of at most LABEL_LENGTH characters."""
+    return _drawn(func.left(_drawn(value), LABEL_LENGTH))
 
 
 def _on_a_page(app_id: str, hours: int, name: str) -> Conditions:
     """The window's events of one name that say which page they are about."""
-    return [*time_conditions(hours, app_id, name), _trimmed(_property("screen")) != ""]
+    return [*time_conditions(hours, app_id, name), _path().regexp_match(DRAWN)]
 
 
 def page_views(app_id: str, hours: int) -> Conditions:
@@ -83,51 +83,122 @@ def _kept() -> Conditions:
 
 
 def _page_view_id() -> ColumnElement[str]:
-    """What ties the events of one page view together; an event without one stands alone."""
-    return func.coalesce(func.nullif(_property("view_id"), ""), cast(Event.id, Text))
+    """What ties the events of one page view together; an event without one stands alone. Hashed,
+    since a holder of the app's DSN chooses its length."""
+    return func.coalesce(
+        func.md5(func.nullif(_property("view_id"), "")), cast(Event.id, Text)
+    )
+
+
+# What of a visit's first page view the breakdowns count, beside its page and device type.
+_ARRIVAL = (
+    "referrer_host",
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "country",
+    "region",
+    "city",
+    "browser",
+    "os",
+)
 
 
 def _visits(app_id: str, hours: int) -> CTE:
-    """One row per visit: how it arrived (its first page view), its last page and its page views."""
-    in_order = (Event.timestamp, Event.received_at, Event.id)
-    ranked = (
+    """One row per visit: how it arrived (its first page view), its last page and its page views.
+    Labels are as sent, cut to twice what is shown: visits_by trims each different one once."""
+    # Read once per event: each `->>` would unpack all of an event's properties again.
+    sent = (
+        func.jsonb_to_record(
+            case(
+                (
+                    func.jsonb_typeof(Event.properties) == "object",
+                    Event.properties,
+                ),
+                else_=func.jsonb_build_object(),
+            )
+        )
+        .table_valued(
+            *(column(key, Text) for key in ("screen", VISITOR_NOT_KEPT, *_ARRIVAL)),
+            name="sent",
+        )
+        .render_derived(with_types=True)
+    )
+    path = func.left(sent.c.screen, PATH_LENGTH)
+    views = (
         select(
             Event.session_id,
-            _path().label("entry"),
-            func.last_value(_path())
+            Event.timestamp,
+            Event.received_at,
+            Event.id,
+            path.label("path"),
+            *(func.left(sent.c[key], 2 * LABEL_LENGTH).label(key) for key in _ARRIVAL),
+            func.left(Event.device_type, 2 * LABEL_LENGTH).label("device_type"),
+        )
+        .select_from(Event)
+        .join(sent, true())
+        .where(
+            *time_conditions(hours, app_id, "screen_viewed"),
+            Event.session_id != "",
+            Event.device_id != "",
+            path.regexp_match(DRAWN),
+            sent.c[VISITOR_NOT_KEPT].is_(None),
+        )
+        # Kept apart, or the planner sorts the values as sent and cuts them afterwards.
+        .offset(0)
+        .subquery("views")
+    )
+    in_order = (views.c.timestamp, views.c.received_at, views.c.id)
+    ranked = (
+        select(
+            views.c.path.label("entry"),
+            func.last_value(views.c.path)
             .over(
-                partition_by=Event.session_id,
+                partition_by=views.c.session_id,
                 order_by=in_order,
                 range_=(None, None),
             )
             .label("exit"),
-            func.count().over(partition_by=Event.session_id).label("views"),
+            func.count().over(partition_by=views.c.session_id).label("views"),
             func.row_number()
-            .over(partition_by=Event.session_id, order_by=in_order)
+            .over(partition_by=views.c.session_id, order_by=in_order)
             .label("nth"),
-            _label(_property("referrer_host")).label("referrer"),
-            func.concat_ws(
-                " / ",
-                _label(_property("utm_source")),
-                _label(_property("utm_medium")),
-                _label(_property("utm_campaign")),
-            ).label("campaign"),
-            _label(_property("country")).label("country"),
-            func.concat_ws(
-                ", ",
-                _label(_property("city")),
-                _label(_property("region")),
-                _label(_property("country")),
-            ).label("place"),
-            _label(_property("city")).label("city"),
-            _label(_property("browser")).label("browser"),
-            _label(_property("os")).label("os"),
-            _label(Event.device_type).label("device_type"),
+            *(views.c[key] for key in (*_ARRIVAL, "device_type")),
         )
-        .where(*page_views(app_id, hours), *_kept())
-        .subquery("ranked")
-    )
+    ).subquery("ranked")
     return select(ranked).where(ranked.c.nth == 1).cte("visits")
+
+
+def _joined(separator: str, *values: ColumnElement[Any]) -> ColumnElement[str | None]:
+    return func.nullif(func.concat_ws(separator, *map(_label, values)), "")
+
+
+# The breakdowns: the visit's columns each one counts, and the value it shows for them. NULL is no
+# value, and leaves the visit out.
+_BREAKDOWNS: dict[
+    str, tuple[tuple[str, ...], Callable[..., ColumnElement[str | None]]]
+] = {
+    "entry": (("entry",), lambda path: path),
+    "exit": (("exit",), lambda path: path),
+    "referrer": (
+        ("referrer_host",),
+        lambda host: func.coalesce(_label(host), NO_REFERRER),
+    ),
+    "campaign": (
+        ("utm_source", "utm_medium", "utm_campaign"),
+        lambda *tags: _joined(" / ", *tags),
+    ),
+    "country": (("country",), _label),
+    "city": (
+        ("city", "region", "country"),
+        lambda city, *rest: case(
+            (_label(city).isnot(None), _joined(", ", city, *rest))
+        ),
+    ),
+    "browser": (("browser",), _label),
+    "os": (("os",), _label),
+    "device_type": (("device_type",), _label),
+}
 
 
 class WebCRUD:
@@ -189,40 +260,37 @@ class WebCRUD:
         """{dimension: its `limit` commonest (value, visits)}. A visit that lacks one is left out of
         it, but for the referrer: a visit without one is counted as NO_REFERRER."""
         visits = _visits(app_id, hours)
-        dimensions: dict[str, tuple[ColumnElement[Any], ColumnElement[bool]]] = {
-            name: (value, func.coalesce(known, "") != "")
-            for name, value, known in (
-                ("entry", visits.c.entry, visits.c.entry),
-                ("exit", visits.c.exit, visits.c.exit),
-                (
-                    "referrer",
-                    func.coalesce(visits.c.referrer, NO_REFERRER),
-                    visits.c.entry,
-                ),
-                ("campaign", visits.c.campaign, visits.c.campaign),
-                ("country", visits.c.country, visits.c.country),
-                ("city", visits.c.place, visits.c.city),
-                ("browser", visits.c.browser, visits.c.browser),
-                ("os", visits.c.os, visits.c.os),
-                ("device_type", visits.c.device_type, visits.c.device_type),
-            )
-        }
-        commonest = [
-            select(
-                select(
-                    literal(name, Text).label("dimension"),
-                    value.label("value"),
-                    func.count().label("visits"),
-                )
-                .where(known)
-                .group_by(value)
-                .order_by(desc("visits"), value)
-                .limit(limit)
+        commonest = []
+        for name, (keys, shown) in _BREAKDOWNS.items():
+            columns = [visits.c[key] for key in keys]
+            alike = (
+                select(*columns, func.count().label("visits"))
+                .group_by(*columns)
+                # Kept apart, or the planner trims every visit's labels to filter before it groups.
+                .offset(0)
                 .subquery()
             )
-            for name, (value, known) in dimensions.items()
-        ]
-        found: dict[str, list[tuple[str, int]]] = {name: [] for name in dimensions}
+            values = (
+                select(
+                    shown(*(alike.c[key] for key in keys)).label("value"),
+                    alike.c.visits,
+                )
+            ).subquery()
+            commonest.append(
+                select(
+                    select(
+                        literal(name, Text).label("dimension"),
+                        values.c.value,
+                        cast(func.sum(values.c.visits), Integer).label("visits"),
+                    )
+                    .where(values.c.value.isnot(None))
+                    .group_by(values.c.value)
+                    .order_by(desc("visits"), values.c.value)
+                    .limit(limit)
+                    .subquery()
+                )
+            )
+        found: dict[str, list[tuple[str, int]]] = {name: [] for name in _BREAKDOWNS}
         rows: Sequence[Row[Any]] = (await db.execute(union_all(*commonest))).all()
         for row in rows:
             found[row.dimension].append((row.value, row.visits))

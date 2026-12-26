@@ -1,0 +1,268 @@
+"""What the Web page's queries cost on ordinary traffic and on values made to be dear, and names that
+draw nothing."""
+
+import json
+import time
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient
+from sqlalchemy import event, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.visible_text import blank
+from app.crud.web_crud import web_crud
+from app.models.app_model import App
+from app.models.enum_model import AppKind
+from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
+
+pytestmark = pytest.mark.db
+SITE = "www"
+
+VIEW = """jsonb_build_object('screen', '/page/' || (n % 400), 'view_id', 'view' || n,
+ 'browser', 'Chrome', 'browser_version', '140', 'os', 'Windows', 'country', 'Germany',
+ 'region', 'Region ' || (n % 40), 'city', 'City ' || (n % 200),
+ 'referrer_host', 'host' || (n % 90) || '.example', 'utm_source', 'news',
+ 'utm_medium', 'mail', 'utm_campaign', 'c' || (n % 30))"""
+LEAVE = """jsonb_build_object('screen', '/page/' || (n % 400), 'view_id', 'view' || n,
+ 'browser', 'Chrome', 'browser_version', '140', 'os', 'Windows', 'country', 'Germany',
+ 'visible_ms', (n % 60000)::text, 'load_ms', (n % 3000)::text, 'ttfb_ms', (n % 900)::text,
+ 'lcp_ms', (n % 4000)::text, 'inp_ms', (n % 300)::text, 'cls', '0.0123')"""
+
+
+async def _seed(
+    db: AsyncSession,
+    rows: int,
+    who: str,
+    visit: str,
+    properties: str = VIEW,
+    name: str = "screen_viewed",
+) -> None:
+    await db.execute(
+        text(f"""
+        INSERT INTO events (id, app_id, name, timestamp, received_at, session_id, device_id,
+                            device_type, platform, properties)
+        SELECT gen_random_uuid(), 'www', '{name}', now() - n * interval '100 ms',
+               now() - n * interval '100 ms', {visit}, {who}, 'Desktop', 'web', {properties}
+        FROM generate_series(1, {rows}) n""")
+    )
+
+
+async def _settle(db: AsyncSession) -> None:
+    await db.execute(text("ANALYZE events"))
+    await db.execute(text("SET LOCAL work_mem = '8MB'"))
+
+
+async def _temp(db: AsyncSession, run: Callable[[], Awaitable[Any]]) -> int:
+    """Temp bytes the statements of `run` write."""
+    connection = await db.connection()
+    sent: list[tuple[str, Any]] = []
+
+    def keep(_c: Any, _cur: Any, sql: str, parameters: Any, *_: Any) -> None:
+        sent.append((sql, parameters))
+
+    event.listen(connection.sync_connection, "before_cursor_execute", keep)
+    await run()
+    event.remove(connection.sync_connection, "before_cursor_execute", keep)
+    total = 0
+    for sql, parameters in sent:
+        answer = (
+            await connection.exec_driver_sql(
+                "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, parameters
+            )
+        ).scalar_one()
+        [explained] = json.loads(answer) if isinstance(answer, str) else answer
+        total += explained["Plan"]["Temp Written Blocks"] * 8192
+    return total
+
+
+@pytest_asyncio.fixture
+async def site(db: AsyncSession) -> App:
+    app = App(
+        id=uuid4(),
+        public_id="website_public_id_123456789",
+        project_id="7000000000000001",
+        app_id=SITE,
+        name="Website",
+        kind=AppKind.WEB,
+        allowed_hosts=["www.example.com"],
+    )
+    db.add(app)
+    await db.flush()
+    return app
+
+
+def _queries(db: AsyncSession) -> dict[str, Callable[[], Awaitable[Any]]]:
+    paths = [f"/page/{n}" for n in range(50)]
+    return {
+        "view_counts": lambda: web_crud.view_counts(db, SITE, 24),
+        "returning": lambda: web_crud.returning_visitors(db, SITE, 24),
+        "visit_counts": lambda: web_crud.visit_counts(db, SITE, 24),
+        "visits_by": lambda: web_crud.visits_by(db, SITE, 24),
+        "pages": lambda: web_crud.pages(db, SITE, 24),
+        "transitions": lambda: web_crud.transitions(db, SITE, 24),
+        "time_site": lambda: web_crud.time_on_page(db, SITE, 24),
+        "time_pages": lambda: web_crud.time_on_page(db, SITE, 24, paths),
+        "page_timings": lambda: web_crud.page_timings(db, SITE, 24),
+    }
+
+
+async def _measure(db: AsyncSession) -> dict[str, float]:
+    found = {}
+    for name, run in _queries(db).items():
+        began = time.monotonic()
+        await run()
+        found[name] = round(time.monotonic() - began, 2)
+    return found
+
+
+# Drawn as nothing, three bytes, and near the end of the characters SQL trims: the dearest to trim.
+UNSEEN = "chr(65532)"
+
+
+async def _padded_cost(db: AsyncSession, unit: str, keys: tuple[str, ...]) -> float:
+    """Seconds of every query over page views whose `keys` are padded with `unit`."""
+    await db.execute(text("DELETE FROM events"))
+    pads = 660 if keys == ("screen",) else 5300
+    padded = ", ".join(f"'{key}', repeat({unit}, {pads}) || '/'" for key in keys)
+    page = "" if "screen" in keys else "'screen', '/', "
+    for name in ("screen_viewed", "page_left"):
+        await _seed(
+            db,
+            5000 if keys == ("screen",) else 1000,
+            "'d' || n",
+            "'s' || n",
+            f"jsonb_build_object({page}{padded}, 'load_ms', '5', 'visible_ms', '5')",
+            name,
+        )
+    await _settle(db)
+    return sum((await _measure(db)).values())
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [("screen",), ("country", "city", "region", "referrer_host")],
+    ids=["paths", "labels"],
+)
+async def test_padding_costs_what_letters_do(
+    db: AsyncSession, keys: tuple[str, ...]
+) -> None:
+    """Values as long as ingest keeps them, beside letters of the same length in bytes."""
+    letters = await _padded_cost(db, "'aaa'", keys)
+    found = await _padded_cost(db, UNSEEN, keys)
+    assert found < 2 * letters, (letters, found)
+
+
+async def test_a_large_event_is_unpacked_once(db: AsyncSession) -> None:
+    """6,000 page views, one address's minute, each with 64 KB of properties no figure reads: ten
+    labels cost about what the two checks of view_counts do (the control)."""
+    filler = ", ".join(f"'x{k}', repeat('a', 16000)" for k in range(4))
+    await _seed(
+        db, 6000, "'d' || n", "'s' || n", f"jsonb_build_object('screen', '/', {filler})"
+    )
+    await _settle(db)
+    found = await _measure(db)
+    assert found["visits_by"] < 2.5 * found["view_counts"], found
+
+
+@pytest.mark.parametrize("length", [10, 16_000])
+async def test_temp_files_of_long_view_ids(db: AsyncSession, length: int) -> None:
+    await _seed(
+        db,
+        6000,
+        "'d' || n",
+        "'s' || n",
+        f"""jsonb_build_object('screen', '/', 'view_id', n || repeat('a', {length}),
+                               'visible_ms', '5', 'load_ms', '5')""",
+        "page_left",
+    )
+    await _settle(db)
+    size: int = (
+        await db.execute(text("SELECT pg_total_relation_size('events')"))
+    ).scalar_one()
+    for run in (
+        lambda: web_crud.time_on_page(db, SITE, 24),
+        lambda: web_crud.page_timings(db, SITE, 24),
+    ):
+        written = await _temp(db, run)
+        assert written <= 5 * size, f"{written:,} bytes written, {size:,} stored"
+
+
+async def test_the_breakdowns_cost_little_more_than_the_visits(
+    db: AsyncSession,
+) -> None:
+    """150,000 ordinary page views: nine breakdowns beside a count of the same visits (the control)."""
+    await _seed(db, 150_000, "'d' || (n % 40000)", "'s' || (n / 3)")
+    await _settle(db)
+    runs = [await _measure(db) for _ in range(2)]
+    visits, breakdowns = (
+        min(r[k] for r in runs) for k in ("visit_counts", "visits_by")
+    )
+    assert breakdowns < 3 * visits, (visits, breakdowns)
+
+
+async def _post(client: AsyncClient, visit: str, **fields: Any) -> None:
+    r = await client.post(
+        "/api/v2/web/7000000000000001/events",
+        json={
+            "visitor_id": visit,
+            "visitor_kept": True,
+            "session_id": visit,
+            "events": [
+                {
+                    "id": uuid4().hex,
+                    "type": "view",
+                    "view_id": uuid4().hex,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                    "path": "/",
+                    **fields,
+                }
+            ],
+        },
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+            "Origin": "https://www.example.com",
+        },
+    )
+    assert r.status_code == 204, r.text
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["\u200b", "\u061c", "\u180e", "\x01", "\x7f", "\ufffb", "\U000e0020"],
+    ids=["control", "alm", "mvs", "soh", "del", "annotation", "tag"],
+)
+async def test_campaign_of_nothing_drawn(
+    dashboard_client: AsyncClient, db: AsyncSession, site: App, value: str
+) -> None:
+    """An anonymous post; app.core.visible_text.blank calls each of these blank."""
+    assert blank(value)
+    await _post(dashboard_client, "a" * 32, utm_source=value)
+    assert (await WebAnalyticsCoreService(db).visits_by(SITE, 24))["campaign"] == []
+
+
+@pytest.mark.parametrize("pad", [1, 500])
+async def test_page_shown_with_no_name(
+    dashboard_client: AsyncClient, db: AsyncSession, site: App, pad: int
+) -> None:
+    """Padded past the cut, a path that has a name is listed as nothing."""
+    r = await dashboard_client.post(
+        "/api/v2/events/7000000000000001",
+        json={
+            "name": "screen_viewed",
+            "timestamp": datetime.now(UTC).isoformat(),
+            "session_id": "s1",
+            "metadata": {"device_id": "d1", "screen": " " * pad + "/a"},
+        },
+        auth=("website_public_id_123456789", ""),
+    )
+    assert r.status_code < 300, r.text
+    assert all(
+        not blank(page["path"])
+        for page in await WebAnalyticsCoreService(db).pages(SITE, 24)
+    )

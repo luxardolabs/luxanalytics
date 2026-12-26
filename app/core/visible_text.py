@@ -17,16 +17,29 @@ _FILLERS = {
     "\U0001d159",
 }
 
-# What SQL trims off a label before it is counted: whitespace, the fillers, the soft hyphen and the
-# format characters from U+2000 on (those before it, such as the Arabic number signs, can draw).
-BLANK_CHARACTERS = "".join(
-    c
-    for c in map(chr, [*range(1, 0x3001), 0x3164, 0xFEFF, 0xFFA0, 0xFFFC, 0x1D159])
-    if c.isspace()
-    or c in _FILLERS
-    or c == "\u00ad"
-    or (c >= "\u2000" and unicodedata.category(c) == "Cf")
-)
+
+def _blank_ranges() -> str:
+    """The characters that draw nothing on their own (whitespace, controls, format characters and the
+    fillers) as the inside of a regular expression's bracket: `a-b` for each run of them. NUL is left
+    out: no database text holds one."""
+    ranges: list[list[str]] = []
+    for code in (*range(1, 0x1E000), *range(0xE0000, 0xE0100)):
+        c = chr(code)
+        if not (
+            c.isspace() or c in _FILLERS or unicodedata.category(c) in ("Cc", "Cf")
+        ):
+            continue
+        if ranges and ord(ranges[-1][1]) == code - 1:
+            ranges[-1][1] = c
+        else:
+            ranges.append([c, c])
+    return "".join(f"{first}-{last}" for first, last in ranges)
+
+
+# Regular expressions for SQL (PostgreSQL's): a character that draws, and the text from the first of
+# them to the last. A trim would compare each character with each of the set; these read a text once.
+DRAWN = f"[^{_blank_ranges()}]"
+DRAWN_TEXT = f"{DRAWN}(?:.*{DRAWN})?"
 
 
 def visible(text: str) -> str:

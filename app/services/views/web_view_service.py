@@ -89,7 +89,8 @@ class WebViewService:
                 **page,
                 "requires_website": False,
                 "summary": summary,
-                "new_visitors": summary.visitors - summary.returning,
+                # Counted a moment apart: a visitor who returned in between is in the second only.
+                "new_visitors": max(summary.visitors - summary.returning, 0),
                 "bounce_rate": summary.bounce_rate,
                 "timeline_counts": [p["count"] for p in points],
                 "timeline_chart_config": timeline_chart_config(
