@@ -4,6 +4,17 @@
       "AppEditForm": {
         "description": "The edit form as the browser posts it: every field optional and unconstrained, because the\nlimits live on AppUpdate, which answers a refused field in the form's own error box. A text\nfield the browser sent empty is \"\" (the person cleared it); one it did not send is None\n(leave it). The Active checkbox is omitted when unchecked, so is_active is None when absent:\nthe view reads that as False only on the browser's form, which always sends the name.",
         "properties": {
+          "allowed_hosts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Hosts"
+          },
           "description": {
             "anyOf": [
               {
@@ -150,6 +161,11 @@
       },
       "Body_apps_create_apps__post": {
         "properties": {
+          "allowed_hosts": {
+            "default": "",
+            "title": "Allowed Hosts",
+            "type": "string"
+          },
           "app_id": {
             "default": "",
             "title": "App Id",
@@ -165,6 +181,11 @@
               }
             ],
             "title": "Description"
+          },
+          "kind": {
+            "default": "mobile",
+            "title": "Kind",
+            "type": "string"
           },
           "name": {
             "default": "",
@@ -739,6 +760,265 @@
           "error"
         ],
         "title": "V1Refusal",
+        "type": "object"
+      },
+      "WebEvent": {
+        "description": "One page opened (`view`) or left (`leave`). A page hidden more than once sends a `leave` each\ntime, with the time visible since the last one; `view_id` ties them to their page view.",
+        "properties": {
+          "cls": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cls"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "inp_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inp Ms"
+          },
+          "lcp_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lcp Ms"
+          },
+          "load_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Load Ms"
+          },
+          "path": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "referrer_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referrer Host"
+          },
+          "timestamp": {
+            "description": "ISO8601 timestamp string",
+            "maxLength": 40,
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "ttfb_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttfb Ms"
+          },
+          "type": {
+            "enum": [
+              "view",
+              "leave"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "utm_campaign": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utm Campaign"
+          },
+          "utm_content": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utm Content"
+          },
+          "utm_medium": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utm Medium"
+          },
+          "utm_source": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utm Source"
+          },
+          "utm_term": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Utm Term"
+          },
+          "view_id": {
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "title": "View Id",
+            "type": "string"
+          },
+          "visible_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Visible Ms"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "view_id",
+          "timestamp",
+          "path"
+        ],
+        "title": "WebEvent",
+        "type": "object"
+      },
+      "WebEventBatch": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/WebEvent"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locale"
+          },
+          "screen_resolution": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Screen Resolution"
+          },
+          "session_id": {
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "visitor_id": {
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "title": "Visitor Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "visitor_id",
+          "session_id",
+          "events"
+        ],
+        "title": "WebEventBatch",
         "type": "object"
       }
     }
@@ -1607,6 +1887,88 @@
         "summary": "Api.V2.Stats.Overview",
         "tags": [
           "stats"
+        ]
+      }
+    },
+    "/api/v2/web/{project_id}/events": {
+      "post": {
+        "description": "Store a website visitor's page views. Called by the beacon through the site's own domain; the\n`Origin` host must be one of the site's. The answer has no body: the page does not read it.",
+        "operationId": "api_v2_web_create_events_api_v2_web__project_id__events_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "user-agent",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "User-Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebEventBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Api.V2.Web.Create Events",
+        "tags": [
+          "web"
         ]
       }
     },

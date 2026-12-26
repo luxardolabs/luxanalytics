@@ -1,6 +1,6 @@
 {% from "macros/modals.html" import panel_wrapper, panel_header, panel_content, panel_footer %}
 {% from "macros/buttons.html" import button, btn_cancel %}
-{% from "macros/forms.html" import input, textarea, toggle %}
+{% from "macros/forms.html" import input, select, textarea, toggle %}
 
 {% call panel_wrapper(max_width="max-w-lg") %}
 
@@ -25,6 +25,12 @@
                 {% else %}
                 {{ input("app_id", label="App ID", required=true, placeholder="my_app_name",
                          help="Lowercase letters, digits, underscores and hyphens. Cannot be changed later.") }}
+                {{ select("kind", kind_options, label="Type", value="mobile", help="Cannot be changed later.") }}
+                {% endif %}
+
+                {% if not app or app.is_website %}
+                {{ input("allowed_hosts", label="Website hosts", value=app.hosts_text if app else '', placeholder="www.example.com, example.com",
+                         help="The hosts its pages are served from, separated by commas. Websites only.") }}
                 {% endif %}
 
                 {{ input("organization", label="Organization", value=app.organization if app else '', placeholder="Luxardo Labs") }}

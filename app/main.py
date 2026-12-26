@@ -136,7 +136,7 @@ def _publish_ingest_schemas(app: FastAPI) -> None:
 # The cross-site guard reads an entry ending in "/" as a subtree, so "/api/v1/events/" exempts every
 # route under it, the DSN route `/api/v1/events/{project_id}` and "/api/v1/events/public" included
 # ("/api/v1/events/public" is also listed on its own). Every route there authenticates by HMAC or
-# DSN, never by a cookie, so a cross-site POST carries no victim's session. A literal, because
+# DSN, or names a website (the beacon), never by a cookie, so a cross-site POST carries no victim's session. A literal, because
 # fw.auth_posts_refuse_cross_site must read the exemptions; fw.urls_from_route_names reds it as a
 # literal path (escalated: the two conflict).
 INGEST_PATHS = (
@@ -144,6 +144,7 @@ INGEST_PATHS = (
     "/api/v1/events/public",
     "/api/v2/events/",
     "/api/v2/events/public",
+    "/api/v2/web/",
 )
 
 

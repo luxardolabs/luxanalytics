@@ -265,6 +265,9 @@ class Settings(BaseSettings):
     # .env.<env> (FLEET-BUILD-DEPLOY-STANDARD "Trusted hosts"). Unset, empty or `*` refuses to start.
     ALLOWED_HOSTS: AllowedHosts
 
+    # A MaxMind-format city file (DB-IP City Lite) that places website visitors; unset = no location
+    GEOIP_DB_PATH: str | None = None
+
     # Rate Limiting
     RATE_LIMIT_REQUESTS: int = 100
     RATE_LIMIT_WINDOW: int = 60

@@ -98,12 +98,16 @@ async def create_app(
     app_id: str = Form(""),
     organization: str | None = Form(None),
     description: str | None = Form(None),
+    kind: str = Form("mobile"),
+    allowed_hosts: str = Form(""),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
     """Create a new app, then refresh the list."""
     view = AppsViewService(db, request)
     try:
-        message = await view.create(name, app_id, organization, description)
+        message = await view.create(
+            name, app_id, organization, description, kind, allowed_hosts
+        )
     except AppFormError as e:
         return view.form_error(str(e))
     return await view.list_with_toast(message)

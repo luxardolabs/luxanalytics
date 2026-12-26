@@ -87,6 +87,7 @@ app/
 │   └── stats_router.py      # Stats JSON API
 │                            # v1 is the released iOS SDK's API: its bodies never change (openapi/v1.json is the 2026.12.0 contract)
 ├── api/v2/routers/          # The same routes in the envelope (DataResponse[…]) and the one ErrorResponse
+│   └── web_router.py        # Website visits from the beacon (static/js/beacon.js; docs/web-analytics.md)
 ├── web/routers/             # Dashboard web routes
 │   ├── dashboard_router.py  # All dashboard pages + HTMX partials
 │   ├── apps_router.py       # App management with slider panels
@@ -120,7 +121,8 @@ app/
 │   ├── base_model.py        # Base (canonical naming_convention), UUIDMixin, TimestampMixin; UUIDBaseModel takes the emitted SoftDeleteMixin
 │   ├── event_model.py       # Event with promoted columns + properties JSONB
 │   ├── device_model.py      # Device table: one row per (app_id, device_id) install, upserted on ingest
-│   └── app_model.py         # App registration (public_id, project_id)
+│   ├── enum_model.py        # AppKind: mobile or web
+│   └── app_model.py         # App registration (public_id, project_id, kind, a website's hosts)
 ├── schemas/
 │   ├── envelope_schema.py   # Emitted (luxarch --emit api-envelope): DataResponse, ErrorResponse
 │   ├── event_schema.py      # Event Pydantic schemas
@@ -265,7 +267,7 @@ make prod-release
 - **Every unsafe-method request passes `SameOriginMiddleware`** (`app/core/same_origin.py`, emitted): a cross-site POST is a 403 (login CSRF, §5). Requests without browser headers (the iOS SDK) pass
 - **`ALLOWED_HOSTS` is required** (`app/core/trusted_host.py`, emitted): set per `.env.<env>`, no ports, never `*`; the in-container healthcheck (`scripts/healthcheck.py` on `/health/ready`) needs no entry
 - **Every request-supplied redirect target** goes through `safe_redirect_target` (`app/core/safe_redirect.py`, emitted), §6
-- **API ingest**: HMAC-SHA256 (primary) and DSN/Basic auth (Sentry-style); there is no API-key mode
+- **API ingest**: HMAC-SHA256 (primary) and DSN/Basic auth (Sentry-style); there is no API-key mode. A website's beacon has no credential: `verify_site` (`app/core/site_auth.py`) checks the project and the `Origin` host
 - API auth is unaffected by dashboard auth
 
 ## Key Technical Notes

@@ -40,6 +40,8 @@ class AppCoreService:
                 name=app_data.name,
                 organization=app_data.organization,
                 description=app_data.description,
+                kind=app_data.kind,
+                allowed_hosts=app_data.allowed_hosts,
                 app_metadata=app_data.app_metadata,
             )
             try:

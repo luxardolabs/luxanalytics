@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.telemetry import create_service_span
+from app.models.enum_model import AppKind
 from app.schemas.app_schema import (
     AppCreate,
     AppEditForm,
@@ -32,6 +33,12 @@ from app.web.templates import templates
 
 # The ingest route a DSN points at (app/api/v1/routers/events_router.py).
 _DSN_ROUTE = "api.events.create_for_project"
+# The route a website's proxy sends its beacon's events to (docs/web-analytics.md).
+_WEB_ROUTE = "api.v2.web.create_events"
+_KIND_OPTIONS = [
+    {"value": AppKind.MOBILE.value, "label": "Mobile app"},
+    {"value": AppKind.WEB.value, "label": "Website"},
+]
 
 
 def page_context(request: Request) -> dict[str, Any]:
@@ -42,7 +49,11 @@ def page_context(request: Request) -> dict[str, Any]:
 
 def new_panel_context(request: Request) -> dict[str, Any]:
     """The New App form: no app yet, and the route it posts to."""
-    return {"app": None, "create_url": request.app.url_path_for("apps.create")}
+    return {
+        "app": None,
+        "create_url": request.app.url_path_for("apps.create"),
+        "kind_options": _KIND_OPTIONS,
+    }
 
 
 _FORM_MEDIA_TYPES = frozenset(
@@ -77,15 +88,24 @@ def _form_message(error: ValidationError) -> str:
 
 
 def _create_form(
-    name: str, app_id: str, organization: str | None, description: str | None
+    name: str,
+    app_id: str,
+    organization: str | None,
+    description: str | None,
+    kind: str,
+    allowed_hosts: str,
 ) -> AppCreate:
     """The New App form as a validated DTO; AppFormError names what the form got wrong."""
     try:
-        return AppCreate(
-            name=name,
-            app_id=app_id,
-            organization=organization,
-            description=description,
+        return AppCreate.model_validate(
+            {
+                "name": name,
+                "app_id": app_id,
+                "organization": organization,
+                "description": description,
+                "kind": kind,
+                "allowed_hosts": allowed_hosts,
+            }
         )
     except ValidationError as exc:
         raise AppFormError(_form_message(exc)) from exc
@@ -102,10 +122,17 @@ def _update_form(form: AppEditForm) -> AppUpdate:
     none of the fields is refused: it would change nothing behind a success."""
     if all(
         value is None
-        for value in (form.name, form.organization, form.description, form.is_active)
+        for value in (
+            form.name,
+            form.organization,
+            form.description,
+            form.allowed_hosts,
+            form.is_active,
+        )
     ):
         raise AppFormError(
-            "The form sent none of name, organization, description or is_active"
+            "The form sent none of name, organization, description, allowed_hosts or "
+            "is_active"
         )
     fields: dict[str, str | bool | None] = {}
     if form.is_active is not None:
@@ -120,6 +147,8 @@ def _update_form(form: AppEditForm) -> AppUpdate:
     ):
         if value is not None:
             fields[field] = value or None
+    if form.allowed_hosts is not None:
+        fields["allowed_hosts"] = form.allowed_hosts
     try:
         return AppUpdate.model_validate(fields)
     except ValidationError as exc:
@@ -156,7 +185,14 @@ class AppsViewService:
 
     def _response(self, app: AppRow) -> AppResponse:
         return AppResponse(
-            **app.model_dump(), dsn=self._dsn(app), urls=self._urls(app.app_id)
+            **app.model_dump(),
+            dsn=self._dsn(app),
+            is_website=app.kind == AppKind.WEB,
+            hosts_text=", ".join(app.allowed_hosts),
+            beacon_endpoint=str(
+                self._request.app.url_path_for(_WEB_ROUTE, project_id=app.project_id)
+            ),
+            urls=self._urls(app.app_id),
         )
 
     async def _get(self, app_id: str) -> AppRow:
@@ -211,11 +247,15 @@ class AppsViewService:
         app_id: str,
         organization: str | None,
         description: str | None,
+        kind: str,
+        allowed_hosts: str,
     ) -> str:
         """Create the app; returns the toast message. Raises AppFormError (DuplicateAppIdError
         when the app_id is taken)."""
         with create_service_span("AppsViewService", "create", app_id=app_id):
-            data = _create_form(name, app_id, organization, description)
+            data = _create_form(
+                name, app_id, organization, description, kind, allowed_hosts
+            )
             app = await self._core.create_app(data)
             if app is None:
                 held = await self._core.get_app_by_app_id_including_deleted(app_id)
@@ -288,6 +328,8 @@ class AppsViewService:
                     "app_id": a.app_id,
                     "name": a.name,
                     "organization": a.organization,
+                    "kind": a.kind.value,
+                    "allowed_hosts": a.allowed_hosts,
                     "public_id": a.public_id,
                     "dsn": a.dsn,
                     "is_active": a.is_active,

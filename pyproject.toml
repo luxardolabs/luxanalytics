@@ -53,6 +53,10 @@ aiofiles = "^25.1"
 # Logging & Monitoring
 prometheus-client = "^0.26"
 
+# Web analytics: the location file reader and the user agent parser
+maxminddb = ">=2.8"
+ua-parser = ">=1.0"
+
 # OpenTelemetry
 opentelemetry-api = "^1.45"
 opentelemetry-sdk = "^1.45"

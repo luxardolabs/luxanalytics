@@ -10,13 +10,16 @@ lands, a form posts, a script runs). --playbook browser-smoke.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import TYPE_CHECKING
 
 from playwright.sync_api import expect
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from typing import Any
+
+    from playwright.sync_api import Page, Route
 
 # --- EDIT THIS: the signed-in roles every page is judged as, one dev-stack test user each. A role
 # `member` signs in with the credentials sign_in takes (below), from the environment (or the
@@ -128,3 +131,68 @@ def test_a_button_glows_under_the_pointer(user_page: Page) -> None:
     expect(copy).to_have_css("box-shadow", re.compile(r"rgba\(255, 165, 0, 0\.3\)"))
     copy.hover()
     expect(copy).to_have_css("box-shadow", re.compile(r"rgba\(255, 165, 0, 0\.6\)"))
+
+
+# A site that serves the deployed beacon from its own domain, as docs/web-analytics.md sets one up,
+# with the content policy the fleet's sites have. Every request to it is answered here.
+SITE = "https://beacon.test"
+SITE_PAGE = """<!doctype html><html lang="en"><head><title>private title</title>
+<script defer src="/_lx/b.js"></script></head><body><h1>Page</h1>
+<button onclick="history.pushState({}, '', '/second')">Next</button></body></html>"""
+
+
+def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> None:
+    script = page.request.get("/static/js/beacon.js").text()
+    batches: list[dict[str, Any]] = []
+
+    def answer(route: Route) -> None:
+        path = route.request.url.removeprefix(SITE)
+        if path == "/_lx/e":
+            batches.append(json.loads(route.request.post_data or "{}"))
+            route.fulfill(status=204)
+        elif path == "/_lx/b.js":
+            route.fulfill(body=script, content_type="text/javascript")
+        else:
+            route.fulfill(
+                body=SITE_PAGE,
+                content_type="text/html",
+                headers={
+                    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; connect-src 'self'"
+                },
+            )
+
+    page.context.route(f"{SITE}/**", answer)
+    # The beacon counts no automated browser; this one stands in for a person's.
+    page.add_init_script(
+        "Object.defineProperty(Navigator.prototype, 'webdriver', {get: () => false})"
+    )
+
+    def events() -> list[dict[str, Any]]:
+        return [event for batch in batches for event in batch["events"]]
+
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(
+            f"{SITE}/first?token=s3cret&utm_source=mail#s3cret",
+            referer="https://news.example/search?q=s3cret",
+        )
+    with page.expect_response(
+        lambda r: r.url == f"{SITE}/_lx/e" and "/second" in (r.request.post_data or "")
+    ):
+        page.get_by_role("button", name="Next").click()
+
+    # A page left by loading another reports as it unloads, which interception does not see.
+    seen = [(event["type"], event["path"]) for event in events()]
+    assert seen == [("view", "/first"), ("leave", "/first"), ("view", "/second")]
+    landing, left = events()[:2]
+    assert landing["referrer_host"] == "news.example"
+    assert landing["utm_source"] == "mail"
+    assert left["view_id"] == landing["view_id"]
+    assert left["visible_ms"] > 0
+    assert left["load_ms"] > 0
+    assert len({(b["visitor_id"], b["session_id"]) for b in batches}) == 1
+    sent = json.dumps(batches)
+    assert "s3cret" not in sent
+    assert "private title" not in sent
+
+    page.evaluate("window.lxForget()")
+    assert page.evaluate("Object.keys(localStorage)") == []

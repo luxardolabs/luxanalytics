@@ -30,6 +30,24 @@
                 {{ stat_card_compact("Unique Users", stats.unique_users | number_format, color="blue") }}
             {% endcall %}
 
+            {# Website: the tag its pages carry, and where its proxy sends the events #}
+            {% if app.is_website %}
+            {% call detail_section("Script tag") %}
+                <div class="flex items-center gap-2">
+                    <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="beacon-{{ app.app_id }}">&lt;script defer src="/_lx/b.js"&gt;&lt;/script&gt;</code>
+                    {{ copy_button("beacon-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
+                </div>
+            {% endcall %}
+            {% call detail_section("Events endpoint (for the site's proxy)") %}
+                <div class="flex items-center gap-2">
+                    <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="endpoint-{{ app.app_id }}">{{ app.beacon_endpoint }}</code>
+                    {{ copy_button("endpoint-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
+                </div>
+            {% endcall %}
+            {% call detail_section("Website hosts") %}
+                <p class="text-sm text-slate-300">{{ app.hosts_text }}</p>
+            {% endcall %}
+            {% else %}
             {# DSN #}
             {% call detail_section("DSN (for iOS SDK)") %}
                 <div class="flex items-center gap-2">
@@ -37,6 +55,7 @@
                     {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
                 </div>
             {% endcall %}
+            {% endif %}
 
             {# Identifiers #}
             {% call detail_section("Identifiers") %}

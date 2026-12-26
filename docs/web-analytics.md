@@ -1,0 +1,85 @@
+# Web analytics
+
+LuxAnalytics counts the visits to your own websites: pages, visitors, where they came from, their browser, how they move through the site, and how long pages take to load and are looked at.
+
+A website is an app of type **Website** (Apps, New App). It names the hosts its pages are served from, and events from any other host are refused. Its panel shows the script tag and the events endpoint used below.
+
+## Setting up a site
+
+The site serves the beacon from its own domain, so a `connect-src 'self'` content policy needs no change and no cross-origin request is made.
+
+**1. The proxy.** Two locations in the site's nginx server block. `PROJECT_ID` is the website's, and `analytics.example.com` the LuxAnalytics host (one of its `ALLOWED_HOSTS`).
+
+```nginx
+location = /_lx/b.js {
+    proxy_pass http://luxanalytics_app:4000/static/js/beacon.js;
+    proxy_set_header Host analytics.example.com;
+    proxy_set_header Cookie "";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_hide_header Set-Cookie;
+    expires 1h;
+}
+location = /_lx/e {
+    client_max_body_size 64k;
+    proxy_pass http://luxanalytics_app:4000/api/v2/web/PROJECT_ID/events;
+    proxy_set_header Host analytics.example.com;
+    proxy_set_header Cookie "";
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_hide_header Set-Cookie;
+}
+```
+
+- `Cookie ""` matters: the browser sends the site's own cookies, a signed-in session among them, to every path of the site.
+- `$remote_addr` must be the visitor's address. Behind Cloudflare or another proxy, set `real_ip_header` and `set_real_ip_from` first.
+- This nginx's address must be in the LuxAnalytics `TRUSTED_PROXIES`, or every visitor shares one address: one rate limit, one location.
+- Do not include a shared proxy file that sets `Host` as well: nginx would send two.
+
+**2. The pages.** On each page to count:
+
+```html
+<script defer src="/_lx/b.js"></script>
+```
+
+Leave it out of admin pages and of any page whose **path** holds a secret (a confirm or sign-in link). Query strings are never sent; paths are.
+
+**3. Consent.** The beacon keeps two random ids in the visitor's `localStorage`, which in many places needs consent. The site decides: print the tag only for a visitor who agreed. When a visitor agrees on the page they are on, add the tag then, and that page and its referrer are still counted. When a visitor withdraws, call `window.lxForget()`: it stops the counting and removes both ids.
+
+## Location
+
+Country, region and city come from a local file in MaxMind format. Without one, visits are stored with no location.
+
+1. Download [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) (MMDB), updated monthly and free under CC BY 4.0, which asks for a credit link to DB-IP where the data is shown.
+1. Mount it read-only into the app container and set `GEOIP_DB_PATH` to its path there.
+1. Restart the app: the file is read once per start.
+
+The visitor's address is looked up in memory. It is not stored.
+
+## What is recorded
+
+`POST /api/v2/web/{project_id}/events` takes one visitor's batch of 1 to 20 events and answers 204 with no body. The schema is in [openapi.json](../openapi.json) (`WebEventBatch`).
+
+| Sent as | Stored as       | Holds                                                                                                  |
+| ------- | --------------- | ------------------------------------------------------------------------------------------------------ |
+| `view`  | `screen_viewed` | `screen` (the path), `view_id`; on the page a visit lands on, `referrer_host` and `utm_*`              |
+| `leave` | `page_left`     | `screen`, `view_id`, `visible_ms`, and for a page load `ttfb_ms`, `load_ms`, `lcp_ms`, `inp_ms`, `cls` |
+
+- **Visitor:** the random id, stored as `device_id`. **Visit:** `session_id`, shared by the site's tabs and ended by 30 idle minutes.
+- **A page hidden more than once sends a `leave` each time.** `visible_ms` counts since the last one, so add them up; the timings are the latest known, so take the largest. `view_id` ties them together.
+- **From the request:** browser, operating system and device type, read from the user agent, and the location. `platform` is `web`.
+- **Never recorded:** the address, query strings (but `utm_*`), fragments, page titles, the referrer beyond its host.
+
+| Status | Meaning                                                                       |
+| ------ | ----------------------------------------------------------------------------- |
+| 204    | Accepted. Also the answer to a crawler or a script, whose events are dropped. |
+| 403    | The `Origin` is not one of the website's hosts.                               |
+| 404    | No active website has this project id.                                        |
+| 422    | A field is missing or malformed. Nothing of the batch is stored.              |
+| 429    | Over an ingest limit ([event-format.md](event-format.md)).                    |
+
+## Limits of the numbers
+
+- A page can keep no secret, so anyone can post made-up visits. The host check and the rate limits bound that; they do not prevent it.
+- A crawler that runs scripts and names an ordinary browser is counted.
+- A visitor is a browser, not a person. Clearing data, a private window or another device makes a new one, and Safari removes the ids after 7 days without a visit, so returning visitors are a minimum.
+- Visitors who block scripts or decline are not counted.
+- Location is approximate, and a VPN's is the VPN's.

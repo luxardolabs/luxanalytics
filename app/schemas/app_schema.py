@@ -1,17 +1,21 @@
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 from uuid import UUID
 
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     StringConstraints,
     field_validator,
+    model_validator,
 )
 
 from app.core.visible_text import blank, hides_characters
+from app.models.enum_model import AppKind
+from app.schemas.web_event_schema import HOST
 
 
 def _no_nul(value: str | None) -> str | None:
@@ -46,6 +50,36 @@ AppName = Annotated[
 ]
 
 
+MAX_HOSTS = 20
+
+
+def _host_list(value: object) -> object:
+    """Host names as a person types them: separated by commas or spaces, any case, each once."""
+    if isinstance(value, str):
+        value = value.replace(",", " ").split()
+    if isinstance(value, list):
+        return list(
+            dict.fromkeys(h.lower() if isinstance(h, str) else h for h in value)
+        )
+    return value
+
+
+def _host_names(hosts: list[str]) -> list[str]:
+    if not all(HOST.fullmatch(host) for host in hosts):
+        raise ValueError(
+            "must be host names such as www.example.com, with no https:// or path"
+        )
+    return hosts
+
+
+HostNames = Annotated[
+    list[str],
+    BeforeValidator(_host_list),
+    AfterValidator(_host_names),
+    Field(max_length=MAX_HOSTS),
+]
+
+
 class AppBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     organization: str | None = Field(None, max_length=255)
@@ -63,6 +97,14 @@ class AppCreate(AppBase):
     app_id: str = Field(
         ..., min_length=1, max_length=255, pattern=r"^[a-z0-9][a-z0-9_-]*$"
     )
+    kind: AppKind = AppKind.MOBILE
+    allowed_hosts: HostNames = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _a_website_has_hosts(self) -> Self:
+        if self.kind == AppKind.WEB and not self.allowed_hosts:
+            raise ValueError("a website needs at least one host name")
+        return self
 
     _blank_text_is_none = field_validator("organization", "description", mode="before")(
         _blank_is_none
@@ -75,6 +117,7 @@ class AppUpdate(BaseModel):
     description: str | None = None
     is_active: bool | None = None
     app_metadata: dict[str, Any] | None = None
+    allowed_hosts: HostNames | None = Field(None, min_length=1)
 
     _text_has_no_nul = field_validator("name", "organization", "description")(_no_nul)
     _blank_text_is_none = field_validator("organization", "description", mode="before")(
@@ -92,6 +135,7 @@ class AppEditForm(BaseModel):
     name: str | None = None
     organization: str | None = None
     description: str | None = None
+    allowed_hosts: str | None = None
     is_active: bool | None = None
 
 
@@ -105,6 +149,8 @@ class AppRow(AppBase):
     public_id: str
     project_id: str
     app_id: str
+    kind: AppKind
+    allowed_hosts: list[str]
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -123,9 +169,13 @@ class AppUrls(BaseModel):
 
 
 class AppResponse(AppRow):
-    """An app as the dashboard shows it: its columns plus the DSN the SDK is configured with."""
+    """An app as the dashboard shows it: its columns, the DSN the SDK is configured with, and for a
+    website the path its proxy sends events to."""
 
     dsn: str
+    is_website: bool
+    hosts_text: str
+    beacon_endpoint: str
     urls: AppUrls
 
 

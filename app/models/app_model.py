@@ -1,11 +1,12 @@
 from typing import Any
 
-from sqlalchemy import Boolean, String, Text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Boolean, Enum, String, Text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.soft_delete import live_unique
 from app.models.base_model import UUIDBaseModel
+from app.models.enum_model import AppKind
 
 
 class App(UUIDBaseModel):
@@ -27,6 +28,22 @@ class App(UUIDBaseModel):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     organization: Mapped[str | None] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text)
+
+    kind: Mapped[AppKind] = mapped_column(
+        Enum(
+            AppKind,
+            native_enum=False,
+            values_callable=lambda kinds: [kind.value for kind in kinds],
+            validate_strings=True,
+            length=20,
+        ),
+        default=AppKind.MOBILE,
+        nullable=False,
+    )
+    # The hosts a website's pages are served from (site_auth); empty for a mobile app.
+    allowed_hosts: Mapped[list[str]] = mapped_column(
+        ARRAY(String(253)), default=list, nullable=False
+    )
 
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, nullable=False, index=True
