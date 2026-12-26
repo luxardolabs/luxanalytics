@@ -22,7 +22,6 @@
             </div>
             <div class="pb-5">{{ button("Show", variant='secondary', size='sm', type='submit') }}</div>
         </form>
-        <div id="report-error"></div>
         <div id="retention-report" hx-get="{{ urls.report }}" hx-trigger="load" hx-swap="innerHTML" hx-sync="#retention-report:replace">
             {{ loading("Counting events...") }}
         </div>

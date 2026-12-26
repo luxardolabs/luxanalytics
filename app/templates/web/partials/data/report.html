@@ -2,6 +2,9 @@
 {% from "macros/badges.html" import badge, info_box %}
 {% from "macros/layout.html" import empty_state_compact %}
 <div class="space-y-4">
+    {% if error %}
+    {% call info_box(variant='danger') %}{{ error }}{% endcall %}
+    {% endif %}
     {% call info_box(variant='warning' if total_past else 'neutral') %}
         {% if tried %}Trying "{{ setting }}": {% endif %}{{ total_past | number_format }} events are past their retention{% if tried %} and would be deleted{% elif total_past %}; the next daily pass deletes them{% endif %}.
     {% endcall %}
@@ -22,4 +25,3 @@
     {{ empty_state_compact("No apps and no events yet") }}
     {% endif %}
 </div>
-<div id="report-error" hx-swap-oob="true"></div>

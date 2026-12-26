@@ -58,20 +58,19 @@ class DataViewService:
         """The report under the server's setting, or under the number of days being tried."""
         with create_service_span("DataViewService", "report"):
             server = settings.EVENT_RETENTION_DAYS
+            error = None
             if days is not None and days.strip():
                 try:
                     server = _DAYS.validate_python(days) or None
                 except ValidationError as e:
                     record_exception_in_span(e)
-                    return self._refused(
-                        "#report-error",
-                        "Days must be 0 (keep for ever) or a whole number from 30 to 36500",
-                    )
+                    error = "Days must be 0 (keep for ever) or a whole number from 30 to 36500"
             lines = await self._retention.report(server)
-            return templates.TemplateResponse(
+            response = templates.TemplateResponse(
                 self._request,
                 "partials/data/report.html",
                 {
+                    "error": error,
                     "tried": server != settings.EVENT_RETENTION_DAYS,
                     "setting": retention_text(server),
                     "total_past": sum(line.past_retention for line in lines),
@@ -84,7 +83,13 @@ class DataViewService:
                         for line in lines
                     ],
                 },
+                status_code=400 if error else 200,
             )
+            if error:
+                # Swapped into the report, with the server's own under it: the form's request took the
+                # place of any report still loading.
+                response.headers["HX-Error-Swap"] = "true"
+            return response
 
     async def find(self, person: str, app_id: str, page: int) -> Response:
         """What is held under the id, with the button that erases it. An id copied with a space around it

@@ -89,8 +89,10 @@ async def test_a_setting_no_server_takes_is_refused_in_the_report(
     dashboard_client: AsyncClient, days: str
 ) -> None:
     r = await dashboard_client.get("/data/report", params={"days": days})
-    assert (r.status_code, r.headers["HX-Retarget"]) == (400, "#report-error")
+    assert (r.status_code, r.headers["HX-Error-Swap"]) == (400, "true")
     assert "from 30 to 36500" in r.text
+    # with the server's own report under it: this answer replaced one that may not have come yet
+    assert "events are past their retention" in r.text
 
 
 async def test_the_stored_totals_download(
