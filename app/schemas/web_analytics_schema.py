@@ -32,6 +32,8 @@ class PageDwell(BaseModel):
 
 class WebsiteJourney(BaseModel):
     summary: VisitSummary
+    popular_pages: list[tuple[str, int]]
+    transitions: list[tuple[str, str, int]]
     entry_points: list[tuple[str, int]]
     exit_pages: list[tuple[str, int]]
     dwell_times: list[PageDwell]

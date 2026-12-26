@@ -17,6 +17,17 @@ _FILLERS = {
     "\U0001d159",
 }
 
+# What SQL trims off a label before it is counted: whitespace, the fillers, the soft hyphen and the
+# format characters from U+2000 on (those before it, such as the Arabic number signs, can draw).
+BLANK_CHARACTERS = "".join(
+    c
+    for c in map(chr, [*range(1, 0x3001), 0x3164, 0xFEFF, 0xFFA0, 0xFFFC, 0x1D159])
+    if c.isspace()
+    or c in _FILLERS
+    or c == "\u00ad"
+    or (c >= "\u2000" and unicodedata.category(c) == "Cf")
+)
+
 
 def visible(text: str) -> str:
     """The text without what renders as nothing: controls, format characters, unassigned and

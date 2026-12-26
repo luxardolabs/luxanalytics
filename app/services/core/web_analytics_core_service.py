@@ -8,7 +8,9 @@ from app.core.telemetry import create_service_span
 from app.crud.web_crud import TIMINGS, web_crud
 from app.schemas.web_analytics_schema import PageDwell, VisitSummary, WebsiteJourney
 
+# How many the Journey page lists: pages visits begin and end on, and its most viewed ones.
 JOURNEY_PAGES = 20
+POPULAR_PAGES = 10
 
 
 def _seconds(milliseconds: float) -> float:
@@ -93,6 +95,10 @@ class WebAnalyticsCoreService:
             }
             return WebsiteJourney(
                 summary=await self.summary(app_id, hours),
+                popular_pages=[
+                    (page.path, page.views) for page in pages[:POPULAR_PAGES]
+                ],
+                transitions=await web_crud.transitions(self.db, app_id, hours),
                 entry_points=visits_by["entry"],
                 exit_pages=visits_by["exit"],
                 dwell_times=[

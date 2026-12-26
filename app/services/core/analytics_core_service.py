@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.telemetry import create_service_span
 from app.crud.device_crud import device_crud
 from app.crud.event_crud import Conditions, event_crud
+from app.crud.web_crud import page_views
 from app.models.device_model import Device
 from app.models.enum_model import AppKind
 from app.models.event_model import Event
@@ -226,16 +227,13 @@ class AnalyticsCoreService:
         hours: int = 24,
         views_only: bool = False,
     ) -> list[dict[str, Any]]:
-        """Events per bucket of the window: all of them, or the screens and pages viewed."""
+        """Events per bucket of the window: all of them, or a website's page views."""
         with create_service_span(
             "AnalyticsCoreService", "get_timeline_data", app_id=app_id
         ):
             conditions = event_crud.time_conditions(hours, app_id)
-            if views_only:
-                conditions += [
-                    Event.name == "screen_viewed",
-                    Event.properties["screen"].astext != "",
-                ]
+            if views_only and app_id:
+                conditions = page_views(app_id, hours)
             bucket_key, bucket_size = _timeline_bucket(hours)
             raw = await event_crud.timeline_buckets(self.db, bucket_key, conditions)
             if not raw:
@@ -700,8 +698,17 @@ class AnalyticsCoreService:
             conditions = event_crud.time_conditions(hours, app_id)
 
             screen_conds = conditions + [Event.name == "screen_viewed"]
-            popular_screens = await event_crud.count_by_property(
-                self.db, "screen", screen_conds, limit=10
+            website = (
+                await WebAnalyticsCoreService(self.db).journey(app_id, hours)
+                if app_id and kind is AppKind.WEB
+                else None
+            )
+            popular_screens = (
+                website.popular_pages
+                if website
+                else await event_crud.count_by_property(
+                    self.db, "screen", screen_conds, limit=10
+                )
             )
 
             button_conds = conditions + [
@@ -721,8 +728,13 @@ class AnalyticsCoreService:
                 feat_conds = screen_conds + [
                     Event.properties["screen"].astext == screen_name
                 ]
-                feats = await event_crud.count_by_property(
-                    self.db, "feature", feat_conds
+                # The beacon names no features.
+                feats = (
+                    []
+                    if website
+                    else await event_crud.count_by_property(
+                        self.db, "feature", feat_conds
+                    )
                 )
                 screen_details[screen_name] = {
                     "visits": visits,
@@ -737,13 +749,12 @@ class AnalyticsCoreService:
             total = await event_crud.count(self.db, journey_conds)
 
             # Screen transition flow for Sankey diagram
-            transitions = await event_crud.get_screen_transitions(
-                self.db, hours=hours, app_id=app_id, kept_only=kind is AppKind.WEB
-            )
-            website = (
-                await WebAnalyticsCoreService(self.db).journey(app_id, hours)
-                if app_id and kind is AppKind.WEB
-                else None
+            transitions = (
+                website.transitions
+                if website
+                else await event_crud.get_screen_transitions(
+                    self.db, hours=hours, app_id=app_id
+                )
             )
             entry_points = (
                 website.entry_points
