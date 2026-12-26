@@ -311,6 +311,5 @@ async def test_a_pass_left_to_another_process_is_tried_again_within_the_hour(
             raise asyncio.CancelledError
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
-    with pytest.raises(asyncio.CancelledError):
-        await job._run_forever()
+    await asyncio.wait({job.start_retention()})
     assert slept == [job.FIRST_PASS_SECONDS, getattr(job, f"{waits}_SECONDS")]

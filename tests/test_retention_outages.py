@@ -12,6 +12,7 @@ import pytest
 from httpx import AsyncClient
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.jobs.retention_job as job
@@ -71,6 +72,13 @@ async def test_an_erase_whose_connection_is_cut_names_no_one(
         assert "secret-person" not in where
 
 
+async def _finishes_a_pass() -> bool:
+    try:
+        return await job.run_pass() is not None
+    except SQLAlchemyError, OSError:
+        return False
+
+
 @pytest.mark.parametrize("silent", ["never", "at the first query", "at the commit"])
 async def test_a_silent_step_gives_its_connection_up(
     real_commits: None, monkeypatch: pytest.MonkeyPatch, silent: str
@@ -101,12 +109,12 @@ async def test_a_silent_step_gives_its_connection_up(
                 transport.pause_reading()
 
     monkeypatch.setattr(job, "get_db_context", context)
-    done = [await job._pass_or_log()]
+    done = [await _finishes_a_pass()]
     if silent != "never":
         for transport in transports:
             transport.resume_reading()
         await asyncio.sleep(0.5)
-        done.append(await job._pass_or_log())
+        done.append(await _finishes_a_pass())
     status = async_engine.pool.status()
     async with get_db_context() as db:
         assert (await db.execute(select(func.count(Event.id)))).scalar_one() == 0

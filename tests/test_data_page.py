@@ -1,6 +1,7 @@
 """The Data page: the retention report, the stored totals and erasing one person's data."""
 
 import logging
+import re
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -82,6 +83,39 @@ async def test_the_report_tries_a_setting_without_deleting(
     tried = (await dashboard_client.get("/data/report?days=397")).text
     assert "1 events are past their retention and would be deleted" in tried
     assert await _events(db) == 2
+
+
+async def test_the_report_names_a_deleted_app_and_what_the_next_pass_deletes(
+    dashboard_client: AsyncClient, db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "EVENT_RETENTION_DAYS", 397)
+    gone = App(public_id="p" * 32, project_id="1" * 16, app_id="gone", name="Gone")
+    gone.soft_delete()
+    empty = App(public_id="q" * 32, project_id="2" * 16, app_id="empty", name="Empty")
+    db.add_all([gone, empty, _event("gone", 500)])
+    await db.flush()
+    page = (await dashboard_client.get("/data/report")).text
+    assert "1 events are past their retention; the next daily pass deletes them" in page
+    assert re.search(r">\s*Deleted\s*</span>", page)
+    assert "—" in page  # Empty holds no event, so it has no oldest
+
+
+async def test_a_device_record_without_events_is_found_and_erased(
+    dashboard_client: AsyncClient, db: AsyncSession
+) -> None:
+    db.add(Device(app_id="a", device_id="d1"))
+    await db.flush()
+    form = {"person": "d1"}
+    assert (
+        "Device record in: a"
+        in (await dashboard_client.post("/data/person", data=form)).text
+    )
+    erased = await dashboard_client.post("/data/person/erase", data=form)
+    assert "0 events and 1 device records deleted" in erased.text
+    for app_id, where in (("", "id."), ("a", "id in this app.")):
+        form["app_id"] = app_id
+        again = (await dashboard_client.post("/data/person", data=form)).text
+        assert f"Nothing is stored under this {where}" in again
 
 
 @pytest.mark.parametrize("days", ["29", "-1", "x", "99999999999999999999"])
