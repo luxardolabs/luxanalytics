@@ -295,9 +295,12 @@ def number_format(value: int | float | None) -> str:
 
 
 def friendly_name(value: str | None) -> str:
-    """Convert snake_case to Title Case: {{ 'app_launched' | friendly_name }} -> 'App Launched'"""
+    """Convert snake_case to Title Case: {{ 'app_launched' | friendly_name }} -> 'App Launched'.
+    A website's screen is its path, shown as written: /my_page is not /My Page."""
     if value is None:
         return "--"
+    if value.startswith("/"):
+        return value
     return value.replace("_", " ").title()
 
 

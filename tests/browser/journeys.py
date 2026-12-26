@@ -67,6 +67,7 @@ FRAGMENTS: dict[str, str] = {
     "/dashboard/performance/content": "the page's content",
     "/dashboard/features/content": "the page's content",
     "/dashboard/journey/content": "the page's content",
+    "/dashboard/web/content": "the page's content",
     "/dashboard/feedback/content": "the page's content",
     "/dashboard/explorer/content": "the page's content",
 }

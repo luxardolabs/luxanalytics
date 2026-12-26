@@ -102,6 +102,24 @@ The visitor's address is looked up in memory. LuxAnalytics neither stores nor lo
 | 422    | A field is missing or malformed. Nothing of the batch is stored.              |
 | 429    | Over an ingest limit ([event-format.md](event-format.md)).                    |
 
+## Reading the numbers
+
+Select the website in the dashboard's app menu. The **Web** page shows its visits, **Journey** how visitors move between its pages, and **Events** each event as it was stored.
+
+| Figure                 | Means                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Visitors               | Different visitor ids in the time range                                                                           |
+| Returning visitors     | Those with more than one visit, in the range or before it, as far back as events are kept. The others are **new** |
+| Visits, bounce rate    | Different visit ids, and the share of them with a single page view                                                |
+| Entry and exit pages   | The first and last page of each visit                                                                             |
+| Referrers, campaigns   | Visits by how they arrived: the host and the `utm_*` tags of their first page view                                |
+| Places, browsers, etc. | Visits, by their first page view                                                                                  |
+| Time on page           | The median of the time a page view was visible. A page that never reported being left is not measured             |
+| Page timing            | The 75th percentile, coloured by the bounds of [Web Vitals](https://web.dev/articles/vitals)                      |
+
+- **A browser that keeps no id** would be a new visitor on every page. Its page views count as page views and in the pages' views, and make no visitor and no visit; the page says how many there were.
+- **A visit across the start of the time range** is counted from its first page view inside the range.
+
 ## Limits of the numbers
 
 - A page can keep no secret, so anyone can post made-up visits. The host check and the rate limits bound that; they do not prevent it.

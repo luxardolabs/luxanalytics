@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.telemetry import create_service_span, record_exception_in_span
 from app.crud.app_crud import app_crud
 from app.models.app_model import App
+from app.models.enum_model import AppKind
 from app.schemas.app_schema import AppCreate, AppRow, AppStats, AppUpdate
 
 
@@ -77,6 +78,10 @@ class AppCoreService:
         ):
             app = await app_crud.get_by_app_id_including_deleted(self.db, app_id)
             return AppRow.model_validate(app) if app is not None else None
+
+    async def kind_of(self, app_id: str) -> AppKind | None:
+        with create_service_span("AppCoreService", "kind_of", app_id=app_id):
+            return await app_crud.kind_of(self.db, app_id)
 
     async def takes_events(self, app_id: str) -> bool:
         """Whether HMAC ingest takes this key's events (verify_hmac_ingest): a key with no app row

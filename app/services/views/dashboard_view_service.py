@@ -22,6 +22,7 @@ from app.core.query_params import MAX_ENCODED_APP_ID, TextFilter
 from app.core.safe_redirect import safe_redirect_target
 from app.core.telemetry import create_service_span
 from app.core.visible_text import blank
+from app.models.enum_model import AppKind
 from app.schemas.event_schema import EventInDB
 from app.services.core.analytics_core_service import AnalyticsCoreService
 from app.web.template_filters import friendly_name
@@ -70,6 +71,28 @@ CATEGORY_BAR_CLASSES = {
     "very_slow": "bg-red-500",
 }
 
+# What the Journey page calls a mobile app's screens and a website's pages.
+MOBILE_WORDS = {
+    "flow": "User Flow",
+    "transitions": "Screen Transitions",
+    "screen": "Screen",
+    "dwell": "Time Spent Per Screen",
+    "exit": "Top Exit Screen",
+    "exits": "Where Users Leave",
+    "exits_note": "Last screen viewed before app goes to background",
+    "popularity": "Screen Popularity",
+}
+WEBSITE_WORDS = {
+    "flow": "Visitor Flow",
+    "transitions": "Page Transitions",
+    "screen": "Page",
+    "dwell": "Time Spent Per Page",
+    "exit": "Top Exit Page",
+    "exits": "Where Visitors Leave",
+    "exits_note": "Last page of each visit",
+    "popularity": "Page Popularity",
+}
+
 _CHART_TOOLTIP = {
     "backgroundColor": "#282828",
     "borderColor": "#3f3f3f",
@@ -84,15 +107,17 @@ def _with_variants(insights: list[Context], variants: dict[str, str]) -> list[Co
     return [{**i, "variant": variants.get(i["type"], "brand")} for i in insights]
 
 
-def timeline_chart_config(labels: list[str], counts: list[int]) -> Context:
-    """Chart.js: events per hour, a filled brand-orange line on a time axis."""
+def timeline_chart_config(
+    labels: list[str], counts: list[int], counted: str = "Events"
+) -> Context:
+    """Chart.js: events per bucket, a filled brand-orange line on a time axis."""
     return {
         "type": "line",
         "data": {
             "labels": labels,
             "datasets": [
                 {
-                    "label": "Events",
+                    "label": counted,
                     "data": counts,
                     "borderColor": "#ffa500",
                     "backgroundColor": "rgba(255, 165, 0, 0.08)",
@@ -234,7 +259,13 @@ def sankey_chart_config(
                 "orient": "horizontal",
                 "draggable": True,
                 # {b} is the node's name; a node with an id would show the id.
-                "label": {"color": "#e2e8f0", "fontSize": 12, "formatter": "{b}"},
+                "label": {
+                    "color": "#e2e8f0",
+                    "fontSize": 12,
+                    "formatter": "{b}",
+                    "width": 200,
+                    "overflow": "truncate",
+                },
                 "lineStyle": {"color": "gradient", "curveness": 0.5, "opacity": 0.4},
                 "itemStyle": {"borderWidth": 0},
                 "data": nodes,
@@ -247,7 +278,14 @@ def sankey_chart_config(
 def _heatmap_axis(
     screens: list[str], name: str, name_gap: int, rotate: bool
 ) -> Context:
-    label: Context = {"color": "#94a3b8", "fontSize": 11, "interval": 0}
+    # A website's paths can be long: cut to the grid's margin.
+    label: Context = {
+        "color": "#94a3b8",
+        "fontSize": 11,
+        "interval": 0,
+        "width": 120,
+        "overflow": "truncate",
+    }
     if rotate:
         label["rotate"] = 45
     return {
@@ -808,7 +846,9 @@ class DashboardViewService:
                 "feedback", app_id, hours, {**data, "feedback_rows": rows}
             )
 
-    async def journey_context(self, app_id: str | None, hours: int) -> Context:
+    async def journey_context(
+        self, app_id: str | None, hours: int, kind: AppKind | None = None
+    ) -> Context:
         """Journeys need one app: a cross-app Sankey flow is meaningless."""
         with create_service_span(
             "DashboardViewService", "journey_context", app_id=app_id
@@ -816,7 +856,7 @@ class DashboardViewService:
             if not app_id:
                 return self._page("journey", app_id, hours, {"requires_app": True})
             data = await self._core.get_user_journey_analytics(
-                app_id=app_id, hours=hours
+                app_id=app_id, hours=hours, kind=kind
             )
             # The heatmap grows a row per screen; its height is layout data the view decides.
             heatmap = data["transition_heatmap"]
@@ -848,6 +888,7 @@ class DashboardViewService:
                 {
                     **data,
                     "requires_app": False,
+                    "words": WEBSITE_WORDS if kind is AppKind.WEB else MOBILE_WORDS,
                     "heatmap_height": heatmap_height,
                     # charts.js builds the cell tooltip as HTML from these, and a screen name is
                     # whatever any DSN holder sent: the text of each, escaped. The axes keep the

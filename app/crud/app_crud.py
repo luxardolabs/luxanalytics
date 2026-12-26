@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
+from app.models.enum_model import AppKind
 from app.models.event_model import Event
 
 
@@ -34,6 +35,18 @@ class AppCRUD:
         result = await db.execute(
             select(App)
             .where(App.app_id == app_id)
+            .execution_options(**{INCLUDE_DELETED: True})
+        )
+        return result.scalar_one_or_none()
+
+    async def kind_of(self, db: AsyncSession, app_id: str) -> AppKind | None:
+        """What the app is, deleted or not (its events are still shown), a live row first; None when
+        no app holds the id."""
+        result = await db.execute(
+            select(App.kind)
+            .where(App.app_id == app_id)
+            .order_by(App.deleted_at.desc().nulls_first())
+            .limit(1)
             .execution_options(**{INCLUDE_DELETED: True})
         )
         return result.scalar_one_or_none()

@@ -66,6 +66,17 @@ def _has_value(expr: ColumnElement[str]) -> ColumnElement[bool]:
     return and_(expr.isnot(None), expr != "")
 
 
+def property_number(key: str) -> ColumnElement[float]:
+    """A property as a number when it is one (`150`, `12.5`), else NULL, which the aggregates
+    skip. A metadata value is whatever the SDK sent, so a plain CAST would fail the whole page on
+    one "abc", or on a fraction too long for a double. A Swift Double prints up to 17 digits."""
+    raw = Event.properties[key].astext
+    return case(
+        (raw.regexp_match(r"^[0-9]{1,12}(\.[0-9]{1,30})?$"), cast(raw, Float)),
+        else_=null(),
+    )
+
+
 def _has_device() -> ColumnElement[bool]:
     """An event that names a device: ingest treats a missing or empty device id as none."""
     return and_(Event.device_id.isnot(None), Event.device_id != "")
@@ -334,17 +345,6 @@ class EventCRUD:
     # ── Performance ───────────────────────────────────────────────────────
 
     @staticmethod
-    def _number(key: str) -> ColumnElement[float]:
-        """A property as a number when it is one (`150`, `12.5`), else NULL, which the aggregates
-        skip. A metadata value is whatever the SDK sent, so a plain CAST would fail the whole page on
-        one "abc", or on a fraction too long for a double. A Swift Double prints up to 17 digits."""
-        raw = Event.properties[key].astext
-        return case(
-            (raw.regexp_match(r"^[0-9]{1,12}(\.[0-9]{1,30})?$"), cast(raw, Float)),
-            else_=null(),
-        )
-
-    @staticmethod
     def _operation() -> ColumnElement[str]:
         """The operation a measurement names; one that names none, or an empty one, is "unknown"."""
         return func.coalesce(
@@ -353,7 +353,7 @@ class EventCRUD:
 
     @classmethod
     def _duration_ms(cls) -> ColumnElement[float]:
-        return cls._number("duration_ms")
+        return property_number("duration_ms")
 
     async def performance_by_operation(
         self, db: AsyncSession, conditions: Conditions
@@ -444,7 +444,7 @@ class EventCRUD:
     ) -> Row[int, float | None, int]:
         """(entries with a contact email, average length in characters, premium entries). The
         length is the one the event states, else its content's."""
-        stated = self._number("feedback_length")
+        stated = property_number("feedback_length")
         query = select(
             func.count().filter(_has_value(Event.properties["contact_email"].astext)),
             func.avg(

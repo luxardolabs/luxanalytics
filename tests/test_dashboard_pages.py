@@ -32,6 +32,8 @@ PAGES = [
     "/dashboard/journey/content",
     "/dashboard/journey?app_id=test_app",
     "/dashboard/journey/content?app_id=test_app",
+    "/dashboard/web",
+    "/dashboard/web/content",
     "/dashboard/feedback",
     "/dashboard/feedback/content",
     "/dashboard/explorer",

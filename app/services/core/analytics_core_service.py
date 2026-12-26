@@ -14,8 +14,10 @@ from app.core.telemetry import create_service_span
 from app.crud.device_crud import device_crud
 from app.crud.event_crud import Conditions, event_crud
 from app.models.device_model import Device
+from app.models.enum_model import AppKind
 from app.models.event_model import Event
 from app.schemas.event_schema import EventInDB
+from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 
 # The user profile panel lists the newest of each; its headings show the full totals.
 PROFILE_SESSIONS_SHOWN = 50
@@ -218,12 +220,16 @@ class AnalyticsCoreService:
     # ── Timeline ──────────────────────────────────────────────────────────
 
     async def get_timeline_data(
-        self, app_id: str | None = None, hours: int = 24
+        self,
+        app_id: str | None = None,
+        hours: int = 24,
+        event_name: str | None = None,
     ) -> list[dict[str, Any]]:
+        """Events per bucket of the window, of one name or of all."""
         with create_service_span(
             "AnalyticsCoreService", "get_timeline_data", app_id=app_id
         ):
-            conditions = event_crud.time_conditions(hours, app_id)
+            conditions = event_crud.time_conditions(hours, app_id, event_name)
             bucket_key, bucket_size = _timeline_bucket(hours)
             raw = await event_crud.timeline_buckets(self.db, bucket_key, conditions)
             if not raw:
@@ -675,8 +681,13 @@ class AnalyticsCoreService:
     # ── User Journey ──────────────────────────────────────────────────────
 
     async def get_user_journey_analytics(
-        self, app_id: str | None = None, hours: int = 24
+        self,
+        app_id: str | None = None,
+        hours: int = 24,
+        kind: AppKind | None = None,
     ) -> dict[str, Any]:
+        """A website's journey takes where visits begin and end, and the time pages were looked at,
+        from the beacon's own reports (WebAnalyticsCoreService)."""
         with create_service_span(
             "AnalyticsCoreService", "get_user_journey_analytics", app_id=app_id
         ):
@@ -723,8 +734,17 @@ class AnalyticsCoreService:
             transitions = await event_crud.get_screen_transitions(
                 self.db, hours=hours, app_id=app_id
             )
-            entry_points = await event_crud.get_screen_entry_points(
-                self.db, hours=hours, app_id=app_id
+            website = (
+                await WebAnalyticsCoreService(self.db).journey(app_id, hours)
+                if app_id and kind is AppKind.WEB
+                else None
+            )
+            entry_points = (
+                website.entry_points
+                if website
+                else await event_crud.get_screen_entry_points(
+                    self.db, hours=hours, app_id=app_id
+                )
             )
 
             # Build Sankey — assign each screen a fixed column, forward links for Sankey,
@@ -798,26 +818,30 @@ class AnalyticsCoreService:
             }
 
             # Dwell times, exit screens, session metrics
-            dwell_times = await event_crud.get_screen_dwell_times(
-                self.db, hours=hours, app_id=app_id
-            )
-            exit_screens = await event_crud.get_exit_screens(
-                self.db, hours=hours, app_id=app_id
-            )
-            session_metrics = await event_crud.get_session_metrics(
-                self.db, hours=hours, app_id=app_id
-            )
-
-            dwell_list = [
-                {
-                    "screen": r.screen,
-                    "visits": r.visit_count,
-                    "avg_seconds": float(r.avg_seconds or 0),
-                    "median_seconds": float(r.median_seconds or 0),
-                    "max_seconds": int(r.max_seconds or 0),
-                }
-                for r in dwell_times
-            ]
+            if website:
+                dwell_list = website.dwell_times
+                exit_screens = website.exit_pages
+                session_metrics = None
+            else:
+                dwell_times = await event_crud.get_screen_dwell_times(
+                    self.db, hours=hours, app_id=app_id
+                )
+                exit_screens = await event_crud.get_exit_screens(
+                    self.db, hours=hours, app_id=app_id
+                )
+                session_metrics = await event_crud.get_session_metrics(
+                    self.db, hours=hours, app_id=app_id
+                )
+                dwell_list = [
+                    {
+                        "screen": r.screen,
+                        "visits": r.visit_count,
+                        "avg_seconds": float(r.avg_seconds or 0),
+                        "median_seconds": float(r.median_seconds or 0),
+                        "max_seconds": int(r.max_seconds or 0),
+                    }
+                    for r in dwell_times
+                ]
 
             return {
                 "popular_screens": popular_screens,
@@ -832,6 +856,7 @@ class AnalyticsCoreService:
                 "dwell_times": dwell_list,
                 "exit_screens": exit_screens,
                 "session_metrics": session_metrics,
+                "visit_metrics": website.summary if website else None,
             }
 
     # ── Feedback ──────────────────────────────────────────────────────────

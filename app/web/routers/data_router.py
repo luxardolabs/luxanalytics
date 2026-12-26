@@ -11,12 +11,18 @@ from app.core.auth import require_auth
 from app.core.query_params import AppIdForm, PageForm, PersonIdForm, TextFilter
 from app.db.database import get_db
 from app.services.views.data_view_service import DataViewService
+from app.web.app_kind import cookie_app_kind
 from app.web.templates import templates
 
 router = APIRouter(dependencies=[Depends(require_auth)])
 
 
-@router.get("/", response_class=HTMLResponse, name="data.page")
+@router.get(
+    "/",
+    response_class=HTMLResponse,
+    name="data.page",
+    dependencies=[Depends(cookie_app_kind)],
+)
 async def data_page(
     request: Request, db: AsyncSession = Depends(get_db, scope="function")
 ) -> Response:

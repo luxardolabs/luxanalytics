@@ -1,0 +1,90 @@
+{% from "macros/cards.html" import stat_card, stat_card_compact, stat_grid %}
+{% from "macros/layout.html" import empty_state, grid %}
+{% from "macros/analytics.html" import analytics_card, value_breakdown %}
+{% from "macros/tables.html" import td, data_table %}
+{% from "macros/badges.html" import info_box %}
+
+{% if requires_website %}
+{% call info_box("Website Selection Required", icon_name="globe-alt", variant="info") %}
+    Select a website in the app menu to see its visits. A website is an app of type Website (Manage Apps, New App).
+{% endcall %}
+{% elif not summary.views %}
+{{ empty_state("No Visits", description="No page views in the selected time range", icon_name="globe-alt") }}
+{% else %}
+
+{# ── Summary ── #}
+{% call stat_grid(columns=3, class="mb-4") %}
+    {{ stat_card("Visitors", summary.visitors | number_format, icon_name="users", color="brand") }}
+    {{ stat_card("Visits", summary.visits | number_format, icon_name="globe-alt", color="blue") }}
+    {{ stat_card("Page Views", summary.views | number_format, icon_name="eye", color="green") }}
+{% endcall %}
+{% call stat_grid(columns=5, class="mb-6") %}
+    {{ stat_card_compact("New Visitors", new_visitors | number_format, subtitle="One visit so far") }}
+    {{ stat_card_compact("Returning Visitors", summary.returning | number_format, subtitle="More than one visit") }}
+    {{ stat_card_compact("Bounce Rate", (bounce_rate ~ "%") if bounce_rate is not none else "—", subtitle="Visits of one page view") }}
+    {{ stat_card_compact("Pages per Visit", summary.views_per_visit) }}
+    {{ stat_card_compact("Time on Page", (summary.median_seconds ~ "s") if summary.median_seconds is not none else "—", subtitle="Median, while visible") }}
+{% endcall %}
+{% if summary.unkept_views %}
+<p class="text-xs text-fg-subtle mb-6">{{ summary.unkept_views | number_format }} page views came from browsers that keep no visitor id. They count as page views only: not as visitors or visits.</p>
+{% endif %}
+
+{# ── Page views over time ── #}
+<div class="mb-6">
+{% call analytics_card("Page Views") %}
+    <div class="h-[300px] relative">
+        <canvas id="web-timeline-chart" role="img" aria-label="Page views over time"
+                data-chart-config='{{ timeline_chart_config | tojson_safe }}'></canvas>
+    </div>
+{% endcall %}
+</div>
+
+{# ── Pages ── #}
+<div class="mb-6">
+{% call analytics_card("Pages") %}
+    {% call data_table(["Page", {"label": "Views", "class": "text-right"}, {"label": "Visitors", "class": "text-right"}, {"label": "Median time", "class": "text-right"}]) %}
+        {% for page in pages %}
+        <tr class="hover:bg-surface-10/50 transition-colors">
+            {% call td() %}<span class="block max-w-xl truncate text-fg font-medium" title="{{ page.path }}">{{ page.path }}</span>{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ page.views | number_format }}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ page.visitors | number_format }}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ (page.median_seconds ~ "s") if page.median_seconds is not none else "—" }}{% endcall %}
+        </tr>
+        {% endfor %}
+    {% endcall %}
+{% endcall %}
+</div>
+
+{# ── Visits by where they came from, and with what ── #}
+{% call grid(columns=3, class="mb-6") %}
+    {% for breakdown in breakdowns %}
+    {% call analytics_card(breakdown.title) %}
+        {{ value_breakdown(breakdown.rows) }}
+        {% if breakdown.credit %}
+        <p class="text-xs text-fg-subtle mt-3"><a href="https://db-ip.com" target="_blank" rel="noopener noreferrer" class="underline hover:text-fg">IP Geolocation by DB-IP</a></p>
+        {% endif %}
+    {% endcall %}
+    {% endfor %}
+{% endcall %}
+
+{# ── Page timing ── #}
+{% call analytics_card("Page Timing") %}
+    {% if timings %}
+    <p class="text-xs text-fg-subtle mb-3">75th percentile: three loads in four were at least this fast. Green is good, amber needs improvement, red is poor.</p>
+    {% call data_table(["Page", {"label": "Loads", "class": "text-right"}] + timing_headings) %}
+        {% for row in timings %}
+        <tr class="hover:bg-surface-10/50 transition-colors">
+            {% call td() %}<span class="block max-w-xl truncate text-fg font-medium" title="{{ row.path or 'All pages' }}">{{ row.path or "All pages" }}</span>{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ row.loads | number_format }}{% endcall %}
+            {% for cell in row.cells %}
+            {% call td(class="tabular-nums") %}<span class="{{ cell.class }}"{% if cell.rating %} title="{{ cell.rating }}"{% endif %}>{{ cell.text }}</span>{% endcall %}
+            {% endfor %}
+        </tr>
+        {% endfor %}
+    {% endcall %}
+    {% else %}
+    <p class="text-sm text-fg-subtle">No browser has reported a page load yet</p>
+    {% endif %}
+{% endcall %}
+
+{% endif %}

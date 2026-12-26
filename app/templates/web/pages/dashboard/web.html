@@ -1,0 +1,17 @@
+{% set page_width = 'full' %}
+{% extends "layouts/base.html" %}
+
+{% from "macros/layout.html" import page_header %}
+{% from "macros/analytics.html" import time_pills %}
+
+{% block title %}Web — LuxAnalytics{% endblock %}
+
+{% block content %}
+{% call page_header(title="Web", description=app_id) %}
+    {{ time_pills(hours, '#page-content', content_url, pill_filters, page_url=page_url) }}
+{% endcall %}
+
+<div id="page-content">
+    {% include "partials/dashboard/web_content.html" %}
+</div>
+{% endblock %}

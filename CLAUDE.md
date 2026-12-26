@@ -96,6 +96,7 @@ app/
 │   ├── system_router.py     # /, /set-app-context, /metrics
 │   └── auth_router.py       # Login/logout
 ├── web/
+│   ├── app_kind.py          # The page's app's kind (mobile, web), for the nav and the website pages
 │   ├── templates.py         # Shared Jinja2 templates instance (globals: version, static_version)
 │   └── template_filters.py  # Custom Jinja2 filters (from LuxWX)
 ├── core/
@@ -133,6 +134,7 @@ app/
 │   └── app_schema.py        # App Pydantic schemas
 ├── crud/
 │   ├── event_crud.py        # ALL event queries (raw SQL for analytics)
+│   ├── web_crud.py          # A website's visitors, visits, pages and page timing
 │   ├── device_crud.py       # Device queries with time filtering
 │   ├── app_crud.py          # App CRUD
 │   ├── retention_crud.py    # What is past its retention, a day's totals, the deletes
@@ -141,15 +143,17 @@ app/
 ├── services/
 │   ├── core/                          # Business logic, transport-agnostic (*_core_service.py)
 │   │   ├── analytics_core_service.py  # AnalyticsCoreService
+│   │   ├── web_analytics_core_service.py  # WebAnalyticsCoreService: the Web page's figures, a website's Journey
 │   │   ├── event_core_service.py      # EventCoreService: ingest splits metadata → promoted cols + properties
 │   │   └── app_core_service.py        # AppCoreService: app management
 │   └── views/                         # The web seam: shapes template context (*_view_service.py)
+│       ├── web_view_service.py        # WebViewService: the Web page
 │       └── dashboard_view_service.py  # DashboardViewService
 ├── templates/web/             # The fleet-canonical web template root (Jinja loader dir)
 │   ├── layouts/base.html    # Unified layout (Tailwind, HTMX, Alpine, Chart.js, ECharts)
 │   ├── partials/layout/nav.html  # Top nav with HTMX app dropdown
 │   ├── macros/              # The branded macro library — catalogued in partials/settings/components/index.html
-│   ├── pages/dashboard/     # Full page templates (9 pages)
+│   ├── pages/dashboard/     # Full page templates (10 pages)
 │   └── partials/dashboard/  # HTMX content partials + slider panels
 ├── static/
 │   ├── css/input.css        # Tailwind source; app.css is compiled by the image's css stage (gitignored)
@@ -283,6 +287,7 @@ make prod-release
 - **Event ingest** splits incoming metadata into per-event device columns (`device_id`, `device_model`, `os_version`, `app_version`, `platform`, `device_type`, `build_number`, `screen_resolution`, `locale`, `timezone`, `is_testflight`) + `properties` JSONB, and upserts the device table (each app install's latest values, keyed on `(app_id, device_id)`: the SDK's device id is shared by every app of one vendor on a phone, migration 010). There is no raw-metadata copy: `event_metadata` was dropped in migration 009
 - **Raw SQL queries** in `event_crud.py` use `CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id` pattern to handle NULL app_id filtering in PostgreSQL
 - **Journey page** requires app selection — cross-app Sankey flows are meaningless
+- **Web page** requires a website. A page route that renders the nav depends on `selected_app_kind` (or `cookie_app_kind`), or its nav shows every page; what the figures mean is in `docs/web-analytics.md`
 - **Device queries** filter on `Device.last_seen` for time range
 - **LoggingMiddleware** has early return for non-API routes to prevent body stream consumption on Python 3.14
 - **Body limits**: nginx holds every body to 10 MB (`RequestSizeLimitMiddleware` is disabled); `FormBodyLimitMiddleware` refuses a web route's body past 64 KB before it is parsed, which is before the sign-in check; ingest refuses a request over 50,000 metadata entries (413) before validating it

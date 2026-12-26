@@ -70,7 +70,7 @@ Usage:
 <div class="space-y-2.5">
     {% for name, count in items[:max_items] %}
     <div class="flex items-center justify-between text-sm">
-        <span class="text-slate-300 truncate mr-3">{{ name }}</span>
+        <span class="text-slate-300 truncate mr-3" title="{{ name }}">{{ name }}</span>
         <div class="flex items-center gap-2 shrink-0">
             {% if show_bar and total > 0 %}
             <div class="w-20 h-1.5 bg-surface-10/50 rounded-full overflow-hidden">

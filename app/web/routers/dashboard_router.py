@@ -8,13 +8,16 @@ from app.core.auth import require_auth
 from app.core.query_params import Hours, Page, PathText, TextFilter
 from app.core.route_convertors import KEY_NAME_PARAM, SESSION_ID_PARAM, USER_ID_PARAM
 from app.db.database import get_db
+from app.models.enum_model import AppKind
 from app.services.views.dashboard_view_service import (
     DashboardViewService,
     selected_app_id,
 )
+from app.services.views.web_view_service import WebViewService
+from app.web.app_kind import selected_app_kind
 from app.web.templates import templates
 
-router = APIRouter(dependencies=[Depends(require_auth)])
+router = APIRouter(dependencies=[Depends(require_auth), Depends(selected_app_kind)])
 
 
 @router.get(
@@ -260,9 +263,12 @@ async def journey_page(
     request: Request,
     db: AsyncSession = Depends(get_db, scope="function"),
     app_id: str | None = Depends(selected_app_id),
+    kind: AppKind | None = Depends(selected_app_kind),
     hours: Hours = 24,
 ) -> Response:
-    context = await DashboardViewService(db, request).journey_context(app_id, hours)
+    context = await DashboardViewService(db, request).journey_context(
+        app_id, hours, kind
+    )
     return templates.TemplateResponse(request, "pages/dashboard/journey.html", context)
 
 
@@ -273,11 +279,41 @@ async def journey_content(
     request: Request,
     db: AsyncSession = Depends(get_db, scope="function"),
     app_id: str | None = Depends(selected_app_id),
+    kind: AppKind | None = Depends(selected_app_kind),
     hours: Hours = 24,
 ) -> Response:
-    context = await DashboardViewService(db, request).journey_context(app_id, hours)
+    context = await DashboardViewService(db, request).journey_context(
+        app_id, hours, kind
+    )
     return templates.TemplateResponse(
         request, "partials/dashboard/journey_content.html", context
+    )
+
+
+@router.get("/web", response_class=HTMLResponse, name="dashboard.web.page")
+async def web_page(
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    app_id: str | None = Depends(selected_app_id),
+    kind: AppKind | None = Depends(selected_app_kind),
+    hours: Hours = 24,
+) -> Response:
+    """A website's visits."""
+    context = await WebViewService(db, request).web_context(app_id, kind, hours)
+    return templates.TemplateResponse(request, "pages/dashboard/web.html", context)
+
+
+@router.get("/web/content", response_class=HTMLResponse, name="dashboard.web.content")
+async def web_content(
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    app_id: str | None = Depends(selected_app_id),
+    kind: AppKind | None = Depends(selected_app_kind),
+    hours: Hours = 24,
+) -> Response:
+    context = await WebViewService(db, request).web_context(app_id, kind, hours)
+    return templates.TemplateResponse(
+        request, "partials/dashboard/web_content.html", context
     )
 
 

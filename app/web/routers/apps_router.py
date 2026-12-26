@@ -19,6 +19,7 @@ from app.services.views.apps_view_service import (
     new_panel_context,
     page_context,
 )
+from app.web.app_kind import cookie_app_kind
 from app.web.templates import templates
 
 router = APIRouter(dependencies=[Depends(require_auth)])
@@ -27,7 +28,12 @@ router = APIRouter(dependencies=[Depends(require_auth)])
 # ── Full Pages ────────────────────────────────────────────────────────────────
 
 
-@router.get("/", response_class=HTMLResponse, name="apps.page")
+@router.get(
+    "/",
+    response_class=HTMLResponse,
+    name="apps.page",
+    dependencies=[Depends(cookie_app_kind)],
+)
 async def apps_page(request: Request) -> Response:
     """Full apps management page."""
     return templates.TemplateResponse(
