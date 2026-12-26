@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.390.0",
+  "guard_version": "0.391.0",
   "repo": "/repo",
   "targets": [
     {
@@ -2507,15 +2507,15 @@
         },
         {
           "rule": "fw.api_contract_envelope",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.379.0",
-          "violations": 5,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Answer every JSON route with the envelope: `luxarch --emit api-envelope > app/schemas/envelope_schema.py`, then `response_model=DataResponse[<Schema>]` (a page: `DataResponse[PaginatedResponse[<Item>]]`), the handler returning `DataResponse(data=...)`, never a response object (a status or header goes on the route or an injected `response: Response`). A subclass of the envelope adds nothing that changes its serialisation. Wrapping changes the body every consumer decodes, so for a version consumers already read, ship it as the next version (app/api/v<N+1>/) and retire the old one when they have moved. An OAuth 2.0 token endpoint and OpenID Connect UserInfo answer the protocol's own body instead: `luxarch --emit oauth2-token > app/schemas/oauth2_schema.py`, then `response_model=TokenResponse` / `response_model=UserInfoResponse` from it (--playbook api-contract, \"Protocol endpoints\").",
+          "fix": "",
           "example": ""
         },
         {
@@ -2528,7 +2528,7 @@
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Shape every error with the emitted handler: `luxarch --emit exception-handler` (v7 or later, `--update <its path>` renews it), then in the module that builds the app, `app = FastAPI(..., responses=ERROR_RESPONSES)` (`ERROR_RESPONSES` from the api-envelope asset) and `install_error_handlers(app)` right after it. Remove every other exception handler (`add_exception_handler`, `@app.exception_handler`, `exception_handlers=`, a write to an app's `exception_handlers`) and every JSON answer a middleware builds: a domain error is raised as `HTTPException(status_code=..., detail=\"<message>\")` at the router, and the handler answers it, slowapi's 429 and a request's 422 with the one error model. An app that also serves web pages moves its own web answers (a branded 403/404 page, the sign-in redirect on a 401, an HTMX rate-limit toast) into the handler's `EDIT THIS` region `web_error(request, exc, status)` (v8 or later), which answers every HTTP error and 429 off the `/api` paths. An app that counts its errors does it in the region `on_error(request, exc, status, route)` (v12 or later), which the handler calls for every answer it builds, the `/api` ones included.",
+          "fix": "Shape every error with the emitted handler: `luxarch --emit exception-handler` (v7 or later, `--update <its path>` renews it), then in the module that builds the app, `app = FastAPI(..., responses=ERROR_RESPONSES)` (`ERROR_RESPONSES` from the api-envelope asset) and `install_error_handlers(app)` right after it. Remove every other exception handler (`add_exception_handler`, `@app.exception_handler`, `exception_handlers=`, a write to an app's `exception_handlers`) and every JSON answer a middleware builds: a domain error is raised as `HTTPException(status_code=..., detail=\"<message>\")` at the router, and the handler answers it, slowapi's 429 and a request's 422 with the one error model. An app that also serves web pages moves its own web answers (a branded 403/404 page, the sign-in redirect on a 401, an HTMX rate-limit toast) into the handler's `EDIT THIS` region `web_error(request, exc, status)` (v8 or later), which answers every HTTP error and 429 off the `/api` paths. An app that counts its errors does it in the region `on_error(request, exc, status, route)` (v12 or later), which the handler calls for every answer it builds, the `/api` ones included. A version consumers already read, served beside a later one, keeps the errors it released: name it in the region `FROZEN_API_VERSIONS` and give its shape in `frozen_error` (v14 or later).",
           "example": ""
         },
         {
@@ -2754,8 +2754,8 @@
         }
       ],
       "summary": {
-        "PASS": 172,
-        "FAIL": 2,
+        "PASS": 173,
+        "FAIL": 1,
         "XFAIL": 0,
         "XPASS": 0,
         "INERT": 37
@@ -3729,15 +3729,15 @@
       },
       {
         "rule": "repo.test_block_wired",
-        "status": "FAIL",
+        "status": "PASS",
         "since": "0.271.0",
-        "violations": 1,
+        "violations": 0,
         "crashed": false,
         "deferred": false,
         "inert": false,
         "inert_reason": "",
         "unjudged": [],
-        "fix": "Paste `luxarch --emit test-block` below the build core (`luxarch --emit build-core`; and below the image block when the repo has one) and delete the hand-written `test` (keep `test-db-up`/`test-db-down` only if another target, such as db-verify, calls them); set TEST_SERVICES (the backing services) and TEST_ENV (their URLs) above it, and never commit PYTEST_ARGS. Each test service: a healthcheck that is only the probe (Postgres: `pg_isready -h 127.0.0.1 -U <user> -d <db>`); no `container_name`, fixed host port, `network_mode`, bind-mounted or named volume, or named or shared network. A TEST_ENV value holding a quote, `$`, backslash or backtick goes in an `--env-file` git tracks (`test-suite.env`). LUXLINT is luxlint 0.67.0 or later in every value it can take. A `$(if \u2026)` fallback branch of the luxlint pin is pinned as `luxlint:$(LUXLINT_VERSION)`, never `luxlint:local`: the fleet never runs `:local`, and an offline run uses the one declared offline profile. See --doc FLEET-MAKEFILE-STANDARD \u00a71.",
+        "fix": "",
         "example": ""
       },
       {
@@ -3950,20 +3950,20 @@
       }
     ],
     "summary": {
-      "PASS": 84,
-      "FAIL": 1,
+      "PASS": 85,
+      "FAIL": 0,
       "XFAIL": 0,
       "XPASS": 0,
       "INERT": 6
     }
   },
   "summary": {
-    "PASS": 256,
-    "FAIL": 3,
+    "PASS": 258,
+    "FAIL": 1,
     "XFAIL": 0,
     "XPASS": 0,
     "INERT": 43
   },
-  "commit": "3bfc7e29e0333a576aa40ef6fc29e19131867fc2",
-  "generated_at": "2026-12-24T04:15:07Z"
+  "commit": "7645b526e03263a253fdc3c106ce9673484049bb",
+  "generated_at": "2026-12-26T05:15:43Z"
 }
