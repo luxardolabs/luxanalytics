@@ -224,13 +224,18 @@ class AnalyticsCoreService:
         self,
         app_id: str | None = None,
         hours: int = 24,
-        event_name: str | None = None,
+        views_only: bool = False,
     ) -> list[dict[str, Any]]:
-        """Events per bucket of the window, of one name or of all."""
+        """Events per bucket of the window: all of them, or the screens and pages viewed."""
         with create_service_span(
             "AnalyticsCoreService", "get_timeline_data", app_id=app_id
         ):
-            conditions = event_crud.time_conditions(hours, app_id, event_name)
+            conditions = event_crud.time_conditions(hours, app_id)
+            if views_only:
+                conditions += [
+                    Event.name == "screen_viewed",
+                    Event.properties["screen"].astext != "",
+                ]
             bucket_key, bucket_size = _timeline_bucket(hours)
             raw = await event_crud.timeline_buckets(self.db, bucket_key, conditions)
             if not raw:
@@ -733,7 +738,7 @@ class AnalyticsCoreService:
 
             # Screen transition flow for Sankey diagram
             transitions = await event_crud.get_screen_transitions(
-                self.db, hours=hours, app_id=app_id
+                self.db, hours=hours, app_id=app_id, kept_only=kind is AppKind.WEB
             )
             website = (
                 await WebAnalyticsCoreService(self.db).journey(app_id, hours)

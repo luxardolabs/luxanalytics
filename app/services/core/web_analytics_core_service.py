@@ -85,21 +85,25 @@ class WebAnalyticsCoreService:
         with create_service_span("WebAnalyticsCoreService", "journey", app_id=app_id):
             visits_by = await web_crud.visits_by(self.db, app_id, hours, JOURNEY_PAGES)
             pages = await web_crud.pages(self.db, app_id, hours)
-            times = await web_crud.time_on_page(
-                self.db, app_id, hours, [page.path for page in pages]
-            )
+            times = {
+                row.path: row
+                for row in await web_crud.time_on_page(
+                    self.db, app_id, hours, [page.path for page in pages]
+                )
+            }
             return WebsiteJourney(
                 summary=await self.summary(app_id, hours),
                 entry_points=visits_by["entry"],
                 exit_pages=visits_by["exit"],
                 dwell_times=[
                     PageDwell(
-                        screen=row.path,
-                        visits=row.views,
-                        avg_seconds=_seconds(row.average),
-                        median_seconds=_seconds(row.median),
-                        max_seconds=round(row.longest / 1000),
+                        screen=page.path,
+                        visits=page.views,
+                        avg_seconds=_seconds(times[page.path].average),
+                        median_seconds=_seconds(times[page.path].median),
+                        max_seconds=round(times[page.path].longest / 1000),
                     )
-                    for row in sorted(times, key=lambda r: (-r.views, r.path or ""))
+                    for page in pages
+                    if page.path in times
                 ],
             )

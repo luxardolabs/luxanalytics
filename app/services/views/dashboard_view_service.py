@@ -246,9 +246,11 @@ def top_screens_chart_config(labels: list[str], totals: list[int]) -> Context:
 
 
 def sankey_chart_config(
-    nodes: list[dict[str, str]], links: list[dict[str, str | int]]
+    nodes: list[dict[str, str]],
+    links: list[dict[str, str | int]],
+    cut_names: bool = False,
 ) -> Context:
-    """ECharts: the user flow between screens."""
+    """ECharts: the user flow between screens. `cut_names`: a website's paths can be long."""
     return {
         "backgroundColor": "transparent",
         "tooltip": {"trigger": "item", "triggerOn": "mousemove"},
@@ -265,8 +267,7 @@ def sankey_chart_config(
                     "color": "#e2e8f0",
                     "fontSize": 12,
                     "formatter": "{b}",
-                    "width": 200,
-                    "overflow": "truncate",
+                    **({"width": 200, "overflow": "truncate"} if cut_names else {}),
                 },
                 "lineStyle": {"color": "gradient", "curveness": 0.5, "opacity": 0.4},
                 "itemStyle": {"borderWidth": 0},
@@ -278,16 +279,11 @@ def sankey_chart_config(
 
 
 def _heatmap_axis(
-    screens: list[str], name: str, name_gap: int, rotate: bool
+    screens: list[str], name: str, name_gap: int, *, rotate: bool, cut_names: bool
 ) -> Context:
-    # A website's paths can be long: cut to the grid's margin.
-    label: Context = {
-        "color": "#94a3b8",
-        "fontSize": 11,
-        "interval": 0,
-        "width": 120,
-        "overflow": "truncate",
-    }
+    label: Context = {"color": "#94a3b8", "fontSize": 11, "interval": 0}
+    if cut_names:
+        label |= {"width": 120, "overflow": "truncate"}
     if rotate:
         label["rotate"] = 45
     return {
@@ -305,15 +301,18 @@ def _heatmap_axis(
 
 
 def transition_heatmap_config(
-    screens: list[str], cells: list[list[int]], max_count: int
+    screens: list[str],
+    cells: list[list[int]],
+    max_count: int,
+    cut_names: bool = False,
 ) -> Context:
     """ECharts: screen-to-screen transition counts, from-screen rows by to-screen columns."""
     return {
         "backgroundColor": "transparent",
         "tooltip": {"position": "top"},
         "grid": {"top": 10, "bottom": 80, "left": 140, "right": 20},
-        "xAxis": _heatmap_axis(screens, "To", 65, rotate=True),
-        "yAxis": _heatmap_axis(screens, "From", 125, rotate=False),
+        "xAxis": _heatmap_axis(screens, "To", 65, rotate=True, cut_names=cut_names),
+        "yAxis": _heatmap_axis(screens, "From", 125, rotate=False, cut_names=cut_names),
         "visualMap": {
             "min": 0,
             "max": max_count,
@@ -910,9 +909,12 @@ class DashboardViewService:
                         heatmap["screens"],
                         heatmap["data"],
                         max((d[2] for d in heatmap["data"]), default=1),
+                        cut_names=kind is AppKind.WEB,
                     ),
                     "sankey_chart_config": sankey_chart_config(
-                        data["sankey_data"]["nodes"], data["sankey_data"]["links"]
+                        data["sankey_data"]["nodes"],
+                        data["sankey_data"]["links"],
+                        cut_names=kind is AppKind.WEB,
                     )
                     if data.get("sankey_data")
                     else None,

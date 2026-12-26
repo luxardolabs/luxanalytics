@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.selectable import ScalarSelect, Subquery
 
+from app.core.constants import VISITOR_NOT_KEPT
 from app.crud._event_predicates import Conditions, property_number, time_conditions
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
@@ -664,8 +665,10 @@ class EventCRUD:
         hours: int = 720,
         app_id: str | None = None,
         limit: int = 50,
+        kept_only: bool = False,
     ) -> list[tuple[str, str, int]]:
-        """Consecutive screen-to-screen transitions within sessions using LAG window function."""
+        """Consecutive screen-to-screen transitions within sessions using LAG window function.
+        `kept_only` leaves out a website's browsers that keep no id, which make no visit."""
         result = await db.execute(
             text("""
             WITH screen_events AS (
@@ -679,6 +682,7 @@ class EventCRUD:
                 WHERE name = 'screen_viewed'
                   AND properties->>'screen' IS NOT NULL
                   AND session_id IS NOT NULL
+                  AND (NOT CAST(:kept_only AS BOOLEAN) OR NOT jsonb_exists(properties, :not_kept))
                   AND (:hours <= 0 OR received_at >= NOW() - make_interval(hours => :hours))
                   AND (CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id)
             )
@@ -690,7 +694,13 @@ class EventCRUD:
             ORDER BY cnt DESC
             LIMIT :limit
         """),
-            {"hours": hours, "limit": limit, "app_id": app_id},
+            {
+                "hours": hours,
+                "limit": limit,
+                "app_id": app_id,
+                "kept_only": kept_only,
+                "not_kept": VISITOR_NOT_KEPT,
+            },
         )
         return [(r.prev_screen, r.next_screen, r.cnt) for r in result.all()]
 

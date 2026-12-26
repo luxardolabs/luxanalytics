@@ -82,7 +82,7 @@ class WebViewService:
             summary = await self._web.summary(app_id, hours)
             visits_by = await self._web.visits_by(app_id, hours)
             points = await self._events.get_timeline_data(
-                app_id, hours, event_name="screen_viewed"
+                app_id, hours, views_only=True
             )
             timings = await self._web.page_timings(app_id, hours)
             return {

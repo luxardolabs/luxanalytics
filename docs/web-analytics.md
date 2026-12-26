@@ -117,7 +117,7 @@ Select the website in the dashboard's app menu. The **Web** page shows its visit
 | Time on page           | The median of the time a page view was visible. A page that never reported being left is not measured             |
 | Page timing            | The 75th percentile, coloured by the bounds of [Web Vitals](https://web.dev/articles/vitals)                      |
 
-- **A browser that keeps no id** would be a new visitor on every page. Its page views count as page views and in the pages' views, and make no visitor and no visit; the page says how many there were.
+- **A browser that keeps no id** would be a new visitor on every page. Its page views count as page views and in the pages' views, and make no visitor, no visit and no step in a journey; the page says how many there were.
 - **A visit across the start of the time range** is counted from its first page view inside the range.
 
 ## Limits of the numbers

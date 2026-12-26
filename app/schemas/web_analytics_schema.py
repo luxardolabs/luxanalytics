@@ -21,7 +21,7 @@ class VisitSummary(BaseModel):
 
 
 class PageDwell(BaseModel):
-    """The time one page was looked at, over its measured page views."""
+    """One page's page views (`visits`), and the time those that reported any were looked at."""
 
     screen: str
     visits: int

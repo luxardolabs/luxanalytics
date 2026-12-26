@@ -18,12 +18,16 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import InstrumentedAttribute
 
 from app.core.constants import VISITOR_NOT_KEPT
 from app.crud._event_predicates import Conditions, property_number, time_conditions
 from app.models.event_model import Event
 
+# The longest path the beacon sends, and more than any label of its own. A holder of the app's DSN can
+# store longer ones, which a sort would write to disk whole for every visit.
+PATH_LENGTH = 2000
+LABEL_LENGTH = 200
 PAGES_SHOWN = 50
 VALUES_SHOWN = 10
 NO_REFERRER = "Direct or unknown"
@@ -35,6 +39,17 @@ TIMINGS = ("load_ms", "ttfb_ms", "lcp_ms", "inp_ms", "cls")
 def _property(key: str) -> ColumnElement[str]:
     value: ColumnElement[str] = Event.properties[key].astext
     return value
+
+
+def _path() -> ColumnElement[str]:
+    return func.left(_property("screen"), PATH_LENGTH)
+
+
+def _label(
+    value: ColumnElement[str] | InstrumentedAttribute[str | None],
+) -> ColumnElement[str | None]:
+    """A value to count visits by, cut to LABEL_LENGTH; NULL when nothing of it can be seen."""
+    return func.nullif(func.trim(func.left(value, LABEL_LENGTH)), "")
 
 
 def _views(app_id: str, hours: int) -> Conditions:
@@ -60,8 +75,8 @@ def _visits(app_id: str, hours: int) -> CTE:
     ranked = (
         select(
             Event.session_id,
-            _property("screen").label("entry"),
-            func.last_value(_property("screen"))
+            _path().label("entry"),
+            func.last_value(_path())
             .over(
                 partition_by=Event.session_id,
                 order_by=in_order,
@@ -72,21 +87,24 @@ def _visits(app_id: str, hours: int) -> CTE:
             func.row_number()
             .over(partition_by=Event.session_id, order_by=in_order)
             .label("nth"),
-            _property("referrer_host").label("referrer"),
+            _label(_property("referrer_host")).label("referrer"),
             func.concat_ws(
                 " / ",
-                _property("utm_source"),
-                _property("utm_medium"),
-                _property("utm_campaign"),
+                _label(_property("utm_source")),
+                _label(_property("utm_medium")),
+                _label(_property("utm_campaign")),
             ).label("campaign"),
-            _property("country").label("country"),
+            _label(_property("country")).label("country"),
             func.concat_ws(
-                ", ", _property("city"), _property("region"), _property("country")
+                ", ",
+                _label(_property("city")),
+                _label(_property("region")),
+                _label(_property("country")),
             ).label("place"),
-            _property("city").label("city"),
-            _property("browser").label("browser"),
-            _property("os").label("os"),
-            Event.device_type,
+            _label(_property("city")).label("city"),
+            _label(_property("browser")).label("browser"),
+            _label(_property("os")).label("os"),
+            _label(Event.device_type).label("device_type"),
         )
         .where(*_views(app_id, hours), *_kept())
         .subquery("ranked")
@@ -115,30 +133,22 @@ class WebCRUD:
     ) -> int:
         """The window's visitors who made more than one visit, in the window or before it, as far
         back as events are kept."""
-        here = (
+        kept_views = (
+            Event.app_id == app_id,
+            Event.name == "screen_viewed",
+            _property("screen") != "",
+            *_kept(),
+        )
+        here = select(Event.device_id).where(*_views(app_id, hours), *_kept())
+        # One pass over their page views: a lookup for each visitor can read the whole site each time.
+        returned = (
             select(Event.device_id)
-            .where(*_views(app_id, hours), *_kept())
-            .distinct()
-            .subquery("here")
+            .where(*kept_views, Event.device_id.in_(here))
+            .group_by(Event.device_id)
+            .having(func.min(Event.session_id) != func.max(Event.session_id))
+            .subquery("returned")
         )
-        earlier = aliased(Event)
-        two_visits = (
-            select(earlier.session_id)
-            .where(
-                earlier.app_id == app_id,
-                earlier.device_id == here.c.device_id,
-                earlier.name == "screen_viewed",
-                earlier.session_id.isnot(None),
-            )
-            .distinct()
-            .limit(2)
-            .correlate(here)
-            .subquery("two_visits")
-        )
-        made = select(func.count()).select_from(two_visits).scalar_subquery()
-        result = await db.execute(
-            select(func.count()).select_from(here).where(made == 2)
-        )
+        result = await db.execute(select(func.count()).select_from(returned))
         return result.scalar_one()
 
     async def visit_counts(
@@ -209,7 +219,7 @@ class WebCRUD:
         self, db: AsyncSession, app_id: str, hours: int
     ) -> list[Row[str, int, int]]:
         """(path, page views, visitors) of the PAGES_SHOWN most viewed pages."""
-        screen = _property("screen")
+        screen = _path()
         result = await db.execute(
             select(
                 screen.label("path"),
@@ -235,7 +245,7 @@ class WebCRUD:
         """(path, page views measured, average, median and longest visible ms) of `paths`, or one row
         with no path over the whole site. A page hidden more than once reports each stretch: a page
         view's time is their sum."""
-        screen = _property("screen")
+        screen = _path()
         seen = (
             select(
                 screen.label("path"),
@@ -270,7 +280,7 @@ class WebCRUD:
         """(whole_site, path, loads, each of TIMINGS at its 75th percentile): the whole site first,
         then the PAGES_SHOWN pages loaded most. Every `leave` of a page view repeats its latest
         timings, which only grow, so a load's is the largest."""
-        screen = _property("screen")
+        screen = _path()
         loads = (
             select(
                 screen.label("path"),
