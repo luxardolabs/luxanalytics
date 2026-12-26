@@ -13,7 +13,7 @@ crown_jewels = [
   "the SDK end users' data every app sends: user_id, session_id, device ids and models, and free-form event properties (PII), across every registered app",
   "the one dashboard account: a signed-in session reads every app's analytics, and creates, edits and deletes apps (and so their DSN credentials)",
   "the ingest credentials: an app's DSN public_id + project_id and the HMAC_KEYS secrets; holding one writes events into that app",
-  "the integrity of the events table: events are never deleted (owner ruling), so a forged, replayed or cross-app write poisons an app's analytics for good",
+  "the integrity of the events table: a forged, replayed or cross-app write stays in an app's analytics for its whole retention, and a wrong delete (retention, erasure) cannot be undone but from a backup",
 ]
 actors = [
   "anonymous internet clients: the login page, POST /login, /health, /metrics, the static mount, and the ingest routes with forged or missing auth",
@@ -29,7 +29,7 @@ boundaries = [
   "Redis: sessions_valid_after (logout revocation, fails closed) and the rate-limit windows",
 ]
 hot_spots = [
-  { path = "app/api/v1/routers/events_router.py", why = "every ingest route: HMAC, DSN and the public route; it writes the never-deleted events table" },
+  { path = "app/api/v1/routers/events_router.py", why = "every ingest route: HMAC, DSN and the public route; it writes the events table" },
   { path = "app/core/dsn_auth.py", why = "DSN auth: the project_id in the path must name the app whose public_id authenticates (LUXANALYTI-5)" },
   { path = "app/core/security.py", why = "HMAC verification and its 60s replay window (LUXANALYTI-10)" },
   { path = "app/core/middleware/request_middleware.py", why = "body inflation (decompression bombs) and the rate-limit keys, both reached before auth" },

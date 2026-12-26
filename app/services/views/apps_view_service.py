@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.retention_days import MIN_RETENTION_DAYS, days_in_force
 from app.core.telemetry import create_service_span
 from app.models.enum_model import AppKind
 from app.schemas.app_schema import (
@@ -41,6 +42,20 @@ _KIND_OPTIONS = [
 ]
 
 
+def retention_text(days: int | None) -> str:
+    """A retention in force, as a person reads it."""
+    return "Kept for ever" if days is None else f"Deleted after {days} days"
+
+
+def _retention_help() -> str:
+    server = settings.EVENT_RETENTION_DAYS
+    default = "keep for ever" if server is None else f"{server} days"
+    return (
+        f"Blank: the server's setting ({default}). 0: keep for ever. Otherwise "
+        f"{MIN_RETENTION_DAYS} or more; older events are deleted daily and cannot be brought back."
+    )
+
+
 def page_context(request: Request) -> dict[str, Any]:
     """The apps page: where its list and its New App panel load from."""
     path_for = request.app.url_path_for
@@ -53,6 +68,7 @@ def new_panel_context(request: Request) -> dict[str, Any]:
         "app": None,
         "create_url": request.app.url_path_for("apps.create"),
         "kind_options": _KIND_OPTIONS,
+        "retention_help": _retention_help(),
     }
 
 
@@ -94,6 +110,7 @@ def _create_form(
     description: str | None,
     kind: str,
     allowed_hosts: str,
+    retention_days: str,
 ) -> AppCreate:
     """The New App form as a validated DTO; AppFormError names what the form got wrong."""
     try:
@@ -105,6 +122,7 @@ def _create_form(
                 "description": description,
                 "kind": kind,
                 "allowed_hosts": allowed_hosts,
+                "retention_days": retention_days,
             }
         )
     except ValidationError as exc:
@@ -127,12 +145,13 @@ def _update_form(form: AppEditForm) -> AppUpdate:
             form.organization,
             form.description,
             form.allowed_hosts,
+            form.retention_days,
             form.is_active,
         )
     ):
         raise AppFormError(
-            "The form sent none of name, organization, description, allowed_hosts or "
-            "is_active"
+            "The form sent none of name, organization, description, allowed_hosts, "
+            "retention_days or is_active"
         )
     fields: dict[str, str | bool | None] = {}
     if form.is_active is not None:
@@ -149,6 +168,8 @@ def _update_form(form: AppEditForm) -> AppUpdate:
             fields[field] = value or None
     if form.allowed_hosts is not None:
         fields["allowed_hosts"] = form.allowed_hosts
+    if form.retention_days is not None:
+        fields["retention_days"] = form.retention_days
     try:
         return AppUpdate.model_validate(fields)
     except ValidationError as exc:
@@ -189,6 +210,12 @@ class AppsViewService:
             dsn=self._dsn(app),
             is_website=app.kind == AppKind.WEB,
             hosts_text=", ".join(app.allowed_hosts),
+            retention_value=""
+            if app.retention_days is None
+            else str(app.retention_days),
+            retention_text=retention_text(
+                days_in_force(app.retention_days, settings.EVENT_RETENTION_DAYS)
+            ),
             beacon_endpoint=str(
                 self._request.app.url_path_for(_WEB_ROUTE, project_id=app.project_id)
             ),
@@ -231,7 +258,10 @@ class AppsViewService:
         with create_service_span(
             "AppsViewService", "edit_panel_context", app_id=app_id
         ):
-            return {"app": self._response(await self._get(app_id))}
+            return {
+                "app": self._response(await self._get(app_id)),
+                "retention_help": _retention_help(),
+            }
 
     async def detail_panel_context(self, app_id: str) -> dict[str, Any]:
         with create_service_span(
@@ -249,12 +279,19 @@ class AppsViewService:
         description: str | None,
         kind: str,
         allowed_hosts: str,
+        retention_days: str,
     ) -> str:
         """Create the app; returns the toast message. Raises AppFormError (DuplicateAppIdError
         when the app_id is taken)."""
         with create_service_span("AppsViewService", "create", app_id=app_id):
             data = _create_form(
-                name, app_id, organization, description, kind, allowed_hosts
+                name,
+                app_id,
+                organization,
+                description,
+                kind,
+                allowed_hosts,
+                retention_days,
             )
             app = await self._core.create_app(data)
             if app is None:
@@ -330,6 +367,7 @@ class AppsViewService:
                     "organization": a.organization,
                     "kind": a.kind.value,
                     "allowed_hosts": a.allowed_hosts,
+                    "retention_days": a.retention_days,
                     "public_id": a.public_id,
                     "dsn": a.dsn,
                     "is_active": a.is_active,

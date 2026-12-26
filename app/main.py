@@ -38,6 +38,7 @@ from app.core.trusted_host import AllowedHostsMiddleware
 from app.crud.dashboard_session_crud import ensure_session_generation
 from app.db.database import AsyncSessionLocal, async_engine
 from app.db.db_wait import wait_for_database
+from app.jobs.retention_job import start_retention, stop_retention
 
 # Every model registered on Base.metadata before anything migrates or queries.
 from app.models import App, Device, Event  # noqa: F401
@@ -95,6 +96,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # A session-state row lost from the table comes back at a fresh generation: everyone signs in
     # again, no revoked cookie returns
     await ensure_session_generation()
+    retention = start_retention()
     logger.info("✅ Application startup completed successfully!")
 
     yield
@@ -102,8 +104,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Shutting down Analytics Collector API")
     try:
         # A database that stopped answering holds each connection's close; past the bound the
-        # process exits with them open, and the server drops them.
+        # process exits with them open, and the server drops them. The retention pass ends first: it
+        # may hold one.
         async with asyncio.timeout(ENGINE_DISPOSE_TIMEOUT_SECONDS):
+            await stop_retention(retention)
             await async_engine.dispose()
         logger.info("Database connections closed")
     except TimeoutError:

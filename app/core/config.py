@@ -28,6 +28,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
+from app.core.retention_days import check_days
 from app.core.trusted_host import AllowedHosts
 from app.core.visible_text import blank, visible
 
@@ -304,6 +305,10 @@ class Settings(BaseSettings):
     # Event Validation
     EVENT_TIMESTAMP_FUTURE_TOLERANCE: int = 60  # seconds
 
+    # Events older than this many days are deleted daily, once their day's totals are stored
+    # (docs/adrs/001); unset keeps every event. An app's own retention wins over it.
+    EVENT_RETENTION_DAYS: int | None = None
+
     # Dashboard Auth
     DASHBOARD_USERNAME: str = "admin"
     # Required, no default: a missing env var must stop the app, never fall back to a guessable
@@ -342,6 +347,12 @@ class Settings(BaseSettings):
         if self.CORS_ORIGINS.lstrip().startswith("["):
             return _STR_LIST.validate_json(self.CORS_ORIGINS)
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @field_validator("EVENT_RETENTION_DAYS")
+    @classmethod
+    def retention_is_long_enough(cls, v: int | None) -> int | None:
+        """A typo must not empty the database."""
+        return None if v is None else check_days(v)
 
     @field_validator("EXTERNAL_URL")
     @classmethod

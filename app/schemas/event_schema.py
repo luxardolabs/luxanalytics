@@ -21,8 +21,8 @@ CLIENT_EVENT_ID_MAX = 64  # the events.client_event_id column width
 # (two devices would merge). 255 characters (1 KB as UTF-8) is the width name, user_id and
 # session_id already have; the SDK's is 64.
 DEVICE_ID_MAX = 255
-# The metadata values the dashboard groups and shows. Events are never deleted, so one oversized
-# value would bloat its page for good, and `operation` on performance_measured is a btree key
+# The metadata values the dashboard groups and shows. Events are kept for months or for ever, so one
+# oversized value would bloat its page as long, and `operation` on performance_measured is a btree key
 # (ix_events_perf_operation), whose limit is in bytes. A longer value is cut to this many bytes, on
 # a character boundary, and the event is stored: refusing it would drop the SDK's whole batch.
 # The device-context keys here are the text columns; `device_id` is refused past its own limit.
@@ -41,7 +41,7 @@ CUT_METADATA_KEYS = (
 )
 TEXT_VALUE_MAX_BYTES = 2000
 # Every other property value is cut to this, and a property that would take an event's properties
-# (keys and values, as UTF-8) past the total is dropped: a stored row is kept for good, and an
+# (keys and values, as UTF-8) past the total is dropped: a stored row is kept for months or for ever, and an
 # event spends one unit of the ingest budget whatever its size.
 PROPERTY_VALUE_MAX_BYTES = 16 * 1024
 PROPERTIES_MAX_BYTES = 64 * 1024

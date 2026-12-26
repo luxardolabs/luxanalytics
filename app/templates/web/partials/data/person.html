@@ -1,0 +1,41 @@
+{% from "macros/buttons.html" import button %}
+{% from "macros/badges.html" import info_box %}
+<div class="space-y-4">
+    {% if held %}
+    {% call info_box(variant='warning', title="Held under this id") %}
+        <ul class="space-y-1">
+            {% for app, count in events_by_app.items() %}
+            <li>{{ app }}: {{ count | number_format }} events</li>
+            {% endfor %}
+            {% if device_apps %}
+            <li>Device record in: {{ device_apps | join(", ") }}</li>
+            {% endif %}
+        </ul>
+    {% endcall %}
+    {% if linked_ids %}
+    <div class="text-sm text-slate-300">
+        <p>The same events also carry these ids. They may be the same person's: check each one before erasing, because the link is lost afterwards.</p>
+        <ul class="mt-2 space-y-1">
+            {% for other in linked_ids %}
+            <li>
+                <form hx-post="{{ find_url }}" hx-target="#person-result" hx-swap="innerHTML" class="flex items-center gap-2">
+                    <input type="hidden" name="person" value="{{ other }}">
+                    <input type="hidden" name="app_id" value="{{ app_id }}">
+                    <span class="font-mono text-xs break-all">{{ other }}</span>
+                    {{ button("Look up", variant='ghost', size='xs', type='submit') }}
+                </form>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+    <form hx-post="{{ erase_url }}" hx-target="#person-result" hx-swap="innerHTML">
+        <input type="hidden" name="person" value="{{ person }}">
+        <input type="hidden" name="app_id" value="{{ app_id }}">
+        <p class="text-sm text-slate-300 mb-3">Erasing <span class="font-mono break-all">{{ person }}</span> cannot be undone.</p>
+        {{ button("Erase for good", variant='danger', size='sm', type='submit', icon_left='delete') }}
+    </form>
+    {% else %}
+    {% call info_box(variant='neutral') %}Nothing is stored under this id{% if app_id %} in this app{% endif %}.{% endcall %}
+    {% endif %}
+</div>

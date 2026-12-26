@@ -1,7 +1,7 @@
 # ADR-002: What is collected, what never is, and who decides on consent
 
 - **Status:** Accepted
-- **Build status:** Built, except erasure and retention ([ADR-001](001-events-are-kept-for-a-set-time.md))
+- **Build status:** Built
 - **Date:** 2026-12-26
 - **Deciders:** Luxardo Labs
 - **Related:** [ADR-003](003-a-website-serves-its-own-beacon.md), [event-format.md](../event-format.md), [web-analytics.md](../web-analytics.md)

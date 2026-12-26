@@ -91,6 +91,7 @@ app/
 ├── web/routers/             # Dashboard web routes
 │   ├── dashboard_router.py  # All dashboard pages + HTMX partials
 │   ├── apps_router.py       # App management with slider panels
+│   ├── data_router.py       # Retention report, stored totals, erasing one person
 │   ├── health_router.py     # /health and /health/ready: the probes, outside the versioned API
 │   ├── system_router.py     # /, /set-app-context, /metrics
 │   └── auth_router.py       # Login/logout
@@ -121,8 +122,11 @@ app/
 │   ├── base_model.py        # Base (canonical naming_convention), UUIDMixin, TimestampMixin; UUIDBaseModel takes the emitted SoftDeleteMixin
 │   ├── event_model.py       # Event with promoted columns + properties JSONB
 │   ├── device_model.py      # Device table: one row per (app_id, device_id) install, upserted on ingest
+│   ├── daily_total_model.py # One app's totals for a day whose events are deleted; names no one
 │   ├── enum_model.py        # AppKind: mobile or web
 │   └── app_model.py         # App registration (public_id, project_id, kind, a website's hosts)
+├── jobs/
+│   └── retention_job.py     # The daily retention pass, started by the lifespan
 ├── schemas/
 │   ├── envelope_schema.py   # Emitted (luxarch --emit api-envelope): DataResponse, ErrorResponse
 │   ├── event_schema.py      # Event Pydantic schemas
@@ -131,6 +135,8 @@ app/
 │   ├── event_crud.py        # ALL event queries (raw SQL for analytics)
 │   ├── device_crud.py       # Device queries with time filtering
 │   ├── app_crud.py          # App CRUD
+│   ├── retention_crud.py    # What is past its retention, a day's totals, the deletes
+│   ├── erasure_crud.py      # Everything held under one person's id
 │   └── analytics_crud.py    # Shared analytics query helpers
 ├── services/
 │   ├── core/                          # Business logic, transport-agnostic (*_core_service.py)
@@ -273,6 +279,7 @@ make prod-release
 ## Key Technical Notes
 
 - **Decisions are ADRs** in [docs/adrs](docs/adrs/README.md) (MADR), binding, and public: each says what an operator can configure. A change to what is collected, or how long it is kept, needs one
+- **Retention** (ADR-001): `EVENT_RETENTION_DAYS` (unset = keep everything) and each app's `retention_days`. `app/jobs/retention_job.py` runs daily inside the app's process, one transaction per app and day: the day's `daily_totals` row, then the delete. Nothing else deletes an event but the Data page's erasure of one person, whose id goes in a form body and never in a URL, a span or a log line
 - **Event ingest** splits incoming metadata into per-event device columns (`device_id`, `device_model`, `os_version`, `app_version`, `platform`, `device_type`, `build_number`, `screen_resolution`, `locale`, `timezone`, `is_testflight`) + `properties` JSONB, and upserts the device table (each app install's latest values, keyed on `(app_id, device_id)`: the SDK's device id is shared by every app of one vendor on a phone, migration 010). There is no raw-metadata copy: `event_metadata` was dropped in migration 009
 - **Raw SQL queries** in `event_crud.py` use `CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id` pattern to handle NULL app_id filtering in PostgreSQL
 - **Journey page** requires app selection — cross-app Sankey flows are meaningless
@@ -294,7 +301,7 @@ make prod-release
 - **Image**: one per release (`IMAGES := app`). The backup service is the stock `postgres:16-alpine` with `scripts/backup.sh` bind-mounted; the deploy sends the script (`PROD_FILES`)
 - **Migrations**: the deploy runs `alembic upgrade head` once (`DEV_MIGRATE` / `PROD_MIGRATE`); the app's start never migrates (`repo.migrations_run_at_deploy`). The lifespan's first statement is the emitted db-wait (`app/db/db_wait.py`); readiness answers from its `database_ready`
 - **Port mapping**: 4000:4000 (no mental remapping)
-- **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`, bind-mounted): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. Events are never deleted (owner ruling)
+- **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`, bind-mounted): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. A purged day or an erased person stays in the dumps until they expire
 
 ## Environment Variables
 

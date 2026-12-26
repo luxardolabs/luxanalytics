@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.core.retention_days import check_days
 from app.core.visible_text import blank, hides_characters
 from app.models.enum_model import AppKind
 from app.schemas.web_event_schema import HOST
@@ -80,6 +81,16 @@ HostNames = Annotated[
 ]
 
 
+def _keep_days(value: int | None) -> int | None:
+    return value if not value else check_days(value)
+
+
+# An app's own retention as the form sends it: blank = the server's, 0 = keep everything, or days.
+RetentionDays = Annotated[
+    int | None, BeforeValidator(_blank_is_none), AfterValidator(_keep_days)
+]
+
+
 class AppBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     organization: str | None = Field(None, max_length=255)
@@ -99,6 +110,7 @@ class AppCreate(AppBase):
     )
     kind: AppKind = AppKind.MOBILE
     allowed_hosts: HostNames = Field(default_factory=list)
+    retention_days: RetentionDays = None
 
     @model_validator(mode="after")
     def _a_website_has_hosts(self) -> Self:
@@ -120,6 +132,7 @@ class AppUpdate(BaseModel):
     is_active: bool | None = None
     app_metadata: dict[str, Any] | None = None
     allowed_hosts: HostNames | None = Field(None, min_length=1)
+    retention_days: RetentionDays = None
 
     _text_has_no_nul = field_validator("name", "organization", "description")(_no_nul)
     _blank_text_is_none = field_validator("organization", "description", mode="before")(
@@ -138,6 +151,7 @@ class AppEditForm(BaseModel):
     organization: str | None = None
     description: str | None = None
     allowed_hosts: str | None = None
+    retention_days: str | None = None
     is_active: bool | None = None
 
 
@@ -153,6 +167,7 @@ class AppRow(AppBase):
     app_id: str
     kind: AppKind
     allowed_hosts: list[str]
+    retention_days: int | None
     is_active: bool
     created_at: datetime
     updated_at: datetime
@@ -177,6 +192,8 @@ class AppResponse(AppRow):
     dsn: str
     is_website: bool
     hosts_text: str
+    retention_value: str
+    retention_text: str
     beacon_endpoint: str
     urls: AppUrls
 

@@ -58,7 +58,7 @@ These metadata keys are **device context**. The server stores them in their own 
 
 `platform` is also read from metadata (default `"ios"`). Every other key is an event **property**, stored and shown in the dashboard's explorer.
 
-Stored events are kept for good, so what one event may hold is bounded. An event over a limit is still accepted and stored:
+Stored events are kept for months or for ever ([ADR-001](adrs/001-events-are-kept-for-a-set-time.md)), so what one event may hold is bounded. An event over a limit is still accepted and stored:
 
 - `screen`, `operation`, `button` and the device context (but `device_id`) are what the pages group by: a value longer than **2000 bytes** is cut to that.
 - Any other property's value longer than **16 KB** is cut to that.

@@ -1,6 +1,6 @@
 from typing import Any
 
-from sqlalchemy import Boolean, Enum, String, Text
+from sqlalchemy import Boolean, Enum, Integer, String, Text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -44,6 +44,10 @@ class App(UUIDBaseModel):
     allowed_hosts: Mapped[list[str]] = mapped_column(
         ARRAY(String(253)), default=list, nullable=False
     )
+
+    # How long its events are kept: empty = the server's EVENT_RETENTION_DAYS, 0 = for ever, or a
+    # number of days (docs/adrs/001).
+    retention_days: Mapped[int | None] = mapped_column(Integer)
 
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, nullable=False, index=True

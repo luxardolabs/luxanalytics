@@ -1,0 +1,25 @@
+{% from "macros/tables.html" import td, data_table %}
+{% from "macros/badges.html" import badge, info_box %}
+{% from "macros/layout.html" import empty_state_compact %}
+<div class="space-y-4">
+    {% call info_box(variant='warning' if total_past else 'neutral') %}
+        {% if tried %}Trying "{{ setting }}": {% endif %}{{ total_past | number_format }} events are past their retention{% if tried %} and would be deleted{% elif total_past %}; the next daily pass deletes them{% endif %}.
+    {% endcall %}
+    {% if lines %}
+    {% call data_table(["App", "Retention", {"label": "Events held", "class": "text-right"}, "Oldest", {"label": "Past retention", "class": "text-right"}, {"label": "Days of totals", "class": "text-right"}], bordered=true) %}
+        {% for line in lines %}
+        <tr>
+            {% call td() %}<span class="font-medium text-fg">{{ line.name or line.app_id }}</span>{% if line.deleted %} {{ badge("Deleted") }}{% endif %}<div class="font-mono text-xs text-fg-subtle">{{ line.app_id }}</div>{% endcall %}
+            {% call td() %}{{ line.retention }}<div class="text-xs text-fg-subtle">{{ line.source }}</div>{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ line.events | number_format }}{% endcall %}
+            {% call td() %}{% if line.oldest %}{{ line.oldest | datetime('medium') }}{% else %}—{% endif %}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ line.past_retention | number_format }}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ line.days_stored | number_format }}{% endcall %}
+        </tr>
+        {% endfor %}
+    {% endcall %}
+    {% else %}
+    {{ empty_state_compact("No apps and no events yet") }}
+    {% endif %}
+</div>
+<div id="report-error" hx-swap-oob="true"></div>

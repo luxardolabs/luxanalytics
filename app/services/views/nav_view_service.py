@@ -49,6 +49,7 @@ class NavViewService:
                     "apps_dropdown": self._path("dashboard.apps_dropdown"),
                     "pages": pages,
                     "apps": self._path("apps.page"),
+                    "data": self._path("data.page"),
                     "health": self._path("system.health"),
                     "logout": self._path("auth.logout"),
                     # app.js sends an htmx 401 here (read from the body's data-login-url)

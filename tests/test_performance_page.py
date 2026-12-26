@@ -2,7 +2,7 @@
 
 Metadata values are strings: "12.5" (a Swift Double), "abc" or an int32 overflow are read as a
 number when they are one and skipped otherwise, so one odd event cannot fail the page. Events are
-never deleted, so such an event stays in range for good.
+kept for months or for ever, so such an event stays in range as long.
 """
 
 from datetime import UTC, datetime

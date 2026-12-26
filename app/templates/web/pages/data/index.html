@@ -1,0 +1,41 @@
+{% set page_width = 'standard' %}
+{% extends "layouts/base.html" %}
+
+{% from "macros/layout.html" import page_header, loading %}
+{% from "macros/buttons.html" import button %}
+{% from "macros/forms.html" import input, select %}
+{% from "macros/analytics.html" import analytics_card %}
+
+{% block title %}Data — LuxAnalytics{% endblock %}
+
+{% block content %}
+{% call page_header(title="Data", description="How long events are kept, and erasing one person's data") %}
+    {{ button("Download daily totals", variant='secondary', size='sm', icon_left='download', href=urls.totals) }}
+{% endcall %}
+
+<div class="space-y-6">
+    {% call analytics_card("Retention") %}
+        <p class="text-sm text-slate-300 mb-4">The server's setting: {{ server_setting }}. An app can have its own, under Manage Apps. A day's totals are stored before its events are deleted, and kept for good.</p>
+        <form hx-get="{{ urls.report }}" hx-target="#retention-report" hx-swap="innerHTML" class="flex items-end gap-3 mb-4">
+            <div class="w-full max-w-xs">
+                {{ input("days", label="Try another setting (days)", placeholder="397", help="Shows what it would delete. Changes nothing.") }}
+            </div>
+            <div class="pb-5">{{ button("Show", variant='secondary', size='sm', type='submit') }}</div>
+        </form>
+        <div id="report-error"></div>
+        <div id="retention-report" hx-get="{{ urls.report }}" hx-trigger="load" hx-swap="innerHTML">
+            {{ loading("Counting events...") }}
+        </div>
+    {% endcall %}
+
+    {% call analytics_card("Erase one person's data") %}
+        <p class="text-sm text-slate-300 mb-4">Finds everything stored under one device, visitor or user id. Turn analytics off on their device first, or it will send new events.</p>
+        <form hx-post="{{ urls.find }}" hx-target="#person-result" hx-swap="innerHTML" class="space-y-4 max-w-xl">
+            {{ input("person", label="Device, visitor or user id", required=true) }}
+            {{ select("app_id", app_options, label="App", id="person-app") }}
+            {{ button("Find", variant='primary', size='sm', type='submit') }}
+        </form>
+        <div id="person-result" class="mt-4" aria-live="polite"></div>
+    {% endcall %}
+</div>
+{% endblock %}

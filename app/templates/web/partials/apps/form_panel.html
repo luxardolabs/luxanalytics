@@ -36,6 +36,8 @@
                 {{ input("organization", label="Organization", value=app.organization if app else '', placeholder="Luxardo Labs") }}
                 {{ textarea("description", label="Description", value=app.description if app else '', placeholder="Brief description of this application") }}
 
+                {{ input("retention_days", label="Keep events for (days)", value=app.retention_value if app else '', placeholder="397", help=retention_help) }}
+
                 {% if app %}
                 {{ toggle("is_active", label="Active", checked=app.is_active) }}
                 {% endif %}

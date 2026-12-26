@@ -36,6 +36,7 @@ SKIP_PAGES: dict[str, str] = {
     "/api/v1/events/stats": "a JSON route that needs signed headers",
     "/api/v2/events/stats": "a JSON route that needs signed headers",
     "/apps/export/json": "a file download, which the pytest suite reads",
+    "/data/totals": "a file download, which the pytest suite reads",
     "/health": "internal: the proxy answers 404",
     "/health/ready": "internal: the proxy answers 404",
     "/metrics": "internal: the proxy answers 404",
@@ -54,6 +55,7 @@ FORWARDS_SIGNED_IN: dict[str, str] = {
 FRAGMENTS: dict[str, str] = {
     "/apps/list": "the apps table",
     "/apps/new": "the new-app slide-over panel",
+    "/data/report": "the retention report",
     "/dashboard/apps-dropdown": "the nav's app picker",
     "/dashboard/overview/event-types": "an overview card",
     "/dashboard/overview/timeline": "an overview card",
@@ -131,6 +133,25 @@ def test_a_button_glows_under_the_pointer(user_page: Page) -> None:
     expect(copy).to_have_css("box-shadow", re.compile(r"rgba\(255, 165, 0, 0\.3\)"))
     copy.hover()
     expect(copy).to_have_css("box-shadow", re.compile(r"rgba\(255, 165, 0, 0\.6\)"))
+
+
+def test_the_data_page_tries_a_retention_and_looks_up_an_id(user_page: Page) -> None:
+    user_page.goto("/data/")
+    report = user_page.locator("#retention-report")
+    expect(report).to_contain_text("past their retention")
+    days = user_page.get_by_label("Try another setting (days)")
+    days.fill("5")
+    user_page.get_by_role("button", name="Show").click()
+    expect(user_page.get_by_text("a whole number from 30 to 36500")).to_be_visible()
+    days.fill("36500")
+    user_page.get_by_role("button", name="Show").click()
+    expect(report).to_contain_text('Trying "Deleted after 36500 days"')
+    expect(user_page.get_by_text("a whole number from 30 to 36500")).to_have_count(0)
+
+    user_page.get_by_label("Device, visitor or user id").fill("nobody-has-this-id")
+    user_page.get_by_role("button", name="Find").click()
+    expect(user_page.get_by_text("Nothing is stored under this id")).to_be_visible()
+    expect(user_page.get_by_role("button", name="Erase for good")).to_have_count(0)
 
 
 # A site that serves the deployed beacon from its own domain, as docs/web-analytics.md sets one up,

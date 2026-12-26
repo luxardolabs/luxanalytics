@@ -65,6 +65,10 @@
                 {% endcall %}
             {% endcall %}
 
+            {% call detail_section("Retention") %}
+                <p class="text-sm text-slate-300">{{ app.retention_text }}</p>
+            {% endcall %}
+
             {# Timestamps #}
             {% call detail_section("Timestamps") %}
                 {% call kv_grid() %}
