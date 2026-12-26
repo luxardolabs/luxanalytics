@@ -40,7 +40,7 @@ Architecture, conventions and the full command list are in `CLAUDE.md`.
 
 ## API Endpoints
 
-Websites are counted too, by a small script each site serves from its own domain: [docs/web-analytics.md](docs/web-analytics.md).
+Websites are counted too, by a small script each site serves from its own domain: [docs/web-analytics.md](docs/web-analytics.md). What is collected, what never is, and what you can configure is recorded in the [architecture decisions](docs/adrs/README.md).
 
 The full client contract (body shapes, field rules, idempotency, compression, response codes, the event names the dashboard reads) is [docs/event-format.md](docs/event-format.md). This section is a summary. The generated contract is [openapi.json](openapi.json), held to each version's baseline in `openapi/` by `make api-contract`.
 

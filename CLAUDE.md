@@ -272,6 +272,7 @@ make prod-release
 
 ## Key Technical Notes
 
+- **Decisions are ADRs** in [docs/adrs](docs/adrs/README.md) (MADR, mirrored to LuxPM with `luxpm_upsert_adr`), binding, and public: each says what an operator can configure. A change to what is collected, or how long it is kept, needs one
 - **Event ingest** splits incoming metadata into per-event device columns (`device_id`, `device_model`, `os_version`, `app_version`, `platform`, `device_type`, `build_number`, `screen_resolution`, `locale`, `timezone`, `is_testflight`) + `properties` JSONB, and upserts the device table (each app install's latest values, keyed on `(app_id, device_id)`: the SDK's device id is shared by every app of one vendor on a phone, migration 010). There is no raw-metadata copy: `event_metadata` was dropped in migration 009
 - **Raw SQL queries** in `event_crud.py` use `CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id` pattern to handle NULL app_id filtering in PostgreSQL
 - **Journey page** requires app selection — cross-app Sankey flows are meaningless
