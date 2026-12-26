@@ -1,13 +1,13 @@
 """Rolling back below migration 013.
 
 Every release up to 2026.11.1 runs `alembic upgrade head` itself at start and exits when it fails.
-Its script directory is this one without 013, so on a database at 013 it cannot locate the
-revision and crash-loops. `make prod-deploy VERSION=<older> PROD_MIGRATE=` therefore cannot bring it
+Its script directory is this one without 013 and what follows it, so on a database at head it cannot
+locate the revision and crash-loops. `make prod-deploy VERSION=<older> PROD_MIGRATE=` therefore cannot bring it
 back. The documented rollback first downgrades with this release (`make prod-migrate-down
 REV=012_drop_chain_only_defaults`), and then the older release starts.
 
-The older release's scripts are rebuilt as this checkout's alembic/ without 013, the directory
-v2026.11.1 ships.
+The older release's scripts are rebuilt as this checkout's alembic/ without 013 and later, the
+directory v2026.11.1 ships.
 """
 
 import re
@@ -32,7 +32,7 @@ BELOW_013 = "012_drop_chain_only_defaults"
 
 @pytest_asyncio.fixture
 async def at_head(real_commits: None) -> AsyncIterator[AsyncEngine]:
-    """A database this release's deploy brought to head (013)."""
+    """A database this release's deploy brought to head."""
     engine = create_async_engine(
         settings.DATABASE_URL,
         connect_args={"server_settings": {"search_path": SCHEMA}},
@@ -66,8 +66,9 @@ async def _alembic(
 def _older_release_scripts(tmp_path: Path) -> str:
     old = tmp_path / "alembic"
     shutil.copytree(REPO / "alembic", old)
-    for f in (old / "versions").glob("013_*.py"):
-        f.unlink()
+    for f in (old / "versions").glob("[0-9]*.py"):
+        if f.name >= "013":
+            f.unlink()
     return str(old)
 
 
@@ -76,7 +77,7 @@ async def test_the_older_release_cannot_start_on_013(
     at_head: AsyncEngine, tmp_path: Path
 ) -> None:
     """Why a plain `prod-deploy VERSION=<older> PROD_MIGRATE=` is no rollback below 013."""
-    with pytest.raises(CommandError, match="013_apps_live_unique_keys"):
+    with pytest.raises(CommandError, match="Can't locate revision"):
         await _alembic(at_head, _older_release_scripts(tmp_path), "upgrade", "head")
 
 
@@ -84,7 +85,7 @@ async def test_the_older_release_cannot_start_on_013(
 async def test_downgrading_with_this_release_lets_the_older_release_start(
     at_head: AsyncEngine, tmp_path: Path
 ) -> None:
-    # make prod-migrate-down REV=012_drop_chain_only_defaults: this release's scripts, which know 013
+    # make prod-migrate-down REV=012_drop_chain_only_defaults: this release's scripts, which know every revision
     await _alembic(at_head, str(REPO / "alembic"), "downgrade", BELOW_013)
     # the older release's start-time `alembic upgrade head`: nothing to do, and it starts
     await _alembic(at_head, _older_release_scripts(tmp_path), "upgrade", "head")

@@ -211,10 +211,10 @@ make prod-health / prod-ps / prod-logs / prod-version
 
 nginx looks the app's address up again every 10 seconds, so the deploy's live check can meet a 502 in the first seconds after the app restarts. If `make prod-deploy` ends with `DEPLOY NOT LIVE … 502` while every container is healthy, run `make prod-health` again after 10 seconds. The nginx config's source of truth is `conf.d/analytics.luxardolabs.com.conf` in the `nginx-ovh` repository; the file in `deploy/prod/` is a copy, so change `nginx-ovh` first.
 
-**Rolling back.** To a release on the prod-deploy block that knows the database's revision: `make prod-deploy VERSION=<older> PROD_MIGRATE=`. To a release that does not know it, the schema goes down first, because that release cannot start on a revision it lacks (up to 2026.11.1 the app ran `alembic upgrade head` itself at start and exited on any failure). Back to 2026.11.1, from this release (migration 013):
+**Rolling back.** To a release on the prod-deploy block that knows the database's revision: `make prod-deploy VERSION=<older> PROD_MIGRATE=`. To a release that does not know it, the schema goes down first, because that release cannot start on a revision it lacks (up to 2026.11.1 the app ran `alembic upgrade head` itself at start and exited on any failure). To a 2026.12 release, from this one (migration 014): `make prod-backup`, `make prod-migrate-down REV=013_apps_live_unique_keys`, then `make prod-deploy VERSION=<older> PROD_MIGRATE=`. Websites become ordinary apps and lose their host names; their events stay. Back to 2026.11.1:
 
 1. `make prod-backup`.
-1. `make prod-migrate-down REV=012_drop_chain_only_defaults`. This stops the app, then runs `alembic downgrade` in a throwaway container of the running release, which knows 013.
+1. `make prod-migrate-down REV=012_drop_chain_only_defaults`. This stops the app, then runs `alembic downgrade` in a throwaway container of the running release, which knows every revision.
 1. Deploy 2026.11.1 with its own Makefile and compose.yml.
    - `git worktree add ../luxanalytics-2026.11.1 v2026.11.1`
    - Copy `deploy/prod/.env.prod` and `Makefile.local` into that checkout. The older compose.yml reads `DEPLOY_ENV=prod`, so the env file keeps it.
