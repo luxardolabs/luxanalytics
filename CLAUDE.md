@@ -165,7 +165,7 @@ make logs             # Tail all logs
 make logs-app         # Tail app logs only
 make shell            # Bash into app container
 make shell-db         # psql into database
-make test             # THE suite (luxarch --emit test-block): isolated compose stack (db-test, redis-test), a worker per CPU with its own database and Redis database, branch coverage, ratchet [test].coverage_min
+make test             # THE suite (luxarch --emit test-block): isolated compose stack (db-test, redis-test), a worker per CPU with its own database and Redis database, branch coverage, ratchet [test].coverage_min. On a host with the fleet's runner (.luxarch-remote/ beside the checkouts) the whole suite runs on a machine rented for the run; make test-fast stays here
 make openapi          # Regenerate openapi.json from the code (commit it; a VERSION bump changes it)
 make api-contract     # openapi.json is current, and no version breaks its baseline, openapi/v<N>.json (a gate leg)
 make db-verify        # Migrate an EMPTY DB to head and diff it against the models
