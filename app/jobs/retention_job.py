@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 from app.core.config import settings
@@ -15,27 +17,36 @@ logger = logging.getLogger(__name__)
 FIRST_PASS_SECONDS = 600
 PASS_SECONDS = 86_400
 RETRY_SECONDS = 3_600
+# The longest one transaction of a pass may take. A database connection that goes silent (its host is
+# gone, a firewall forgot it) answers nothing and closes nothing: only this ends the wait.
+STEP_SECONDS = 900
 
 
-async def run_pass(now: datetime | None = None) -> int:
-    """Delete what is past its app's retention; the events deleted. Each day is a transaction of its
+@asynccontextmanager
+async def _step() -> AsyncIterator[RetentionCoreService]:
+    """One transaction of the pass, ended with TimeoutError after STEP_SECONDS."""
+    async with asyncio.timeout(STEP_SECONDS), get_db_context() as db:
+        yield RetentionCoreService(db)
+
+
+async def run_pass(now: datetime | None = None) -> int | None:
+    """Delete what is past its app's retention; the events deleted, or None when another process was
+    already doing it. Each day is a transaction of its
     own, its totals with it, so a pass cut short leaves only whole days behind."""
     with create_service_span("Jobs", "retention", root=True):
         now = now or datetime.now(UTC)
-        async with get_db_context() as db:
-            due = await RetentionCoreService(db).due_days(now)
+        async with _step() as retention:
+            due = await retention.due_days(now)
         events = 0
         for item in due:
-            async with get_db_context() as db:
-                deleted = await RetentionCoreService(db).purge_day(
-                    item.app_id, item.day, now
-                )
+            async with _step() as retention:
+                deleted = await retention.purge_day(item.app_id, item.day, now)
             if deleted is None:
                 logger.info("Retention pass left to the process already running one")
-                return events
+                return None
             events += deleted
-        async with get_db_context() as db:
-            devices = await RetentionCoreService(db).purge_devices(now)
+        async with _step() as retention:
+            devices = await retention.purge_devices(now)
         if events or devices:
             logger.info(
                 "Retention pass finished",
@@ -49,15 +60,15 @@ async def run_pass(now: datetime | None = None) -> int:
 
 
 async def _pass_or_log() -> bool:
-    """One pass; False when it failed. The next one starts where it stopped."""
+    """One pass; False when it failed or was left to another process, whose connection may be dead.
+    The next one starts where it stopped."""
     try:
-        await run_pass()
+        return await run_pass() is not None
     except (
         Exception
     ):  # swallow: logged, and tried again within the hour (added 2026-12-26)
         logger.exception("Retention pass failed")
         return False
-    return True
 
 
 async def _run_forever() -> None:

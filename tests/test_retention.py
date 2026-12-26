@@ -279,7 +279,7 @@ async def test_two_passes_at_once_delete_and_count_a_day_once(
 
     async with get_db_context() as first:
         assert await retention_crud.try_lock(first)
-        assert await job.run_pass(NOW) == 0
+        assert await job.run_pass(NOW) is None
         day = _ago(40).date()
         assert await RetentionCoreService(first).purge_day("a", day, NOW) == 3
 

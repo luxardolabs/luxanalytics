@@ -6,12 +6,10 @@ from sqlalchemy import (
     ColumnElement,
     Delete,
     Row,
-    and_,
     delete,
     func,
     or_,
     select,
-    tuple_,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
@@ -92,33 +90,28 @@ class ErasureCRUD:
         every event carries it. Returns (events, devices) deleted. The devices go first, while their
         events still say whose they are, and in SQL: a client chooses how many a user id is on."""
         about = _about(person, app_id)
-        on_the_events = (
+        own = [Device.device_id == person]
+        if app_id:
+            own.append(Device.app_id == app_id)
+        devices = await _delete(db, delete(Device).where(*own), Device.device_id)
+        # Joined, never an IN list under an OR: that is scanned once per device when it is long.
+        used = (
             select(Event.app_id, Event.device_id)
             .where(*about, Event.device_id.isnot(None))
             .distinct()
+            .cte("used")
         )
         someone_elses = select(Event.id).where(
             Event.app_id == Device.app_id,
             Event.device_id == Device.device_id,
-            Event.device_id != person,
             Event.user_id.is_distinct_from(person),
         )
-        own = [Device.device_id == person]
-        if app_id:
-            own.append(Device.app_id == app_id)
-        devices = await _delete(
-            db,
-            delete(Device).where(
-                or_(
-                    and_(*own),
-                    and_(
-                        tuple_(Device.app_id, Device.device_id).in_(on_the_events),
-                        ~someone_elses.exists(),
-                    ),
-                )
-            ),
-            Device.device_id,
+        emptied = delete(Device).where(
+            Device.app_id == used.c.app_id,
+            Device.device_id == used.c.device_id,
+            ~someone_elses.exists(),
         )
+        devices += await _delete(db, emptied, Device.device_id)
         events = await _delete(db, delete(Event).where(*about), Event.id)
         return events, devices
 

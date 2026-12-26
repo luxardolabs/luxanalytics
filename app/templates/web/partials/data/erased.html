@@ -1,4 +1,4 @@
 {% from "macros/badges.html" import info_box %}
 {% call info_box(variant='success', title="Erased") %}
-    {{ events | number_format }} events and {{ devices | number_format }} device records deleted. Database backups still hold them until those backups expire.
+    {{ events | number_format }} events and {{ devices | number_format }} device records deleted. Database backups still hold them: the daily ones until they expire, one you made yourself until you delete it.
 {% endcall %}

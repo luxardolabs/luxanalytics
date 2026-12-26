@@ -1,14 +1,22 @@
 """Retention, daily totals and erasure under hostile or unlucky input (docs/adrs/001)."""
 
+import asyncio
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import app.jobs.retention_job as job
+from app.core.config import settings
+from app.db.database import get_db_context
 from app.models.event_model import Event
+from app.services.core.erasure_core_service import ErasureCoreService
 
 pytestmark = pytest.mark.db
 
@@ -118,7 +126,6 @@ def test_a_stop_during_a_pass_fits_the_grace(
     real_commits: None, monkeypatch: pytest.MonkeyPatch, frozen: bool, purging: bool
 ) -> None:
     """The pass waits on a locked table; then the database may stop answering; then the stop."""
-    import asyncio
     import os
     import signal
     import threading
@@ -205,3 +212,105 @@ async def test_every_id_the_page_lists_can_be_looked_up(
     assert f'value="{person}"' in page
     r = await dashboard_client.post("/data/person", data={"person": person})
     assert r.status_code == 200
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(("devices", "width"), [(1_000, 64), (80_000, 255)])
+async def test_an_id_on_many_devices_is_erased_quickly_once_the_planner_knows_them(
+    db: AsyncSession, devices: int, width: int
+) -> None:
+    n = {"n": devices, "copies": width // 32 + 1, "width": width}
+    await db.execute(
+        text(
+            "INSERT INTO events (id, app_id, name, timestamp, received_at, user_id, device_id)"
+            " SELECT gen_random_uuid(), 'a', 'tap', now(), now(), 'alice',"
+            " left(repeat(md5(n::text), :copies), :width) FROM generate_series(1, :n) n"
+        ),
+        n,
+    )
+    await db.execute(
+        text(
+            "INSERT INTO events (id, app_id, name, timestamp, received_at, user_id, device_id)"
+            " SELECT gen_random_uuid(), 'a', 'tap', now(), now(), 'u' || n % 170,"
+            " 'honest' || n % 170 FROM generate_series(1, 20000) n"
+        )
+    )
+    await db.execute(
+        text(
+            "INSERT INTO devices (app_id, device_id, first_seen, last_seen)"
+            " SELECT DISTINCT app_id, device_id, now(), now() FROM events"
+        )
+    )
+    await db.execute(text("ANALYZE events"))
+    await db.execute(text("ANALYZE devices"))
+    await db.execute(text("SET LOCAL statement_timeout = '20s'"))
+    erased = await ErasureCoreService(db).erase("alice", None)
+    assert (erased.events, erased.devices) == (devices, devices)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("lost", ["closed", "silent"])
+async def test_a_lost_connection_does_not_end_retention(
+    real_commits: None, monkeypatch: pytest.MonkeyPatch, lost: str
+) -> None:
+    """closed is the control. The network works again at once; only the pass's connection is gone."""
+    monkeypatch.setattr(settings, "EVENT_RETENTION_DAYS", 30)
+    async with get_db_context() as db:
+        db.add(_event("a", datetime.now(UTC) - timedelta(days=40)))
+    transports: list[Any] = []
+
+    @asynccontextmanager
+    async def context() -> AsyncIterator[AsyncSession]:
+        async with get_db_context() as session:
+            if not transports:
+                raw = await (await session.connection()).get_raw_connection()
+                assert raw.driver_connection is not None
+                transport = raw.driver_connection._transport
+                transports.append(transport)
+                if lost == "silent":
+                    transport.pause_reading()  # no reply arrives any more, and no FIN
+                else:
+                    transport.abort()
+            yield session
+
+    monkeypatch.setattr(job, "get_db_context", context)
+    monkeypatch.setattr(job, "FIRST_PASS_SECONDS", 0)
+    monkeypatch.setattr(job, "STEP_SECONDS", 2)
+    monkeypatch.setattr(job, "RETRY_SECONDS", 0.5)
+    task = job.start_retention()
+    try:
+        left = 1
+        for _ in range(60):
+            await asyncio.sleep(0.25)
+            async with get_db_context() as db:
+                left = await _events(db, "a")
+            if left == 0:
+                break
+        assert left == 0
+    finally:
+        if lost == "silent":
+            transports[0].resume_reading()
+        await job.stop_retention(task)
+
+
+@pytest.mark.parametrize(("deleted", "waits"), [(3, "PASS"), (None, "RETRY")])
+async def test_a_pass_left_to_another_process_is_tried_again_within_the_hour(
+    monkeypatch: pytest.MonkeyPatch, deleted: int | None, waits: str
+) -> None:
+    """The process holding the lock may be gone, its connection not yet given up by the server."""
+
+    async def run() -> int | None:
+        return deleted
+
+    monkeypatch.setattr(job, "run_pass", run)
+    slept: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) == 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await job._run_forever()
+    assert slept == [job.FIRST_PASS_SECONDS, getattr(job, f"{waits}_SECONDS")]
