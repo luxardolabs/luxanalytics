@@ -65,7 +65,6 @@ class WebIngestCoreService:
                     "id": event.id,
                     "name": _EVENT_NAMES[event.type],
                     "timestamp": event.timestamp,
-                    "user_id": batch.user_id,
                     "session_id": batch.session_id,
                     "metadata": _metadata(batch, event, browser, location),
                 }

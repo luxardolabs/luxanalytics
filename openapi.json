@@ -956,6 +956,7 @@
         "type": "object"
       },
       "WebEventBatch": {
+        "description": "No user id: anyone can post here, and a user's profile gathers every app's events by it.",
         "properties": {
           "events": {
             "items": {
@@ -1009,19 +1010,6 @@
             ],
             "default": null,
             "title": "Timezone"
-          },
-          "user_id": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "User Id"
           },
           "visitor_id": {
             "pattern": "^[A-Za-z0-9_-]{8,64}$",

@@ -21,8 +21,10 @@ location = /_lx/b.js {
     proxy_set_header Host analytics.example.com;
     proxy_set_header Cookie "";
     proxy_set_header Referer "";
+    proxy_set_header Authorization "";
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_hide_header Set-Cookie;
+    proxy_hide_header Strict-Transport-Security;
     expires 1h;
 }
 location = /_lx/e {
@@ -31,12 +33,16 @@ location = /_lx/e {
     proxy_set_header Host analytics.example.com;
     proxy_set_header Cookie "";
     proxy_set_header Referer "";
+    proxy_set_header Authorization "";
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_hide_header Set-Cookie;
+    proxy_hide_header Strict-Transport-Security;
 }
 ```
 
 - `Cookie ""` matters: the browser sends the site's own cookies, a signed-in session among them, to every path of the site.
+- `Authorization ""` does the same for a site behind a password, such as a staging copy.
+- `proxy_hide_header Strict-Transport-Security` matters as much: LuxAnalytics tells browsers to use HTTPS for its own host and every name under it for two years. Passed on, that would bind your site's whole domain, and removing the tag would not undo it.
 - `Referer ""` keeps the page's full address, query string included, from leaving the site: the browser adds it to the request by itself.
 - `$remote_addr` must be the visitor's address. Behind Cloudflare or another proxy, set `real_ip_header` and `set_real_ip_from` first.
 - This nginx's address must be in the LuxAnalytics `TRUSTED_PROXIES`, or every visitor shares one address: one rate limit, one location.
@@ -50,7 +56,15 @@ location = /_lx/e {
 
 Leave it out of admin pages and of any page whose **path** holds a secret (a confirm or sign-in link). Query strings are never sent; paths are.
 
-**3. Consent.** The beacon keeps two random ids in the visitor's `localStorage`, which in many places needs consent. The site decides: print the tag only for a visitor who agreed. When a visitor agrees on the page they are on, add the tag then, and that page and its referrer are still counted. When a visitor withdraws, call `window.lxForget()`: it removes both ids, and every open tab of the site stops counting. On a page without the tag, removing `lx_visitor` and `lx_session` from `localStorage` does the same.
+**3. Consent.** The beacon keeps two random ids in the visitor's `localStorage`, which in many places needs consent. The site decides: print the tag only for a visitor who agreed. When a visitor agrees on the page they are on, add the tag then, and that page and its referrer are still counted. When a visitor withdraws, call `window.lxForget()`: it removes both ids, every open tab of the site stops counting, and a page printed before the withdrawal does not start again. On a page without the tag, do the same by hand:
+
+```js
+localStorage.removeItem("lx_visitor");
+localStorage.removeItem("lx_session");
+localStorage.setItem("lx_withdrawn", "1");
+```
+
+When the visitor agrees again, remove the mark before adding the tag: `localStorage.removeItem("lx_withdrawn")`.
 
 ## Location
 
@@ -74,7 +88,7 @@ The visitor's address is looked up in memory. LuxAnalytics neither stores nor lo
 - **Visitor:** the random id, stored as `device_id`. **Visit:** `session_id`, shared by the site's tabs and ended by 30 idle minutes.
 - **A page hidden more than once sends a `leave` each time.** `visible_ms` counts since the last one, so add them up; the timings are the latest known, so take the largest. A stretch over an hour is left out. A page first seen after it was painted, as in a background tab, has no `lcp_ms`. `view_id` ties them together.
 - **From the request:** browser, operating system and device type, read from the user agent, and the location. `platform` is `web`.
-- **Never recorded:** the address, query strings (but `utm_*`), fragments, page titles, the referrer beyond its host.
+- **Never recorded:** a user id, the address, query strings (but `utm_*`), fragments, page titles, the referrer beyond its host.
 
 | Status | Meaning                                                                       |
 | ------ | ----------------------------------------------------------------------------- |

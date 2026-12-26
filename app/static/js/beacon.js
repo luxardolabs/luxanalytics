@@ -3,20 +3,35 @@
 //
 // What leaves the page: its path, the referrer's host, utm_* tags, screen size, language, time zone,
 // timings, and two random ids kept in localStorage. Never a query string, fragment, title or cookie.
-// The site prints the script tag only for a visitor it may count; window.lxForget() ends the
-// counting and removes the ids, for a visitor who withdraws consent.
+// The site prints the script tag only for a visitor it may count. window.lxForget(), for a visitor
+// who withdraws consent, ends the counting, removes the ids and leaves a mark: a page printed before
+// the withdrawal still holds the tag, and Back or a prefetch can start it afterwards. The site
+// removes the mark (lx_withdrawn) when the visitor agrees again.
 (function() {
     'use strict';
 
+    var VISITOR_KEY = 'lx_visitor';
+    var SESSION_KEY = 'lx_session';
+    var WITHDRAWN_KEY = 'lx_withdrawn';
+
+    // Defined first, whatever the browser: the site's consent button calls it.
+    window.lxForget = function() {
+        document.dispatchEvent(new Event('lx:forget'));
+        try {
+            localStorage.removeItem(VISITOR_KEY);
+            localStorage.removeItem(SESSION_KEY);
+            localStorage.setItem(WITHDRAWN_KEY, '1');
+        } catch { /* no storage, so no id was kept either */ }
+    };
+
     var script = document.currentScript;
     if (!script || !navigator.sendBeacon || navigator.webdriver) return;
+
     // A tag met twice (htmx swaps a body back in, a layout includes it twice) counts once.
     if (window.lxCounting) return;
     window.lxCounting = true;
 
     var ENDPOINT = script.src.replace(/b\.js(\?.*)?$/, 'e');
-    var VISITOR_KEY = 'lx_visitor';
-    var SESSION_KEY = 'lx_session';
     var SESSION_IDLE_MS = 30 * 60 * 1000;
     var LONGEST_PATH = 2000;
     var UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
@@ -28,15 +43,18 @@
     // The visitor id this page found or made, once it is known to be in storage.
     var stored = null;
 
-    // The ids went from storage: consent was withdrawn in another tab, or on a page opened after
-    // this one, or the visitor cleared the site's data. This page then sends nothing more.
+    // Consent was withdrawn, here, in another tab or on a page opened after this one, or the visitor
+    // cleared the site's data. This page then sends nothing more.
     function forgotten() {
         if (stopped) return true;
         try {
-            if (stored && localStorage.getItem(VISITOR_KEY) !== stored) stop();
+            if (localStorage.getItem(WITHDRAWN_KEY)) stop();
+            else if (stored && !localStorage.getItem(VISITOR_KEY)) stop();
         } catch { /* storage closed since: the ids are in memory */ }
         return stopped;
     }
+
+    document.addEventListener('lx:forget', stop);
 
     function stop() {
         stopped = true;
@@ -165,6 +183,7 @@
             id: randomId(),
             path: location.pathname.slice(0, LONGEST_PATH),
             session: sessionId(),
+            visitor: visitorId(),
             first: first,
             visibleSince: document.visibilityState === 'visible' ? performance.now() : null
         };
@@ -188,6 +207,8 @@
         var event = newEvent('leave');
         event.visible_ms = performance.now() - view.visibleSince;
         view.visibleSince = null;
+        // Withdrawn and agreed again since: this view was the old visitor's, and stays unlinked.
+        if (visitorId() !== view.visitor) return;
         if (view.first) Object.assign(event, pageTiming());
         sessionId();
         send(view.session, event);
@@ -200,7 +221,7 @@
     }
 
     function start() {
-        if (stopped) return;
+        if (forgotten()) return;
         open(true);
 
         document.addEventListener('visibilitychange', function() {
@@ -224,14 +245,6 @@
         };
         window.addEventListener('popstate', navigated);
     }
-
-    window.lxForget = function() {
-        stop();
-        try {
-            localStorage.removeItem(VISITOR_KEY);
-            localStorage.removeItem(SESSION_KEY);
-        } catch { /* nothing was stored */ }
-    };
 
     // A page the browser prepares ahead of a click is a view only once it is shown.
     if (document.prerendering) document.addEventListener('prerenderingchange', start, { once: true });

@@ -13,7 +13,7 @@ A website is stored as an app: a browser is a device, a page view is a screen vi
 ## Decision
 
 - **The site proxies two paths** to LuxAnalytics: the script and the events. The browser sees one origin, so the site's content policy is unchanged and no CORS rule is opened.
-- **The proxy removes the `Cookie` header.** On its own domain the browser attaches the site's cookies, a signed-in session included, and they must never reach the analytics server.
+- **The proxy removes what belongs to the site.** On its own domain the browser attaches the site's cookies, its password and the page's full address, and they must never reach the analytics server. The other way, LuxAnalytics' own cookies and HTTPS policy must not reach the site's visitors.
 - **The endpoint has no credential.** It takes events only for an active app of type Website, and only when the `Origin` is one of the hosts registered for it. That stops one site's pages from writing into another's, not a script that forges the header. Rate limits bound what a forger can add.
 - **It is a new `/api/v2` route.** `/api/v1` is the released SDK's and does not change.
 - **The script is one file with no dependency,** so a site proxies one path and audits one file.

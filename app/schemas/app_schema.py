@@ -104,6 +104,8 @@ class AppCreate(AppBase):
     def _a_website_has_hosts(self) -> Self:
         if self.kind == AppKind.WEB and not self.allowed_hosts:
             raise ValueError("a website needs at least one host name")
+        if self.kind != AppKind.WEB and self.allowed_hosts:
+            raise ValueError("only an app of type Website has host names")
         return self
 
     _blank_text_is_none = field_validator("organization", "description", mode="before")(

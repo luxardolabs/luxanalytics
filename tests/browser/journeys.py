@@ -205,7 +205,7 @@ def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> No
     assert "private title" not in sent
 
     page.evaluate("window.lxForget()")
-    assert page.evaluate("Object.keys(localStorage)") == []
+    assert page.evaluate("Object.keys(localStorage)") == ["lx_withdrawn"]
 
 
 def test_a_tag_met_twice_counts_once(page: Page) -> None:
@@ -239,6 +239,9 @@ def test_consent_withdrawn_in_one_tab_ends_the_counting_in_the_others(
     expect(page).to_have_url(f"{SITE}/second")
     # A tag added after a new consent counts again, under a new id: by its first post, whatever
     # the withdrawn tab was going to send has been sent.
+    other.goto(f"{SITE}/printed-before-the-withdrawal")
+    assert other.evaluate("Object.keys(localStorage)") == ["lx_withdrawn"]
+    other.evaluate("localStorage.removeItem('lx_withdrawn')")
     with other.expect_response(f"{SITE}/_lx/e"):
         other.goto(f"{SITE}/agreed")
     after = batches[sent:]

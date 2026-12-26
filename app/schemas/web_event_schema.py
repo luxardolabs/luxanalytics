@@ -94,9 +94,10 @@ class WebEvent(BaseModel):
 
 
 class WebEventBatch(BaseModel):
+    """No user id: anyone can post here, and a user's profile gathers every app's events by it."""
+
     visitor_id: Identifier
     session_id: Identifier
-    user_id: str | None = Field(None, max_length=255)
     screen_resolution: str | None = Field(None, max_length=20)
     locale: str | None = Field(None, max_length=35)
     timezone: str | None = Field(None, max_length=64)
