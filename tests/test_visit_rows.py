@@ -11,7 +11,7 @@ from sqlalchemy import func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
-from app.crud.visit_crud import visit_crud
+from app.crud.visit_crud import DID_KEPT, visit_crud
 from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.models.event_model import Event
@@ -96,6 +96,8 @@ def _random_events(rng: random.Random, count: int) -> list[dict[str, Any]]:
             "visible_ms": [None, "0", "1500", "NaN"],
             "scroll_pct": [None, "10", "90"],
             "lcp_ms": [None, "100", "2500.5", "x"],
+            "label": [None, "Signed up", " Signed up ", "\u200b", *map(str, range(90))],
+            "link_host": [None, "apps.example"],
         }
         for key, values in choices.items():
             value = rng.choice(values)
@@ -139,6 +141,25 @@ async def test_any_order_and_any_batches_make_the_same_rows(
 
     assert merged[0] and merged[1]
     assert merged == [await _rows(db, table) for table in (PageView, Visit)]
+
+
+async def test_a_visit_names_the_first_things_done_whatever_came_first(
+    db: AsyncSession,
+) -> None:
+    db.add(_app())
+    await db.flush()
+    names = [f"{number:03}" for number in range(DID_KEPT + 20)]
+    random.Random(1).shuffle(names)
+    await _ingest(db, _sent())
+    for start in range(0, len(names), 30):
+        await _ingest(
+            db,
+            *(_sent("action_performed", label=n) for n in names[start : start + 30]),
+            _sent("action_performed", label=names[0], visitor_not_kept="true"),
+        )
+    [visit] = (await db.execute(select(Visit))).scalars().all()
+    assert visit.did == [f"Action: {name}" for name in sorted(names)[:DID_KEPT]]
+    assert visit.actions == len(names)
 
 
 async def test_a_visit_says_how_it_began_and_ended_and_what_was_done(

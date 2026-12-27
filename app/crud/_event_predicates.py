@@ -15,6 +15,7 @@ from sqlalchemy import (
     null,
 )
 
+from app.core.visible_text import DRAWN_TEXT
 from app.models.event_model import Event
 
 # A WHERE clause as built by time_conditions(): SQLAlchemy boolean predicates, AND-ed by callers.
@@ -29,8 +30,11 @@ ACTIONS = {
     "form_submitted": "Form",
     "action_performed": "Action",
 }
+# The properties action_done names one by, in its order.
+ACTION_NAMES = ("label", "link_host", "file")
 # Anyone can send long paths. All are cut alike, so pages that differ only later on count as one.
 PATH_LENGTH = 500
+LABEL_LENGTH = 200
 
 # Fixed-width buckets are binned from midnight UTC, so a 6-hour bucket is 00/06/12/18.
 _BIN_ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
@@ -54,6 +58,27 @@ def bucket_of(
     if bucket_key in _TRUNC_UNITS:
         return func.date_trunc(_TRUNC_UNITS[bucket_key], moment, "UTC")
     raise ValueError(f"Invalid bucket key: {bucket_key}")
+
+
+def drawn_part(value: SQLColumnExpression[Any]) -> ColumnElement[str | None]:
+    """The value without the characters at its ends that draw nothing; NULL when no other is left."""
+    return func.substring(value, DRAWN_TEXT)
+
+
+def label_of(value: SQLColumnExpression[Any]) -> ColumnElement[str | None]:
+    return drawn_part(func.left(drawn_part(value), LABEL_LENGTH))
+
+
+def action_done(
+    label: ColumnElement[Any], link_host: ColumnElement[Any], file: ColumnElement[Any]
+) -> ColumnElement[str]:
+    """What an event of ACTIONS did, as "Link: apps.example": by the name the site gave it, or else
+    where it led."""
+    return func.concat_ws(
+        ": ",
+        case(ACTIONS, value=Event.name),
+        func.coalesce(label_of(label), label_of(link_host), label_of(file)),
+    )
 
 
 def time_conditions(

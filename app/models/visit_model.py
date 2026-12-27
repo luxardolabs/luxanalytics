@@ -4,6 +4,7 @@ from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import DateTime, Float, Index, Integer, String
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base_model import Base
@@ -37,6 +38,10 @@ class Visit(Base):
     page_views: Mapped[int] = mapped_column(Integer, nullable=False)
     # Links followed, files downloaded, forms sent and the actions the site names.
     actions: Mapped[int] = mapped_column(Integer, nullable=False)
+    # What they were, each once, as the dashboard names them: the first DID_KEPT by name.
+    did: Mapped[list[str]] = mapped_column(
+        ARRAY(String), nullable=False, server_default="{}"
+    )
     visible_ms: Mapped[float | None] = mapped_column(Float)
 
     entry: Mapped[str | None] = mapped_column(String)

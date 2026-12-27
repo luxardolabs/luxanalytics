@@ -299,6 +299,16 @@ async def test_a_row_adds_its_filter_and_takes_it_away_again(
     assert "/content?app_id=www&hours=" not in _links(filtered)
 
 
+async def test_empty_dates_leave_the_range_as_it_was(
+    dashboard_client: AsyncClient, visits: None
+) -> None:
+    page = (await dashboard_client.get(f"/dashboard/web?app_id={SITE}&hours=168")).text
+    assert '<input type="hidden" name="hours" value="168">' in page
+    query = f"app_id={SITE}&hours=168&from=&to="
+    same = (await dashboard_client.get(f"/dashboard/web?{query}")).text
+    assert f"/dashboard/web/visits?app_id={SITE}&hours=168" in _links(same)
+
+
 async def test_every_page_of_a_website_takes_the_filters_and_days(
     dashboard_client: AsyncClient, visits: None
 ) -> None:
@@ -410,7 +420,7 @@ async def test_a_visit_without_end_is_cut_and_says_so(
     page = _text(
         (await dashboard_client.get(f"/dashboard/web/visit/long?app_id={SITE}")).text
     )
-    assert f"The first {STEPS_SHOWN} steps of {STEPS_SHOWN + 3}" in page
+    assert f"Only the first {STEPS_SHOWN} steps are shown" in page
     assert f"ended on /{STEPS_SHOWN + 2}" in page
 
 

@@ -46,6 +46,11 @@ class WebPageAddress:
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
 
     @property
+    def filters(self) -> dict[str, str]:
+        """None for All Apps, whose list of websites no filter narrows."""
+        return self.query.filters if self.app_id else {}
+
+    @property
     def window(self) -> tuple[datetime | None, datetime]:
         return self.query.window(self.now)
 
@@ -61,12 +66,12 @@ class WebPageAddress:
                 for name, day in (("from", first), ("to", last))
                 if day is not None
             }
-        return {"app_id": self.app_id or "", **shown, **self.query.filters}
+        return {"app_id": self.app_id or "", **shown, **self.filters}
 
 
 def web_selection(address: WebPageAddress, app_id: str) -> WebSelection:
     start, end = address.window
-    return WebSelection(app_id, start, end, address.query.filters)
+    return WebSelection(app_id, start, end, address.filters)
 
 
 def web_path(address: WebPageAddress, route: str) -> str:
@@ -85,7 +90,7 @@ def web_url(address: WebPageAddress, route: str, **changes: str | None) -> str:
 
 def toggle_url(address: WebPageAddress, route: str, name: str, value: str) -> str:
     """The page with this filter, or without it when it is on."""
-    on = address.query.filters.get(name) == value
+    on = address.filters.get(name) == value
     return web_url(address, route, **{name: None if on else value})
 
 
@@ -101,9 +106,11 @@ def web_page_context(address: WebPageAddress, area: str) -> Context:
     """What the page `dashboard.<area>.page` shares with the others about a website: its time pills,
     its dates and its filters."""
     page = f"dashboard.{area}.page"
-    filters = address.query.filters
+    filters = address.filters
     first, last = address.query.days or (None, None)
     kept = {"app_id": address.app_id or "", **filters}
+    # Read when both dates are left empty.
+    hours = {} if address.query.days else {"hours": str(address.query.hours)}
     return {
         "app_id": address.app_id,
         "hours": address.query.hours if address.query.days is None else _NO_PILL,
@@ -112,7 +119,7 @@ def web_page_context(address: WebPageAddress, area: str) -> Context:
         "page_url": web_path(address, page),
         "filter_bar": {
             "url": web_path(address, page),
-            "kept": kept,
+            "kept": {**kept, **hours},
             "from_day": first.isoformat() if first else "",
             "to_day": last.isoformat() if last else "",
             "first_day": FIRST_DAY.isoformat(),

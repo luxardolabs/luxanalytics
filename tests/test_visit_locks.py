@@ -415,7 +415,7 @@ async def test_what_an_erasure_leaves_is_what_the_events_left_say(
     again = [await _rows(db, table) for table in (PageView, Visit)]
     assert left[0] and left[1]
     for table in (0, 1):
-        assert set(left[table]) <= set(again[table])
+        assert all(row in again[table] for row in left[table])
 
 
 @pytest.mark.parametrize("crosses", [False, True], ids=["control", "crosses midnight"])

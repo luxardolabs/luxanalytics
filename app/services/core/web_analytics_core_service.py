@@ -9,8 +9,13 @@ from sqlalchemy import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.telemetry import create_service_span
-from app.core.timeline import filled_timeline, next_bucket, timeline_bucket
-from app.crud.web_crud import MISSING, TIMINGS, web_crud
+from app.core.timeline import (
+    LONGEST_BUCKET,
+    filled_timeline,
+    next_bucket,
+    timeline_bucket,
+)
+from app.crud.web_crud import MISSING, STEPS_SHOWN, TIMINGS, web_crud
 from app.schemas.web_analytics_schema import (
     PageDwell,
     TimelinePoint,
@@ -96,20 +101,20 @@ class WebAnalyticsCoreService:
         with create_service_span(
             "WebAnalyticsCoreService", "timeline", app_id=selection.app_id
         ):
-            span = selection.end - selection.start if selection.start else None
-            hours = math.ceil(span / timedelta(hours=1)) if span else 0
-            key, _ = timeline_bucket(hours)
+            first, last = await web_crud.view_span(self.db, selection)
+            if first is None or last is None:
+                return []
+            # The buckets fit what is drawn: a filtered visit is counted whole, past the end of the
+            # range too, and a range may begin long before the website did.
+            until = max(selection.end - timedelta(microseconds=1), last)
+            since = selection.start or first
+            key, _ = timeline_bucket(math.ceil((until - since) / timedelta(hours=1)))
+            if key == LONGEST_BUCKET:
+                since = first
             counted = await web_crud.timeline(self.db, selection, key)
-            # A filtered visit is counted whole, past the end of the range too.
-            last = max(
-                [
-                    selection.end - timedelta(microseconds=1),
-                    *(start for start, _ in counted),
-                ]
-            )
             return [
                 TimelinePoint(start=start, end=next_bucket(key, start), views=views)
-                for start, views in filled_timeline(counted, key, selection.start, last)
+                for start, views in filled_timeline(counted, key, since, until)
             ]
 
     async def pages(self, selection: WebSelection) -> list[dict[str, Any]]:
@@ -164,8 +169,8 @@ class WebAnalyticsCoreService:
 
     async def visit(
         self, app_id: str, session_id: str
-    ) -> tuple[WebsiteVisit, list[VisitStep]] | None:
-        """A visit, and the pages and actions of it in order."""
+    ) -> tuple[WebsiteVisit, list[VisitStep], bool] | None:
+        """A visit, its first pages and actions in order, and whether there are more."""
         with create_service_span(
             "WebAnalyticsCoreService", "visit", app_id=app_id, session_id=session_id
         ):
@@ -191,7 +196,8 @@ class WebAnalyticsCoreService:
                 )
             ]
             steps.sort(key=lambda step: (step.at, not step.is_page))
-            return WebsiteVisit.model_validate(visit), steps
+            more = len(steps) > STEPS_SHOWN
+            return WebsiteVisit.model_validate(visit), steps[:STEPS_SHOWN], more
 
     async def websites(
         self, app_ids: Collection[str], start: datetime | None, end: datetime

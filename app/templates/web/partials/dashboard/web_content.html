@@ -69,7 +69,7 @@
     {% call data_table(["Page", {"label": "Views", "class": "text-right"}, {"label": "Visitors", "class": "text-right"}, {"label": "Median time", "class": "text-right"}]) %}
         {% for page in pages %}
         <tr class="hover:bg-surface-10/50 transition-colors">
-            {% call td() %}<a href="{{ page.url }}" {% if page.active %}aria-current="true"{% endif %} title="{{ page.path }}" class="block max-w-xl truncate font-medium hover:text-brand-500 {% if page.active %}text-brand-500{% else %}text-fg{% endif %}">{{ page.path }}</a>{% endcall %}
+            {% call td() %}<{% if page.url %}a href="{{ page.url }}"{% else %}span{% endif %} {% if page.active %}aria-current="true"{% endif %} title="{{ page.path }}" class="block max-w-xl truncate font-medium hover:text-brand-500 {% if page.active %}text-brand-500{% else %}text-fg{% endif %}">{{ page.path }}</{{ 'a' if page.url else 'span' }}>{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ page.views | number_format }}{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ page.visitors | number_format }}{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ (page.median_seconds ~ "s") if page.median_seconds is not none else "—" }}{% endcall %}

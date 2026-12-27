@@ -17,24 +17,28 @@ from sqlalchemy import (
     Integer,
     Row,
     SQLColumnExpression,
-    Subquery,
     Text,
     and_,
+    any_,
     case,
     cast,
+    column,
     desc,
     func,
     literal,
     select,
+    true,
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from app.core.visible_text import DRAWN
+from app.core.constants import VISITOR_NOT_KEPT
 from app.crud._event_predicates import (
+    ACTION_NAMES,
     ACTIONS,
-    PATH_LENGTH,
     Conditions,
+    action_done,
     bucket_of,
 )
 from app.models.event_model import Event
@@ -45,7 +49,7 @@ from app.schemas.web_analytics_schema import NO_REFERRER, WebSelection
 PAGES_SHOWN = 50
 VALUES_SHOWN = 10
 TRANSITIONS_SHOWN = 50
-# One visit's page views, and as many of its actions: a sender can make them without end.
+# One visit's pages and actions: a sender can make them without end.
 STEPS_SHOWN = 200
 # The statuses of a page that is not there.
 MISSING = (404, 410)
@@ -73,38 +77,37 @@ def _joined(
     return func.nullif(func.concat_ws(separator, *values), "")
 
 
-# What each breakdown shows for a visit. NULL is no value, and leaves the visit out.
-_BREAKDOWNS: dict[str, ColumnElement[Any]] = {
-    "entry": Visit.entry.expression,
-    "exit": Visit.exit.expression,
-    "referrer": func.coalesce(Visit.referrer_host, NO_REFERRER),
-    "campaign": _joined(" / ", Visit.utm_source, Visit.utm_medium, Visit.utm_campaign),
-    "country": Visit.country.expression,
-    "city": case(
-        (Visit.city.isnot(None), _joined(", ", Visit.city, Visit.region, Visit.country))
-    ),
-    "browser": Visit.browser.expression,
-    "os": Visit.os.expression,
-    "device_type": Visit.device_type.expression,
-}
+def _breakdowns(visit: type[Visit]) -> dict[str, ColumnElement[Any]]:
+    """What each breakdown shows for a visit. NULL is no value, and leaves the visit out."""
+    return {
+        "entry": visit.entry.expression,
+        "exit": visit.exit.expression,
+        "referrer": func.coalesce(visit.referrer_host, NO_REFERRER),
+        "campaign": _joined(
+            " / ", visit.utm_source, visit.utm_medium, visit.utm_campaign
+        ),
+        "country": visit.country.expression,
+        "city": case(
+            (
+                visit.city.isnot(None),
+                _joined(", ", visit.city, visit.region, visit.country),
+            )
+        ),
+        "browser": visit.browser.expression,
+        "os": visit.os.expression,
+        "device_type": visit.device_type.expression,
+    }
 
 
-def _said(key: str) -> ColumnElement[str | None]:
-    text = func.left(Event.properties[key].astext, PATH_LENGTH)
-    return case((text.regexp_match(DRAWN), text))
+_BREAKDOWNS = _breakdowns(Visit)
 
 
-def _done() -> ColumnElement[str]:
-    """What was done, as "Link: apps.example": by the name the site gave it, or else where it led."""
-    return func.concat_ws(
-        ": ",
-        case(ACTIONS, value=Event.name),
-        func.coalesce(_said("label"), _said("link_host"), _said("file")),
-    )
+def _bounced(visit: type[Visit] = Visit) -> ColumnElement[int]:
+    return func.count().filter(visit.page_views == 1)
 
 
-_BOUNCED = func.count().filter(Visit.page_views == 1)
-_ACTED = func.count().filter(Visit.actions > 0)
+def _acted(visit: type[Visit] = Visit) -> ColumnElement[int]:
+    return func.count().filter(visit.actions > 0)
 
 
 def _began(table: type[PageView | Visit], selection: WebSelection) -> Conditions:
@@ -114,20 +117,18 @@ def _began(table: type[PageView | Visit], selection: WebSelection) -> Conditions
     ]
 
 
-def _since(
-    table: type[Event | PageView], selection: WebSelection
-) -> list[ColumnElement[bool]]:
-    """The website's, from the start of the range: what belongs to a visit arrived with it or after."""
+def _since(selection: WebSelection) -> Conditions:
+    """The website's page views from the start of the range: a visit's arrived with it or after."""
     return [
-        table.app_id == selection.app_id,
-        *([table.received_at >= selection.start] if selection.start else []),
+        PageView.app_id == selection.app_id,
+        *([PageView.received_at >= selection.start] if selection.start else []),
     ]
 
 
 def _saw(selection: WebSelection, path: str) -> ColumnElement[bool]:
     return Visit.session_id.in_(
         select(PageView.session_id).where(
-            *_since(PageView, selection),
+            *_since(selection),
             _KEPT,
             PageView.views > 0,
             PageView.path == path,
@@ -138,7 +139,7 @@ def _saw(selection: WebSelection, path: str) -> ColumnElement[bool]:
 def _missed(selection: WebSelection, path: str) -> ColumnElement[bool]:
     return Visit.session_id.in_(
         select(PageView.session_id).where(
-            *_since(PageView, selection),
+            *_since(selection),
             _KEPT,
             PageView.views > 0,
             PageView.path == path,
@@ -147,15 +148,8 @@ def _missed(selection: WebSelection, path: str) -> ColumnElement[bool]:
     )
 
 
-def _did(selection: WebSelection, action: str) -> ColumnElement[bool]:
-    return Visit.session_id.in_(
-        select(Event.session_id).where(
-            *_since(Event, selection),
-            Event.name.in_(ACTIONS),
-            Event.session_id.isnot(None),
-            _done() == action,
-        )
-    )
+def _did(_selection: WebSelection, action: str) -> ColumnElement[bool]:
+    return literal(action) == any_(Visit.did)
 
 
 # The filters that are no column of the visit.
@@ -186,7 +180,7 @@ def _of_visits(selection: WebSelection) -> Conditions:
     if not selection.filters:
         return [PageView.app_id == selection.app_id, *_began(PageView, selection)]
     return [
-        *_since(PageView, selection),
+        *_since(selection),
         _KEPT,
         PageView.session_id.in_(select(Visit.session_id).where(*_visited(selection))),
     ]
@@ -258,7 +252,7 @@ class WebCRUD:
         return (
             await db.execute(
                 select(
-                    func.count(), _BOUNCED, _ACTED, func.avg(Visit.page_views)
+                    func.count(), _bounced(), _acted(), func.avg(Visit.page_views)
                 ).where(*_visited(selection))
             )
         ).one()
@@ -268,8 +262,14 @@ class WebCRUD:
     ) -> dict[str, list[Row[Any]]]:
         """{dimension: its `limit` commonest (value, visits, bounces, acted)}. A visit that lacks one
         is left out of it, but for the referrer: a visit without one is counted as NO_REFERRER."""
+        # Read once, however many filters pick them.
+        visit = aliased(
+            Visit,
+            select(Visit).where(*_visited(selection)).cte("chosen"),
+            name="chosen",
+        )
         commonest = []
-        for name, shown in _BREAKDOWNS.items():
+        for name, shown in _breakdowns(visit).items():
             value = shown.label("value")
             commonest.append(
                 select(
@@ -277,10 +277,10 @@ class WebCRUD:
                         literal(name, Text).label("dimension"),
                         value,
                         func.count().label("visits"),
-                        _BOUNCED.label("bounces"),
-                        _ACTED.label("acted"),
+                        _bounced(visit).label("bounces"),
+                        _acted(visit).label("acted"),
                     )
-                    .where(*_visited(selection), shown.isnot(None))
+                    .where(shown.isnot(None))
                     .group_by(value)
                     .order_by(desc("visits"), value)
                     .limit(limit)
@@ -302,17 +302,27 @@ class WebCRUD:
     ) -> list[Row[Any]]:
         """(value, visits, bounces, acted) of the VALUES_SHOWN commonest things done; a visit that
         did one twice counts once."""
-        done = (
-            select(Event.session_id, _done().label("value"))
-            .where(
-                *_since(Event, selection),
-                Event.name.in_(ACTIONS),
-                Event.session_id.isnot(None),
-            )
-            .distinct()
-            .subquery("done")
+        names = (
+            func.unnest(Visit.did)
+            .table_valued(column("value", Text), name="names")
+            .render_derived()
         )
-        return await self._visits_of(db, selection, done)
+        value = names.c.value
+        result = await db.execute(
+            select(
+                value,
+                func.count().label("visits"),
+                _bounced().label("bounces"),
+                _acted().label("acted"),
+            )
+            .select_from(Visit)
+            .join(names, true())
+            .where(*_visited(selection))
+            .group_by(value)
+            .order_by(desc("visits"), value)
+            .limit(VALUES_SHOWN)
+        )
+        return list(result.all())
 
     async def visits_by_missing_page(
         self, db: AsyncSession, selection: WebSelection
@@ -321,7 +331,7 @@ class WebCRUD:
         missed = (
             select(PageView.session_id, PageView.path.label("value"))
             .where(
-                *_since(PageView, selection),
+                *_since(selection),
                 _KEPT,
                 PageView.views > 0,
                 PageView.status.in_(MISSING),
@@ -329,26 +339,33 @@ class WebCRUD:
             .distinct()
             .subquery("missed")
         )
-        return await self._visits_of(db, selection, missed)
-
-    async def _visits_of(
-        self, db: AsyncSession, selection: WebSelection, values: Subquery
-    ) -> list[Row[Any]]:
         result = await db.execute(
             select(
-                values.c.value,
+                missed.c.value,
                 func.count().label("visits"),
-                _BOUNCED.label("bounces"),
-                _ACTED.label("acted"),
+                _bounced().label("bounces"),
+                _acted().label("acted"),
             )
             .select_from(Visit)
-            .join(values, Visit.session_id == values.c.session_id)
+            .join(missed, Visit.session_id == missed.c.session_id)
             .where(*_visited(selection))
-            .group_by(values.c.value)
-            .order_by(desc("visits"), values.c.value)
+            .group_by(missed.c.value)
+            .order_by(desc("visits"), missed.c.value)
             .limit(VALUES_SHOWN)
         )
         return list(result.all())
+
+    async def view_span(
+        self, db: AsyncSession, selection: WebSelection
+    ) -> Row[datetime | None, datetime | None]:
+        """When the first and the last of the selection's page views began; NULL without any."""
+        return (
+            await db.execute(
+                select(
+                    func.min(PageView.received_at), func.max(PageView.received_at)
+                ).where(*_viewed(selection))
+            )
+        ).one()
 
     async def timeline(
         self, db: AsyncSession, selection: WebSelection, bucket_key: str
@@ -393,7 +410,7 @@ class WebCRUD:
     async def visit_pages(
         self, db: AsyncSession, app_id: str, session_id: str
     ) -> list[PageView]:
-        """The first STEPS_SHOWN page views of a visit, in order."""
+        """The first page views of a visit, one more than STEPS_SHOWN, in order."""
         result = await db.execute(
             select(PageView)
             .where(
@@ -403,23 +420,30 @@ class WebCRUD:
                 PageView.views > 0,
             )
             .order_by(PageView.viewed_at, PageView.first_event_id)
-            .limit(STEPS_SHOWN)
+            .limit(STEPS_SHOWN + 1)
         )
         return list(result.scalars().all())
 
     async def visit_actions(
         self, db: AsyncSession, app_id: str, session_id: str
     ) -> list[Row[datetime, str]]:
-        """(when, what) of the first STEPS_SHOWN things done in a visit, in order."""
+        """(when, what) of the first things done in a visit, one more than STEPS_SHOWN, in order."""
         result = await db.execute(
-            select(Event.timestamp, _done().label("done"))
+            select(
+                Event.timestamp,
+                action_done(*(Event.properties[k].astext for k in ACTION_NAMES)).label(
+                    "done"
+                ),
+            )
             .where(
                 Event.app_id == app_id,
                 Event.session_id == session_id,
-                Event.name.in_(ACTIONS),
+                Event.name.in_(tuple(ACTIONS)),
+                Event.properties[VISITOR_NOT_KEPT].astext.is_(None),
+                func.nullif(Event.device_id, "").isnot(None),
             )
             .order_by(Event.timestamp, Event.id)
-            .limit(STEPS_SHOWN)
+            .limit(STEPS_SHOWN + 1)
         )
         return list(result.all())
 
@@ -435,8 +459,8 @@ class WebCRUD:
             select(
                 Visit.app_id,
                 func.count().label("visits"),
-                _BOUNCED.label("bounces"),
-                _ACTED.label("acted"),
+                _bounced().label("bounces"),
+                _acted().label("acted"),
                 func.count(func.distinct(Visit.visitor_id)).label("visitors"),
             )
             .where(

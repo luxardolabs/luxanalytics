@@ -40,6 +40,7 @@ _PAGE = "dashboard.web.page"
 _VISITS_PAGE = "dashboard.web_visits.page"
 VISITS_PER_PAGE = 50
 NEWEST_VISITS = 10
+LONGEST_ADDRESS = 7500
 
 # (title, the core's dimension, also its filter), in page order.
 _BREAKDOWNS = (
@@ -276,12 +277,13 @@ class WebViewService:
             )
             if found is None:
                 return {"visit": None}
-            visit, steps = found
+            visit, steps, more = found
             return {
                 "visit": self._visit(visit),
-                "began": visit.started_at,
+                "began": visit.received_at,
                 "exit": visit.exit,
                 "steps": steps,
+                "more_steps": more,
                 # Everything else that arrived for this visit, event by event.
                 "events_url": panel_url(
                     self._request,
@@ -320,9 +322,11 @@ class WebViewService:
             return sorted(rows, key=lambda row: (-row["visits"], row["name"]))
 
     def _link(self, name: str, value: str) -> Context:
+        url = toggle_url(self._address, _PAGE, name, value)
         return {
-            "url": toggle_url(self._address, _PAGE, name, value),
-            "active": self._address.query.filters.get(name) == value,
+            # A web server answers a longer address with an error.
+            "url": url if len(url) <= LONGEST_ADDRESS else None,
+            "active": self._address.filters.get(name) == value,
         }
 
     def _rows(self, name: str, values: list[ValueVisits]) -> list[Context]:

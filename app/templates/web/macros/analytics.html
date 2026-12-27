@@ -127,12 +127,12 @@ Usage:
         {% for row in rows %}
         <tr class="group">
             <td class="py-0.5 pr-2">
-                <a href="{{ row.url }}" {% if row.active %}aria-current="true"{% endif %}
+                <{% if row.url %}a href="{{ row.url }}"{% else %}span{% endif %} {% if row.active %}aria-current="true"{% endif %}
                    title="{{ row.text }}{% if row.active %} (filtered, click to remove){% endif %}"
                    class="relative block rounded px-2 py-1 truncate hover:text-brand-500 {% if row.active %}text-brand-500 font-medium{% else %}text-slate-300{% endif %}">
                     <span class="absolute inset-y-0 left-0 w-[var(--bar-w)] rounded bg-brand-500/15 group-hover:bg-brand-500/25" style="--bar-w: {{ row.share }}%" aria-hidden="true"></span>
                     <span class="relative">{{ row.text }}</span>
-                </a>
+                </{{ 'a' if row.url else 'span' }}>
             </td>
             <td class="text-right tabular-nums text-fg">{{ row.visits | number_format }}</td>
             <td class="text-right tabular-nums text-fg-subtle">{{ row.bounce_rate }}</td>

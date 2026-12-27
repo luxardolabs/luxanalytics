@@ -12,10 +12,10 @@ from sqlalchemy import (
     ColumnElement,
     Integer,
     Select,
-    SQLColumnExpression,
     String,
     Subquery,
     Text,
+    Update,
     and_,
     bindparam,
     case,
@@ -27,17 +27,21 @@ from sqlalchemy import (
     select,
     true,
     tuple_,
+    update,
 )
 from sqlalchemy.dialects.postgresql import Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
-from app.core.visible_text import DRAWN, DRAWN_TEXT
+from app.core.visible_text import DRAWN
 from app.crud._event_predicates import (
+    ACTION_NAMES,
     ACTIONS,
     PATH_LENGTH,
     VIEWED,
+    action_done,
+    label_of,
     number_or_null,
     page_view_key,
 )
@@ -47,9 +51,9 @@ from app.models.event_model import Event
 from app.models.page_view_model import PageView
 from app.models.visit_model import Visit
 
-# A holder of the app's DSN can send long labels.
-LABEL_LENGTH = 200
 LONGEST_POST_WAIT_MS = 1000
+# A sender can name actions without end.
+DID_KEPT = 50
 
 LEFT = "page_left"
 
@@ -80,13 +84,18 @@ _LARGEST = (
 )
 
 
-def _drawn(value: SQLColumnExpression[Any]) -> ColumnElement[str | None]:
-    """The value without the characters at its ends that draw nothing; NULL when no other is left."""
-    return func.substring(value, DRAWN_TEXT)
+# `did` is written by itself (_merge_did).
+_VISIT_COLUMNS = [c for c in Visit.__table__.columns if c.name != "did"]
 
 
-def _label(value: SQLColumnExpression[Any]) -> ColumnElement[str | None]:
-    return _drawn(func.left(_drawn(value), LABEL_LENGTH))
+def _chosen(some: bool) -> ColumnElement[bool]:
+    """The events of the website `site`, or `some` of them, those of `added`."""
+    # By id alone, or a planner with old statistics reads all of the site's events for one post's.
+    return (
+        Event.id.in_(bindparam("added", expanding=True))
+        if some
+        else Event.app_id == bindparam("site")
+    )
 
 
 def _sent(some: bool) -> Subquery:
@@ -107,12 +116,6 @@ def _sent(some: bool) -> Subquery:
         .render_derived(with_types=True)
     )
     path = func.left(said.c.screen, PATH_LENGTH)
-    # By id alone, or a planner with old statistics reads all of the site's events for one post's.
-    chosen = (
-        Event.id.in_(bindparam("added", expanding=True))
-        if some
-        else Event.app_id == bindparam("site")
-    )
     return (
         select(
             Event.id,
@@ -142,12 +145,12 @@ def _sent(some: bool) -> Subquery:
                 ).label(key)
                 for key in _LARGEST
             ),
-            *(_label(said.c[key]).label(key) for key in _ARRIVAL),
-            _label(Event.device_type).label("device_type"),
+            *(label_of(said.c[key]).label(key) for key in _ARRIVAL),
+            label_of(Event.device_type).label("device_type"),
         )
         .select_from(Event)
         .join(said, true())
-        .where(chosen, Event.name != SCRIPT_FAILED)
+        .where(_chosen(some), Event.name != SCRIPT_FAILED)
         # Kept apart, or the planner sorts the values as sent and cuts them afterwards.
         .offset(0)
         .subquery("sent")
@@ -236,7 +239,7 @@ def _visits(some: bool) -> Select[Any]:
         .subquery("rows")
     )
     return (
-        select(*(rows.c[c.name] for c in Visit.__table__.columns))
+        select(*(rows.c[c.name] for c in _VISIT_COLUMNS))
         .where(rows.c.nth == 1)
         .order_by(rows.c.session_id)
     )
@@ -286,7 +289,7 @@ def _merge_page_views(some: bool) -> Insert:
 def _merge_visits(some: bool) -> Insert:
     table = Base.metadata.tables["visits"]
     insert = pg_insert(table).from_select(
-        [c.name for c in table.columns], _visits(some)
+        [c.name for c in _VISIT_COLUMNS], _visits(some)
     )
     ours, new = table.c, insert.excluded
     first = tuple_(new.page_views == 0, new.started_at, new.first_event_id) < (
@@ -320,6 +323,73 @@ def _merge_visits(some: bool) -> Insert:
     )
 
 
+@cache
+def _merge_did(some: bool) -> Update:
+    """Add the names of what was done to the rows _merge_visits left. The first DID_KEPT of all the
+    names are the first of each part's first ones, so any order and any batches keep the same."""
+    said = (
+        func.jsonb_to_record(
+            case(
+                (func.jsonb_typeof(Event.properties) == "object", Event.properties),
+                else_=func.jsonb_build_object(),
+            )
+        )
+        .table_valued(
+            *(column(key, Text) for key in (*ACTION_NAMES, VISITOR_NOT_KEPT)),
+            name="said",
+        )
+        .render_derived(with_types=True)
+    )
+    done = (
+        select(
+            Event.session_id,
+            action_done(*(said.c[key] for key in ACTION_NAMES)).label("name"),
+        )
+        .select_from(Event)
+        .join(said, true())
+        .where(
+            _chosen(some),
+            Event.name.in_(tuple(ACTIONS)),
+            said.c[VISITOR_NOT_KEPT].is_(None),
+            func.nullif(Event.session_id, "").isnot(None),
+            func.nullif(Event.device_id, "").isnot(None),
+        )
+        .distinct()
+        .subquery("done")
+    )
+    ranked = select(
+        done,
+        func.row_number()
+        .over(partition_by=done.c.session_id, order_by=done.c.name)
+        .label("nth"),
+    ).subquery("ranked")
+    new = (
+        select(ranked.c.session_id, func.array_agg(ranked.c.name).label("did"))
+        .where(ranked.c.nth <= DID_KEPT)
+        .group_by(ranked.c.session_id)
+        .subquery("new")
+    )
+    visits = Base.metadata.tables["visits"]
+    each = func.unnest(func.array_cat(visits.c.did, new.c.did)).column_valued("each")
+    return (
+        update(visits)
+        .where(
+            visits.c.app_id == bindparam("site"),
+            visits.c.session_id == new.c.session_id,
+        )
+        .values(
+            did=func.array(
+                select(each)
+                .distinct()
+                .order_by(each)
+                .limit(DID_KEPT)
+                .correlate(visits, new)
+                .scalar_subquery()
+            )
+        )
+    )
+
+
 class VisitCRUD:
     async def share(self, db: AsyncSession, app_id: str) -> None:
         """Before a post stores its first row, when it is a website's or no app's yet. It waits for
@@ -335,7 +405,7 @@ class VisitCRUD:
         values: dict[str, Any] = {"site": app_id}
         if event_ids is not None:
             values["added"] = list(event_ids)
-        for merge in (_merge_page_views, _merge_visits):
+        for merge in (_merge_page_views, _merge_visits, _merge_did):
             await db.execute(merge(event_ids is not None), values)
 
     async def rebuild(self, db: AsyncSession, app_id: str) -> None:

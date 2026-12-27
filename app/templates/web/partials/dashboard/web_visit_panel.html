@@ -36,8 +36,8 @@
                     </li>
                     {% endfor %}
                 </ol>
-                {% if visit.pages + visit.actions > steps | length %}
-                <p class="text-xs text-fg-subtle mt-3">The first {{ steps | length }} steps of {{ (visit.pages + visit.actions) | number_format }}. The visit ended on {{ exit }}.</p>
+                {% if more_steps %}
+                <p class="text-xs text-fg-subtle mt-3">Only the first {{ steps | length }} steps are shown. The visit ended on {{ exit }}.</p>
                 {% endif %}
             {% endcall %}
 
