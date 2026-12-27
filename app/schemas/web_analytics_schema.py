@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 # The referrer of a visit that names none.
 NO_REFERRER = "Direct or unknown"
@@ -103,27 +103,19 @@ class TimelinePoint(BaseModel):
 
 
 class WebsiteVisit(BaseModel):
-    """A visit as `visits` holds it: how it arrived, where it began and ended, how much it did."""
-
-    model_config = ConfigDict(from_attributes=True)
+    """One visit: how it arrived, where it began and ended, how much it did."""
 
     session_id: str
-    started_at: datetime
     received_at: datetime
     page_views: int
     actions: int
-    visible_ms: float | None
+    seconds: int | None
     entry: str | None
     exit: str | None
-    referrer_host: str | None
-    utm_source: str | None
-    utm_medium: str | None
-    utm_campaign: str | None
-    country: str | None
-    city: str | None
-    browser: str | None
-    os: str | None
-    device_type: str | None
+    # The referrer and the campaign's tags; the city and the country; the device, browser and system.
+    came_by: list[str]
+    place: list[str]
+    used: list[str]
 
 
 class VisitStep(BaseModel):

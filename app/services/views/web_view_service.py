@@ -374,27 +374,15 @@ class WebViewService:
         }
 
     def _visit(self, visit: WebsiteVisit) -> Context:
-        campaign = " / ".join(
-            tag
-            for tag in (visit.utm_source, visit.utm_medium, visit.utm_campaign)
-            if tag
-        )
         return {
             "at": visit.received_at,
-            "place": ", ".join(part for part in (visit.city, visit.country) if part),
-            "with": ", ".join(
-                part for part in (visit.device_type, visit.browser, visit.os) if part
-            ),
-            "source": ", ".join(
-                part for part in (visit.referrer_host, campaign) if part
-            )
-            or NO_REFERRER,
+            "place": ", ".join(visit.place),
+            "with": ", ".join(visit.used),
+            "source": ", ".join(visit.came_by) or NO_REFERRER,
             "entry": visit.entry,
             "pages": visit.page_views,
             "actions": visit.actions,
-            "seconds": None
-            if visit.visible_ms is None
-            else round(visit.visible_ms / 1000),
+            "seconds": visit.seconds,
             "url": panel_url(
                 self._request,
                 "dashboard.web_visits.detail_panel",

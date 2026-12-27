@@ -15,6 +15,7 @@ from app.core.timeline import (
     timeline_bucket,
 )
 from app.crud.web_crud import MISSING, STEPS_SHOWN, TIMINGS, web_crud
+from app.models.visit_model import Visit
 from app.schemas.web_analytics_schema import (
     PageDwell,
     TimelinePoint,
@@ -43,6 +44,28 @@ def _value_visits(rows: Sequence[Row[Any]]) -> list[ValueVisits]:
         )
         for row in rows
     ]
+
+
+def _known(*values: str | None) -> list[str]:
+    return [value for value in values if value]
+
+
+def _website_visit(visit: Visit) -> WebsiteVisit:
+    campaign = " / ".join(
+        _known(visit.utm_source, visit.utm_medium, visit.utm_campaign)
+    )
+    return WebsiteVisit(
+        session_id=visit.session_id,
+        received_at=visit.received_at,
+        page_views=visit.page_views,
+        actions=visit.actions,
+        seconds=None if visit.visible_ms is None else round(visit.visible_ms / 1000),
+        entry=visit.entry,
+        exit=visit.exit,
+        came_by=_known(visit.referrer_host, campaign),
+        place=_known(visit.city, visit.country),
+        used=_known(visit.device_type, visit.browser, visit.os),
+    )
 
 
 class WebAnalyticsCoreService:
@@ -162,7 +185,7 @@ class WebAnalyticsCoreService:
             visits, total = await web_crud.visits(
                 self.db, selection, skip=skip, limit=limit
             )
-            return [WebsiteVisit.model_validate(visit) for visit in visits], total
+            return [_website_visit(visit) for visit in visits], total
 
     async def visit(
         self, app_id: str, session_id: str
@@ -194,7 +217,7 @@ class WebAnalyticsCoreService:
             ]
             steps.sort(key=lambda step: (step.at, not step.is_page))
             more = len(steps) > STEPS_SHOWN
-            return WebsiteVisit.model_validate(visit), steps[:STEPS_SHOWN], more
+            return _website_visit(visit), steps[:STEPS_SHOWN], more
 
     async def websites(
         self, app_ids: Collection[str], start: datetime | None, end: datetime
