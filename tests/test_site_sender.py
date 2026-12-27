@@ -741,9 +741,8 @@ async def test_no_post_queues_for_a_connection(
                 asyncio.create_task(browser.post("/_lx/e", content=b"{}"))
                 for _ in range(200)
             ]
-            while sum(post.done() for post in posts) < 150:
-                await asyncio.sleep(0.01)
-            assert waiting == 50
+            _, left = await asyncio.wait(posts, timeout=2)
+            assert (len(left), waiting) == (50, 50)
             gives_up.set()
             answers = await asyncio.gather(*posts)
             await browser.post("/_lx/e", content=b"{}")
