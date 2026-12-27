@@ -14,8 +14,11 @@ from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
+    CompoundSelect,
     Integer,
+    Result,
     Row,
+    Select,
     SQLColumnExpression,
     Text,
     and_,
@@ -31,7 +34,7 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.sql.base import ReadOnlyColumnCollection
 
 from app.core.constants import VISITOR_NOT_KEPT
 from app.crud._event_predicates import (
@@ -41,6 +44,7 @@ from app.crud._event_predicates import (
     action_done,
     bucket_of,
 )
+from app.crud._planning import never_row_by_row
 from app.models.event_model import Event
 from app.models.page_view_model import PageView
 from app.models.visit_model import Visit
@@ -77,36 +81,57 @@ def _joined(
     return func.nullif(func.concat_ws(separator, *values), "")
 
 
-def _breakdowns(visit: type[Visit]) -> dict[str, ColumnElement[Any]]:
+Columns = ReadOnlyColumnCollection[str, Any]
+
+
+def _breakdowns(visit: Columns) -> dict[str, ColumnElement[Any]]:
     """What each breakdown shows for a visit. NULL is no value, and leaves the visit out."""
     return {
-        "entry": visit.entry.expression,
-        "exit": visit.exit.expression,
+        "entry": visit.entry,
+        "exit": visit.exit,
         "referrer": func.coalesce(visit.referrer_host, NO_REFERRER),
         "campaign": _joined(
             " / ", visit.utm_source, visit.utm_medium, visit.utm_campaign
         ),
-        "country": visit.country.expression,
+        "country": visit.country,
         "city": case(
             (
                 visit.city.isnot(None),
                 _joined(", ", visit.city, visit.region, visit.country),
             )
         ),
-        "browser": visit.browser.expression,
-        "os": visit.os.expression,
-        "device_type": visit.device_type.expression,
+        "browser": visit.browser,
+        "os": visit.os,
+        "device_type": visit.device_type,
     }
 
 
-_BREAKDOWNS = _breakdowns(Visit)
+_VISIT = Visit.__table__.c
+_BREAKDOWNS = _breakdowns(_VISIT)
+# What _breakdowns, _bounced and _acted read.
+_BROKEN_DOWN = (
+    "entry",
+    "exit",
+    "referrer_host",
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "country",
+    "region",
+    "city",
+    "browser",
+    "os",
+    "device_type",
+    "page_views",
+    "actions",
+)
 
 
-def _bounced(visit: type[Visit] = Visit) -> ColumnElement[int]:
+def _bounced(visit: Columns = _VISIT) -> ColumnElement[int]:
     return func.count().filter(visit.page_views == 1)
 
 
-def _acted(visit: type[Visit] = Visit) -> ColumnElement[int]:
+def _acted(visit: Columns = _VISIT) -> ColumnElement[int]:
     return func.count().filter(visit.actions > 0)
 
 
@@ -190,11 +215,18 @@ def _viewed(selection: WebSelection) -> Conditions:
     return [*_of_visits(selection), PageView.views > 0]
 
 
+async def _read[*Read](
+    db: AsyncSession, query: Select[*Read] | CompoundSelect[*Read]
+) -> Result[*Read]:
+    await never_row_by_row(db)
+    return await db.execute(query)
+
+
 class WebCRUD:
     async def first_view_at(self, db: AsyncSession, app_id: str) -> datetime | None:
         """When the website's first page view that is still kept began."""
-        result = await db.execute(
-            select(func.min(PageView.received_at)).where(PageView.app_id == app_id)
+        result = await _read(
+            db, select(func.min(PageView.received_at)).where(PageView.app_id == app_id)
         )
         return result.scalar_one()
 
@@ -205,12 +237,13 @@ class WebCRUD:
         views = func.coalesce(func.sum(PageView.views), 0)
         unkept = func.sum(PageView.views).filter(~PageView.visitor_kept)
         return (
-            await db.execute(
+            await _read(
+                db,
                 select(
                     cast(views, Integer),
                     cast(func.coalesce(unkept, 0), Integer),
                     func.count(func.distinct(PageView.visitor_id)).filter(_KEPT),
-                ).where(*_viewed(selection))
+                ).where(*_viewed(selection)),
             )
         ).one()
 
@@ -238,10 +271,11 @@ class WebCRUD:
             .having(func.count() > 1)
             .subquery("returned")
         )
-        result = await db.execute(
+        result = await _read(
+            db,
             select(func.count())
             .select_from(here)
-            .join(returned, here.c.visitor_id == returned.c.visitor_id)
+            .join(returned, here.c.visitor_id == returned.c.visitor_id),
         )
         return result.scalar_one()
 
@@ -250,10 +284,11 @@ class WebCRUD:
     ) -> Row[int, int, int, float | None]:
         """(visits, those of a single page view, those that did something, page views per visit)."""
         return (
-            await db.execute(
+            await _read(
+                db,
                 select(
                     func.count(), _bounced(), _acted(), func.avg(Visit.page_views)
-                ).where(*_visited(selection))
+                ).where(*_visited(selection)),
             )
         ).one()
 
@@ -263,10 +298,11 @@ class WebCRUD:
         """{dimension: its `limit` commonest (value, visits, bounces, acted)}. A visit that lacks one
         is left out of it, but for the referrer: a visit without one is counted as NO_REFERRER."""
         # Read once, however many filters pick them.
-        visit = aliased(
-            Visit,
-            select(Visit).where(*_visited(selection)).cte("chosen"),
-            name="chosen",
+        visit = (
+            select(*(_VISIT[name] for name in _BROKEN_DOWN))
+            .where(*_visited(selection))
+            .cte("chosen")
+            .c
         )
         commonest = []
         for name, shown in _breakdowns(visit).items():
@@ -288,7 +324,7 @@ class WebCRUD:
                 )
             )
         found: dict[str, list[Row[Any]]] = {name: [] for name in _BREAKDOWNS}
-        rows: Sequence[Row[Any]] = (await db.execute(union_all(*commonest))).all()
+        rows: Sequence[Row[Any]] = (await _read(db, union_all(*commonest))).all()
         for row in rows:
             found[row.dimension].append(row)
         # A union keeps no order of its own.
@@ -308,7 +344,8 @@ class WebCRUD:
             .render_derived()
         )
         value = names.c.value
-        result = await db.execute(
+        result = await _read(
+            db,
             select(
                 value,
                 func.count().label("visits"),
@@ -320,7 +357,7 @@ class WebCRUD:
             .where(*_visited(selection))
             .group_by(value)
             .order_by(desc("visits"), value)
-            .limit(VALUES_SHOWN)
+            .limit(VALUES_SHOWN),
         )
         return list(result.all())
 
@@ -339,7 +376,8 @@ class WebCRUD:
             .distinct()
             .subquery("missed")
         )
-        result = await db.execute(
+        result = await _read(
+            db,
             select(
                 missed.c.value,
                 func.count().label("visits"),
@@ -351,47 +389,56 @@ class WebCRUD:
             .where(*_visited(selection))
             .group_by(missed.c.value)
             .order_by(desc("visits"), missed.c.value)
-            .limit(VALUES_SHOWN)
+            .limit(VALUES_SHOWN),
         )
         return list(result.all())
 
-    async def view_span(
+    async def first_plotted_at(
         self, db: AsyncSession, selection: WebSelection
-    ) -> Row[datetime | None, datetime | None]:
-        """When the first and the last of the selection's page views began; NULL without any."""
-        return (
-            await db.execute(
-                select(
-                    func.min(PageView.received_at), func.max(PageView.received_at)
-                ).where(*_viewed(selection))
-            )
-        ).one()
+    ) -> datetime | None:
+        """The first moment `timeline` counts a page view at."""
+        moment, _, chosen = self._plotted(selection)
+        result = await _read(db, select(func.min(moment)).where(*chosen))
+        return result.scalar_one()
 
     async def timeline(
         self, db: AsyncSession, selection: WebSelection, bucket_key: str
     ) -> list[tuple[datetime, int]]:
         """(bucket start, page views) per bucket that has any, oldest first."""
-        bucket = bucket_of(bucket_key, PageView.received_at).label("bucket")
-        result = await db.execute(
-            select(bucket, cast(func.sum(PageView.views), Integer).label("views"))
-            .where(*_viewed(selection))
+        moment, views, chosen = self._plotted(selection)
+        bucket = bucket_of(bucket_key, moment).label("bucket")
+        result = await _read(
+            db,
+            select(bucket, cast(func.sum(views), Integer).label("views"))
+            .where(*chosen)
             .group_by(bucket)
-            .order_by(bucket)
+            .order_by(bucket),
         )
         return [(row.bucket, row.views) for row in result.all()]
+
+    @staticmethod
+    def _plotted(
+        selection: WebSelection,
+    ) -> tuple[SQLColumnExpression[datetime], SQLColumnExpression[int], Conditions]:
+        """(when, how many page views, of which rows). A filtered visit's are all at its beginning, the
+        moment it is picked by: the days of a point then hold the visits the point counts."""
+        if selection.filters:
+            return Visit.received_at, Visit.page_views, _visited(selection)
+        return PageView.received_at, PageView.views, _viewed(selection)
 
     async def visits(
         self, db: AsyncSession, selection: WebSelection, *, skip: int, limit: int
     ) -> tuple[list[Visit], int]:
         """The selection's visits, the latest begun first, and how many there are."""
         chosen = _visited(selection)
-        total = await db.execute(select(func.count()).select_from(Visit).where(*chosen))
-        result = await db.execute(
+        total = await _read(db, select(func.count()).select_from(Visit).where(*chosen))
+        result = await _read(
+            db,
             select(Visit)
             .where(*chosen)
             .order_by(Visit.received_at.desc(), Visit.session_id)
             .offset(skip)
-            .limit(limit)
+            .limit(limit),
         )
         return list(result.scalars().all()), total.scalar_one()
 
@@ -455,7 +502,8 @@ class WebCRUD:
         end: datetime,
     ) -> list[Row[str, int, int, int, int]]:
         """(app_id, visits, bounces, acted, visitors) of each website that had a visit."""
-        result = await db.execute(
+        result = await _read(
+            db,
             select(
                 Visit.app_id,
                 func.count().label("visits"),
@@ -469,7 +517,7 @@ class WebCRUD:
                 Visit.received_at < end,
                 Visit.page_views > 0,
             )
-            .group_by(Visit.app_id)
+            .group_by(Visit.app_id),
         )
         return list(result.all())
 
@@ -477,7 +525,8 @@ class WebCRUD:
         self, db: AsyncSession, selection: WebSelection
     ) -> list[Row[str, int, int]]:
         """(path, page views, visitors) of the PAGES_SHOWN most viewed pages."""
-        result = await db.execute(
+        result = await _read(
+            db,
             select(
                 PageView.path,
                 cast(func.sum(PageView.views), Integer).label("views"),
@@ -488,7 +537,7 @@ class WebCRUD:
             .where(*_viewed(selection))
             .group_by(PageView.path)
             .order_by(desc("views"), PageView.path)
-            .limit(PAGES_SHOWN)
+            .limit(PAGES_SHOWN),
         )
         return list(result.all())
 
@@ -509,12 +558,13 @@ class WebCRUD:
             .where(*_viewed(selection), _KEPT)
             .subquery("moves")
         )
-        result = await db.execute(
+        result = await _read(
+            db,
             select(moves.c.page, moves.c.next_page, func.count().label("times"))
             .where(moves.c.page != moves.c.next_page)
             .group_by(moves.c.page, moves.c.next_page)
             .order_by(desc("times"), moves.c.page, moves.c.next_page)
-            .limit(TRANSITIONS_SHOWN)
+            .limit(TRANSITIONS_SHOWN),
         )
         return [(row.page, row.next_page, row.times) for row in result.all()]
 
@@ -541,7 +591,7 @@ class WebCRUD:
         )
         if paths is not None:
             query = query.where(PageView.path.in_(paths)).group_by(PageView.path)
-        return list((await db.execute(query)).all())
+        return list((await _read(db, query)).all())
 
     async def page_timings(
         self, db: AsyncSession, selection: WebSelection
@@ -568,7 +618,7 @@ class WebCRUD:
             .order_by(desc("whole_site"), desc("loads"), PageView.path)
             .limit(PAGES_SHOWN + 1)
         )
-        return list((await db.execute(query)).all())
+        return list((await _read(db, query)).all())
 
 
 web_crud = WebCRUD()

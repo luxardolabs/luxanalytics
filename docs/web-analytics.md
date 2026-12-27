@@ -165,8 +165,9 @@ Select the website in the dashboard's app menu. The **Web** page shows its visit
 
 - **A browser that keeps no id** would be a new visitor on every page. Its page views count as page views and in the pages' views, and make no visitor, no visit and no step in a journey; the page says how many there were.
 - **A long path** is cut to 500 characters, so pages that differ only after that are counted as one.
-- **What visitors did** knows up to 50 different things of each visit, the first by name. All of them count as actions.
+- **What visitors did** knows up to 20 different things of each visit, the first by name. All of them count as actions.
 - **The period before** is as long as the range and ends where it begins; a day still running is compared with as much time before it. There is no comparison when the website was not yet counted, or its events are already deleted, for part of that period. Shares change in points (`pts`), the other figures in percent.
+- **The chart under a filter** counts a visit's page views at the time the visit began, because that is when a filter picks it.
 - **A filter leaves out browsers that keep no id**, because they have no visit to pick.
 - **A visit or page view across the start of the time range** belongs to the range it began in, whole. Its time is the server's when its first event arrived.
 

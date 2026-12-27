@@ -366,8 +366,9 @@ async def test_an_address_no_page_makes_is_refused(
 
 
 async def test_a_point_of_the_chart_leads_to_its_days(
-    dashboard_client: AsyncClient, visits: None
+    dashboard_client: AsyncClient, db: AsyncSession, visits: None
 ) -> None:
+    await _view(db, "/", "before", at=NOW - timedelta(days=20))
     month = (await dashboard_client.get(f"/dashboard/web?app_id={SITE}&hours=720")).text
     day = f"{START:%Y-%m-%d}"
     assert f"app_id={SITE}\\u0026from={day}\\u0026to={day}" in month or (

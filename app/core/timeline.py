@@ -19,7 +19,6 @@ FIXED_BUCKETS = {
     "6hour": timedelta(hours=6),
     "1day": timedelta(days=1),
 }
-LONGEST_BUCKET = "1month"
 MAX_TIMELINE_POINTS = 200
 
 
@@ -28,7 +27,7 @@ def timeline_bucket(hours: int) -> tuple[str, str]:
     for most, key, name in _TIMELINE_BUCKETS:
         if 0 < hours <= most:
             return key, name
-    return LONGEST_BUCKET, "1 month"
+    return "1month", "1 month"
 
 
 def bucket_start(key: str, moment: datetime) -> datetime:

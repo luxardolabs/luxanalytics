@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.telemetry import create_service_span
 from app.core.timeline import (
-    LONGEST_BUCKET,
     filled_timeline,
     next_bucket,
     timeline_bucket,
@@ -101,16 +100,14 @@ class WebAnalyticsCoreService:
         with create_service_span(
             "WebAnalyticsCoreService", "timeline", app_id=selection.app_id
         ):
-            first, last = await web_crud.view_span(self.db, selection)
-            if first is None or last is None:
+            first = await web_crud.first_plotted_at(self.db, selection)
+            if first is None:
                 return []
-            # The buckets fit what is drawn: a filtered visit is counted whole, past the end of the
-            # range too, and a range may begin long before the website did.
-            until = max(selection.end - timedelta(microseconds=1), last)
-            since = selection.start or first
-            key, _ = timeline_bucket(math.ceil((until - since) / timedelta(hours=1)))
-            if key == LONGEST_BUCKET:
-                since = first
+            # The buckets fit what is drawn: a range may begin long before the website did.
+            until = selection.end - timedelta(microseconds=1)
+            since = max(selection.start, first) if selection.start else first
+            hours = math.ceil((until - since) / timedelta(hours=1))
+            key, _ = timeline_bucket(max(hours, 1))
             counted = await web_crud.timeline(self.db, selection, key)
             return [
                 TimelinePoint(start=start, end=next_bucket(key, start), views=views)

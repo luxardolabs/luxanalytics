@@ -15,7 +15,6 @@ from sqlalchemy import (
     String,
     Subquery,
     Text,
-    Update,
     and_,
     bindparam,
     case,
@@ -27,9 +26,8 @@ from sqlalchemy import (
     select,
     true,
     tuple_,
-    update,
 )
-from sqlalchemy.dialects.postgresql import Insert
+from sqlalchemy.dialects.postgresql import ARRAY, Insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,7 +51,7 @@ from app.models.visit_model import Visit
 
 LONGEST_POST_WAIT_MS = 1000
 # A sender can name actions without end.
-DID_KEPT = 50
+DID_KEPT = 20
 
 LEFT = "page_left"
 
@@ -84,25 +82,18 @@ _LARGEST = (
 )
 
 
-# `did` is written by itself (_merge_did).
-_VISIT_COLUMNS = [c for c in Visit.__table__.columns if c.name != "did"]
-
-
-def _chosen(some: bool) -> ColumnElement[bool]:
-    """The events of the website `site`, or `some` of them, those of `added`."""
-    # By id alone, or a planner with old statistics reads all of the site's events for one post's.
-    return (
-        Event.id.in_(bindparam("added", expanding=True))
-        if some
-        else Event.app_id == bindparam("site")
-    )
-
-
 def _sent(some: bool) -> Subquery:
     """The events of the website `site`, or `some` of them, those of `added`, as columns. A page with
     nothing visible in its path is no page: `path` is NULL."""
     # Read once per event: each `->>` would unpack all of an event's properties again.
-    keys = ("screen", "view_id", VISITOR_NOT_KEPT, "status", "visible_ms")
+    keys = (
+        "screen",
+        "view_id",
+        VISITOR_NOT_KEPT,
+        "status",
+        "visible_ms",
+        *ACTION_NAMES,
+    )
     said = (
         func.jsonb_to_record(
             case(
@@ -116,6 +107,12 @@ def _sent(some: bool) -> Subquery:
         .render_derived(with_types=True)
     )
     path = func.left(said.c.screen, PATH_LENGTH)
+    # By id alone, or a planner with old statistics reads all of the site's events for one post's.
+    chosen = (
+        Event.id.in_(bindparam("added", expanding=True))
+        if some
+        else Event.app_id == bindparam("site")
+    )
     return (
         select(
             Event.id,
@@ -147,10 +144,17 @@ def _sent(some: bool) -> Subquery:
             ),
             *(label_of(said.c[key]).label(key) for key in _ARRIVAL),
             label_of(Event.device_type).label("device_type"),
+            case(
+                (
+                    Event.name.in_(tuple(ACTIONS)),
+                    action_done(*(said.c[key] for key in ACTION_NAMES)),
+                ),
+                else_=null(),
+            ).label("done"),
         )
         .select_from(Event)
         .join(said, true())
-        .where(_chosen(some), Event.name != SCRIPT_FAILED)
+        .where(chosen, Event.name != SCRIPT_FAILED)
         # Kept apart, or the planner sorts the values as sent and cuts them afterwards.
         .offset(0)
         .subquery("sent")
@@ -196,50 +200,79 @@ def _page_views(some: bool) -> Select[Any]:
 
 
 def _visits(some: bool) -> Select[Any]:
-    sent = _sent(some)
+    events = _sent(some)
+    same = (events.c.session_id, events.c.done)
+    # Which name of its visit each is, and which event is the first to say it: the array below holds
+    # each name once, and never more than it keeps.
+    sent = (
+        select(
+            events,
+            func.dense_rank()
+            .over(partition_by=events.c.session_id, order_by=events.c.done)
+            .label("name_nth"),
+            func.row_number()
+            .over(partition_by=same, order_by=events.c.id)
+            .label("said_nth"),
+        )
+        .where(
+            events.c.kept,
+            events.c.session_id.isnot(None),
+            events.c.visitor_id.isnot(None),
+        )
+        .subquery("numbered")
+    )
     viewed = and_(sent.c.name == VIEWED, sent.c.path.isnot(None))
     visit = sent.c.session_id
     latest = (viewed.desc(), sent.c.timestamp.desc(), sent.c.id.desc())
     page = case((viewed, sent.c.path), else_=null())
-    rows = (
-        select(
-            bindparam("site", type_=String).label("app_id"),
-            sent.c.session_id,
-            sent.c.visitor_id,
-            sent.c.timestamp.label("started_at"),
-            sent.c.id.label("first_event_id"),
-            func.first_value(sent.c.timestamp)
-            .over(partition_by=visit, order_by=latest)
-            .label("ended_at"),
-            func.first_value(sent.c.id)
-            .over(partition_by=visit, order_by=latest)
-            .label("last_event_id"),
-            func.min(sent.c.received_at).over(partition_by=visit).label("received_at"),
-            func.count().filter(viewed).over(partition_by=visit).label("page_views"),
-            func.count()
-            .filter(sent.c.name.in_(ACTIONS))
-            .over(partition_by=visit)
-            .label("actions"),
-            func.sum(sent.c.visible_ms).over(partition_by=visit).label("visible_ms"),
-            page.label("entry"),
-            func.first_value(page)
-            .over(partition_by=visit, order_by=latest)
-            .label("exit"),
-            *(sent.c[name] for name in (*_ARRIVAL, "device_type")),
-            func.row_number()
-            .over(
-                partition_by=visit,
-                order_by=(viewed.desc(), sent.c.timestamp, sent.c.id),
+    rows = select(
+        bindparam("site", type_=String).label("app_id"),
+        sent.c.session_id,
+        sent.c.visitor_id,
+        sent.c.timestamp.label("started_at"),
+        sent.c.id.label("first_event_id"),
+        func.first_value(sent.c.timestamp)
+        .over(partition_by=visit, order_by=latest)
+        .label("ended_at"),
+        func.first_value(sent.c.id)
+        .over(partition_by=visit, order_by=latest)
+        .label("last_event_id"),
+        func.min(sent.c.received_at).over(partition_by=visit).label("received_at"),
+        func.count().filter(viewed).over(partition_by=visit).label("page_views"),
+        func.count()
+        .filter(sent.c.name.in_(ACTIONS))
+        .over(partition_by=visit)
+        .label("actions"),
+        func.coalesce(
+            func.array_agg(sent.c.done)
+            .filter(
+                sent.c.done.isnot(None),
+                sent.c.name_nth <= DID_KEPT,
+                sent.c.said_nth == 1,
             )
-            .label("nth"),
+            .over(partition_by=visit),
+            cast([], ARRAY(String)),
+        ).label("did"),
+        func.sum(sent.c.visible_ms).over(partition_by=visit).label("visible_ms"),
+        page.label("entry"),
+        func.first_value(page).over(partition_by=visit, order_by=latest).label("exit"),
+        *(sent.c[name] for name in (*_ARRIVAL, "device_type")),
+        func.row_number()
+        .over(
+            partition_by=visit,
+            order_by=(viewed.desc(), sent.c.timestamp, sent.c.id),
         )
-        .where(
-            sent.c.kept, sent.c.session_id.isnot(None), sent.c.visitor_id.isnot(None)
-        )
-        .subquery("rows")
-    )
+        .label("nth"),
+    ).subquery("rows")
     return (
-        select(*(rows.c[c.name] for c in _VISIT_COLUMNS))
+        select(
+            *(
+                _names_together(rows.c.did).label("did")
+                if c.name == "did"
+                else rows.c[c.name]
+                for c in Visit.__table__.columns
+            )
+        )
         .where(rows.c.nth == 1)
         .order_by(rows.c.session_id)
     )
@@ -248,6 +281,14 @@ def _visits(some: bool) -> Select[Any]:
 def _added(ours: ColumnElement[Any], new: ColumnElement[Any]) -> ColumnElement[Any]:
     """The sum; NULL only when neither says anything."""
     return func.coalesce(ours + new, ours, new)
+
+
+def _names_together(names: ColumnElement[Any]) -> ColumnElement[Any]:
+    """The array's names in order, each once, the first DID_KEPT of them. The first of all the names
+    are the first of each part's first ones, so any order and any batches keep the same."""
+    each = func.unnest(names).column_valued("each")
+    together = select(each).distinct().order_by(each).limit(DID_KEPT)
+    return func.array(together.scalar_subquery(), type_=ARRAY(String))
 
 
 def _either(
@@ -289,7 +330,7 @@ def _merge_page_views(some: bool) -> Insert:
 def _merge_visits(some: bool) -> Insert:
     table = Base.metadata.tables["visits"]
     insert = pg_insert(table).from_select(
-        [c.name for c in _VISIT_COLUMNS], _visits(some)
+        [c.name for c in table.columns], _visits(some)
     )
     ours, new = table.c, insert.excluded
     first = tuple_(new.page_views == 0, new.started_at, new.first_event_id) < (
@@ -303,6 +344,11 @@ def _merge_visits(some: bool) -> Insert:
         set_={
             "page_views": ours.page_views + new.page_views,
             "actions": ours.actions + new.actions,
+            # As it is when nothing is new: its stored value, which can be long, is not written again.
+            "did": case(
+                (ours.did.contains(new.did), ours.did),
+                else_=_names_together(func.array_cat(ours.did, new.did)),
+            ),
             "received_at": func.least(ours.received_at, new.received_at),
             "visible_ms": _added(ours.visible_ms, new.visible_ms),
             **_either(
@@ -323,73 +369,6 @@ def _merge_visits(some: bool) -> Insert:
     )
 
 
-@cache
-def _merge_did(some: bool) -> Update:
-    """Add the names of what was done to the rows _merge_visits left. The first DID_KEPT of all the
-    names are the first of each part's first ones, so any order and any batches keep the same."""
-    said = (
-        func.jsonb_to_record(
-            case(
-                (func.jsonb_typeof(Event.properties) == "object", Event.properties),
-                else_=func.jsonb_build_object(),
-            )
-        )
-        .table_valued(
-            *(column(key, Text) for key in (*ACTION_NAMES, VISITOR_NOT_KEPT)),
-            name="said",
-        )
-        .render_derived(with_types=True)
-    )
-    done = (
-        select(
-            Event.session_id,
-            action_done(*(said.c[key] for key in ACTION_NAMES)).label("name"),
-        )
-        .select_from(Event)
-        .join(said, true())
-        .where(
-            _chosen(some),
-            Event.name.in_(tuple(ACTIONS)),
-            said.c[VISITOR_NOT_KEPT].is_(None),
-            func.nullif(Event.session_id, "").isnot(None),
-            func.nullif(Event.device_id, "").isnot(None),
-        )
-        .distinct()
-        .subquery("done")
-    )
-    ranked = select(
-        done,
-        func.row_number()
-        .over(partition_by=done.c.session_id, order_by=done.c.name)
-        .label("nth"),
-    ).subquery("ranked")
-    new = (
-        select(ranked.c.session_id, func.array_agg(ranked.c.name).label("did"))
-        .where(ranked.c.nth <= DID_KEPT)
-        .group_by(ranked.c.session_id)
-        .subquery("new")
-    )
-    visits = Base.metadata.tables["visits"]
-    each = func.unnest(func.array_cat(visits.c.did, new.c.did)).column_valued("each")
-    return (
-        update(visits)
-        .where(
-            visits.c.app_id == bindparam("site"),
-            visits.c.session_id == new.c.session_id,
-        )
-        .values(
-            did=func.array(
-                select(each)
-                .distinct()
-                .order_by(each)
-                .limit(DID_KEPT)
-                .correlate(visits, new)
-                .scalar_subquery()
-            )
-        )
-    )
-
-
 class VisitCRUD:
     async def share(self, db: AsyncSession, app_id: str) -> None:
         """Before a post stores its first row, when it is a website's or no app's yet. It waits for
@@ -405,7 +384,7 @@ class VisitCRUD:
         values: dict[str, Any] = {"site": app_id}
         if event_ids is not None:
             values["added"] = list(event_ids)
-        for merge in (_merge_page_views, _merge_visits, _merge_did):
+        for merge in (_merge_page_views, _merge_visits):
             await db.execute(merge(event_ids is not None), values)
 
     async def rebuild(self, db: AsyncSession, app_id: str) -> None:

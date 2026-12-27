@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from app.crud._event_predicates import PATH_LENGTH, page_view_key
+from app.crud._planning import never_row_by_row
 from app.crud._website_lock import hold_websites
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
@@ -155,6 +156,7 @@ class ErasureCRUD:
             .distinct()
             .cte("seen")
         )
+        await never_row_by_row(db)
         await db.execute(
             delete(PageView).where(
                 PageView.app_id == seen.c.app_id, PageView.view_key == seen.c.view_key
