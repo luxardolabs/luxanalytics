@@ -4,6 +4,7 @@ import html
 import json
 import re
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -22,7 +23,7 @@ from app.models.event_model import Event
 from app.schemas.web_analytics_schema import WebSelection
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from tests.test_web_page_cost import _queries
-from tests.website_rows import counts, derive, last_hours
+from tests.website_rows import counts, derive, heavy_turn, last_hours
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -31,6 +32,22 @@ CHROME = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 )
+
+
+HEAVY = {
+    "test_large_actions_do_not_slow_the_page",
+    "test_filters_that_go_together_stay_quick",
+    "test_one_visit_of_large_actions_opens_quickly",
+}
+
+
+@pytest.fixture(autouse=True)
+def in_turn(request: pytest.FixtureRequest) -> Iterator[None]:
+    if request.function.__name__ in HEAVY:
+        with heavy_turn():
+            yield
+    else:
+        yield
 
 
 @pytest_asyncio.fixture

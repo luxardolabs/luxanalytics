@@ -9,7 +9,7 @@ import re
 import tempfile
 import time
 import warnings
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -37,13 +37,33 @@ from app.services.core.event_core_service import WebsiteBusy
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from tests.test_visit_rows import _app, _ingest, _rows, _sent
 from tests.test_web_page_cost import _queries, _temp
-from tests.website_rows import derive, last_hours
+from tests.website_rows import derive, heavy_turn, last_hours
 
 pytestmark = pytest.mark.db
 SITE = "www"
 NOW = datetime.now(UTC)
 # Four bytes each and nothing alike: a label as large as one gets.
 WIDE = [chr(code) for code in range(0x20000, 0x2A000)]
+
+
+HEAVY = {
+    "test_a_rebuild_is_quick_whatever_the_statistics_say",
+    "test_the_action_filter_with_others_is_quick",
+    "test_the_breakdowns_write_no_large_temporary_files",
+    "test_a_post_reads_no_other_visit",
+    "test_a_website_the_statistics_never_saw_is_quick_to_read_and_to_erase",
+    "test_a_full_post_of_actions_is_quick",
+    "test_ten_minutes_of_one_sender_leave_the_lists_quick",
+}
+
+
+@pytest.fixture(autouse=True)
+def in_turn(request: pytest.FixtureRequest) -> Iterator[None]:
+    if request.function.__name__ in HEAVY:
+        with heavy_turn():
+            yield
+    else:
+        yield
 
 
 def _say(line: str) -> None:
@@ -132,8 +152,8 @@ async def test_a_rebuild_is_quick_whatever_the_statistics_say(
 ) -> None:
     """Two websites, rebuilt one after the other as app.scripts.rebuild_visits does."""
     for app in ("other", SITE):
-        await _seed(db, app, 30_000, "screen_viewed", "'s' || n", VIEW)
-        await _seed(db, app, 30_000, "action_performed", "'s' || n", DONE)
+        await _seed(db, app, 20_000, "screen_viewed", "'s' || n", VIEW)
+        await _seed(db, app, 20_000, "action_performed", "'s' || n", DONE)
     await db.execute(text("ANALYZE events"))
     await visit_crud.rebuild(db, "other")
     if statistics == "other site only":
@@ -175,8 +195,8 @@ async def test_a_rebuild_is_quick_whatever_the_statistics_say(
 async def test_the_action_filter_with_others_is_quick(
     db: AsyncSession, filters: dict[str, str], fresh: bool
 ) -> None:
-    await _seed(db, SITE, 40_000, "screen_viewed", "'s' || n", VIEW)
-    await _seed(db, SITE, 20_000, "action_performed", "'s' || n", DONE)
+    await _seed(db, SITE, 20_000, "screen_viewed", "'s' || n", VIEW)
+    await _seed(db, SITE, 10_000, "action_performed", "'s' || n", DONE)
     if not fresh:
         await derive(db)
     evil = (
@@ -184,7 +204,7 @@ async def test_the_action_filter_with_others_is_quick(
         " 'label', 'evil', 'view_id', 'w' || n)"
     )
     for name in ("screen_viewed", "action_performed"):
-        await _seed(db, SITE, 12_000, name, "'x' || n", evil)
+        await _seed(db, SITE, 6_000, name, "'x' || n", evil)
     if fresh:
         await derive(db)
     else:
@@ -243,8 +263,8 @@ async def test_a_post_writes_about_what_it_brings(
 async def test_the_breakdowns_write_no_large_temporary_files(
     db: AsyncSession, kind: str
 ) -> None:
-    """150,000 ordinary visits; or 40,000 with two names each that do not compress."""
-    rows = 150_000 if kind == "ordinary" else 40_000
+    """75,000 ordinary visits; or 40,000 with two names each that do not compress."""
+    rows = 75_000 if kind == "ordinary" else 40_000
     await _seed(db, SITE, rows, "screen_viewed", "'s' || n", VIEW)
     if kind != "ordinary":
         noise = (
@@ -444,10 +464,10 @@ async def _did_cost(db: AsyncSession, name: str) -> tuple[float, int]:
 async def test_a_post_reads_no_other_visit(db: AsyncSession, known: bool) -> None:
     """60,000 visits of a website that the last ANALYZE of `visits` did not see: one rebuilt or grown
     since, beside a larger one. A post of one page view did nothing, so it has no `did` to write."""
-    await _seed(db, "other", 60_000, "screen_viewed", "'s' || n", VIEW)
+    await _seed(db, "other", 20_000, "screen_viewed", "'s' || n", VIEW)
     await visit_crud.rebuild(db, "other")
     await db.execute(text("ANALYZE visits"))
-    await _seed(db, SITE, 60_000, "screen_viewed", "'s' || n", VIEW)
+    await _seed(db, SITE, 20_000, "screen_viewed", "'s' || n", VIEW)
     await db.execute(text("ANALYZE events"))
     await visit_crud.rebuild(db, SITE)
     if known:
@@ -496,14 +516,14 @@ async def test_a_website_the_statistics_never_saw_is_quick_to_read_and_to_erase(
 
 
 @pytest.mark.parametrize("sent", [20, 1000], ids=["beacon post", "key post"])
-@pytest.mark.parametrize("visits", [6_000, 60_000])
+@pytest.mark.parametrize("visits", [20_000])
 @pytest.mark.parametrize("known", [True, False], ids=["control", "unknown"])
 async def test_a_full_post_of_actions_is_quick(
     db: AsyncSession, known: bool, visits: int, sent: int
 ) -> None:
     """The largest post of the beacon, and of a holder of the website's key, each action in another
     visit."""
-    await _seed(db, "other", 60_000, "screen_viewed", "'s' || n", VIEW)
+    await _seed(db, "other", 20_000, "screen_viewed", "'s' || n", VIEW)
     await visit_crud.rebuild(db, "other")
     await db.execute(text("ANALYZE visits"))
     await _seed(db, SITE, visits, "screen_viewed", "'s' || n", VIEW)

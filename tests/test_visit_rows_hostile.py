@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -29,9 +30,24 @@ from app.services.core.event_core_service import EventCoreService
 from app.services.core.retention_core_service import RetentionCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from tests.test_visit_rows import NOW, SITE, _app, _rows, _sent
-from tests.website_rows import last_hours
+from tests.website_rows import heavy_turn, last_hours
 
 pytestmark = pytest.mark.db
+
+
+HEAVY = {
+    "test_one_persons_many_visits_are_erased_and_purged_in_time",
+    "test_a_post_reads_its_own_events_only",
+}
+
+
+@pytest.fixture(autouse=True)
+def in_turn(request: pytest.FixtureRequest) -> Iterator[None]:
+    if request.function.__name__ in HEAVY:
+        with heavy_turn():
+            yield
+    else:
+        yield
 
 
 async def _ingest(db: AsyncSession, *events: dict[str, Any], app: str = SITE) -> None:

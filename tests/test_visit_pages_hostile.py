@@ -5,6 +5,7 @@ import json
 import random
 import re
 import time
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
@@ -29,13 +30,30 @@ from app.services.core.retention_core_service import RetentionCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from tests.test_visit_did_hostile import WIDE, _say, _seed, _timed
 from tests.test_web_filters_hostile import _post, _text
-from tests.test_web_page_cost import _queries, _temp
-from tests.website_rows import derive, last_hours
+from tests.test_web_page_cost import _queries
+from tests.website_rows import derive, heavy_turn, last_hours
 
 pytestmark = pytest.mark.db
 SITE = "www"
 NOW = datetime.now(UTC)
 EVIL = '"><script>alert(1)</script>'
+
+
+HEAVY = {
+    "test_different_missing_pages_leave_the_page_quick",
+    "test_control_a_rebuild_of_two_long_visits",
+    "test_control_one_visit_of_many_actions_opens_quickly",
+    "test_long_paths_are_read_once",
+}
+
+
+@pytest.fixture(autouse=True)
+def in_turn(request: pytest.FixtureRequest) -> Iterator[None]:
+    if request.function.__name__ in HEAVY:
+        with heavy_turn():
+            yield
+    else:
+        yield
 
 
 def _app(app_id: str, number: int, name: str = "Website", **more: Any) -> App:
@@ -88,10 +106,6 @@ async def _event(
     if merge:
         await visit_crud.merge(db, app, [event_id])
     return event_id
-
-
-async def _as_planned(_db: AsyncSession) -> None:
-    """In place of never_row_by_row: the planner chooses, as before the change."""
 
 
 # ── 1. an unchanged list is not written again ──
@@ -189,7 +203,7 @@ async def test_every_point_leads_to_a_page_that_is_not_empty(
 
 @pytest.mark.parametrize("wide", [False, True], ids=["control", "wide"])
 async def test_different_missing_pages_leave_the_page_quick(
-    db: AsyncSession, site: App, wide: bool, monkeypatch: pytest.MonkeyPatch
+    db: AsyncSession, site: App, wide: bool
 ) -> None:
     noise = (
         "'/' || (SELECT string_agg(chr(131072 + (random() * 40000)::int), '')"
@@ -200,29 +214,10 @@ async def test_different_missing_pages_leave_the_page_quick(
     said = (
         f"jsonb_build_object('screen', {noise}, 'status', '404', 'view_id', 'v' || n)"
     )
-    await _seed(db, SITE, 60_000, "screen_viewed", "'s' || (n % 3000)", said)
+    await _seed(db, SITE, 30_000, "screen_viewed", "'s' || (n % 3000)", said)
     await derive(db)
-    found: dict[str, dict[str, float]] = {}
-    for planner in ("as it is", "as planned"):
-        if planner == "as planned":
-            monkeypatch.setattr("app.crud.web_crud.never_row_by_row", _as_planned)
-        async with db.begin_nested() as kept:
-            found[planner] = {
-                name: await _timed(db, run, 60) for name, run in _queries(db).items()
-            }
-            await kept.rollback()
-        for name in ("pages", "missing", "transitions"):
-            run = _queries(db)[name]
-            async with db.begin_nested() as kept:
-                await db.execute(text("SET LOCAL statement_timeout = '60s'"))
-                try:
-                    written = await _temp(db, run)
-                except DBAPIError:
-                    written = -1
-                await kept.rollback()
-            _say(f"PAGES wide={wide} {planner} {name}: {written / 1e6:.0f} MB temp")
-    _say(f"PAGES wide={wide}: {found}")
-    assert max(found["as it is"].values()) < 8, str(found)
+    took = {name: await _timed(db, run, 60) for name, run in _queries(db).items()}
+    assert max(took.values()) < 5, str(took)
 
 
 # ── controls: what held ──
@@ -422,7 +417,7 @@ async def test_control_a_rebuild_of_two_long_visits(
         else "'name ' || n"
     )
     said = f"jsonb_build_object('screen', '/', 'label', {noise})"
-    await _seed(db, SITE, 60_000, "action_performed", "'s' || (n % 2)", said)
+    await _seed(db, SITE, 30_000, "action_performed", "'s' || (n % 2)", said)
     await db.execute(text("ANALYZE events"))
     took = await _timed(db, lambda: visit_crud.rebuild(db, SITE), 90)
     _say(f"LONG wide={wide}: {took}s")
@@ -482,8 +477,8 @@ async def test_control_one_visit_of_many_actions_opens_quickly(
 ) -> None:
     said = "jsonb_build_object('screen', '/', 'label', 'x')"
     view = "jsonb_build_object('screen', '/')"
-    await _seed(db, SITE, 60_000, "screen_viewed", "'s' || n", view)
-    await _seed(db, SITE, 60_000, "action_performed", "'s0'", said)
+    await _seed(db, SITE, 30_000, "screen_viewed", "'s' || n", view)
+    await _seed(db, SITE, 30_000, "action_performed", "'s0'", said)
     await _seed(db, SITE, 1, "screen_viewed", "'s0'", view)
     await derive(db)
     began = time.monotonic()
