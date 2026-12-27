@@ -518,9 +518,9 @@ UNRENDERED: dict[str, int] = {
     "app/templates/web/partials/dashboard/events_content.html": 6,
     "app/templates/web/partials/dashboard/features_content.html": 2,
     "app/templates/web/partials/dashboard/feedback_content.html": 15,
-    "app/templates/web/partials/dashboard/journey_content.html": 9,
+    "app/templates/web/partials/dashboard/journey_content.html": 4,
     "app/templates/web/partials/dashboard/performance_content.html": 4,
-    "app/templates/web/partials/dashboard/session_detail_panel.html": 17,
+    "app/templates/web/partials/dashboard/session_detail_panel.html": 13,
     "app/templates/web/partials/dashboard/user_profile_panel.html": 1,
 }
 
