@@ -412,13 +412,13 @@
         },
         {
           "rule": "fw.uuid_id_typing",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.1.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no `Mapped[UUID]` column parsed under models/ (8 file(s) read), so no id name is known to be a UUID and nothing was judged. NOT a clearance if this repo does use UUID keys.",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2754,11 +2754,11 @@
         }
       ],
       "summary": {
-        "PASS": 176,
+        "PASS": 177,
         "FAIL": 1,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 34
+        "INERT": 33
       },
       "unrendered_bodies": 59
     }
@@ -3958,12 +3958,12 @@
     }
   },
   "summary": {
-    "PASS": 261,
+    "PASS": 262,
     "FAIL": 1,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 40
+    "INERT": 39
   },
-  "commit": "ee2f5cbc1999ecd2a14ae09ac3733a74c3d71d08",
-  "generated_at": "2026-12-27T03:31:01Z"
+  "commit": "21b8a3d71224c23c56787d5656b40cd542eed919",
+  "generated_at": "2026-12-27T06:06:35Z"
 }
