@@ -21,6 +21,7 @@ from app.services.core.event_core_service import (
     EventCoreService,
     InvalidEventPayload,
     TooManyMetadataEntries,
+    WebsiteBusy,
 )
 from app.utils.v1_errors import OversizedBody
 
@@ -66,6 +67,10 @@ async def _ingest(
         )
     except TooManyMetadataEntries as e:
         raise OversizedBody(str(e)) from e
+    except WebsiteBusy as e:
+        raise HTTPException(
+            status_code=503, detail=str(e), headers={"Retry-After": "5"}
+        ) from e
     except InvalidEventPayload as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     except ValidationError as e:

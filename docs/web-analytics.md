@@ -129,15 +129,16 @@ Every one also holds `screen` (the path), `view_id`, `host` (of the page) and `b
 - **From the request:** browser, operating system and device type, read from the user agent, and the location. `platform` is `web`.
 - **Never recorded:** a user id, the address, query strings (but `utm_*`), fragments, page titles, the referrer beyond its host, a link's address or text, a form's fields, an error's message ([ADR-004](adrs/004-a-website-records-what-visitors-do.md)).
 
-| Status | Meaning                                                                       |
-| ------ | ----------------------------------------------------------------------------- |
-| 204    | Accepted. Also the answer to a crawler or a script, whose events are dropped. |
-| 403    | The `Origin` is not one of the website's hosts.                               |
-| 404    | No active website has this project id.                                        |
-| 400    | The body is not JSON.                                                         |
-| 413    | The body is over 64 KB.                                                       |
-| 422    | A field is missing or malformed. Nothing of the batch is stored.              |
-| 429    | Over an ingest limit ([event-format.md](event-format.md)).                    |
+| Status | Meaning                                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------------------- |
+| 204    | Accepted. Also the answer to a crawler or a script, whose events are dropped.                                     |
+| 403    | The `Origin` is not one of the website's hosts.                                                                   |
+| 404    | No active website has this project id.                                                                            |
+| 400    | The body is not JSON.                                                                                             |
+| 413    | The body is over 64 KB.                                                                                           |
+| 422    | A field is missing or malformed. Nothing of the batch is stored.                                                  |
+| 429    | Over an ingest limit ([event-format.md](event-format.md)).                                                        |
+| 503    | The website's visits are being rebuilt or a person erased. Nothing was stored; the beacon does not send it again. |
 
 ## Reading the numbers
 

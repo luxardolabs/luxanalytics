@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
-from app.crud._website_lock import hold_websites
+from app.crud._website_lock import share_website
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
 from app.models.daily_total_model import DailyTotal
@@ -43,9 +43,10 @@ class RetentionCRUD:
             ).scalar_one()
         )
 
-    async def hold_app(self, db: AsyncSession, app_id: str) -> None:
-        """Before a day of the app is deleted: a website's posts wait for it."""
-        await hold_websites(db, [app_id])
+    async def share_app(self, db: AsyncSession, app_id: str) -> None:
+        """Before a day of the app is deleted: never while its rows are written again. Its posts go
+        on meanwhile."""
+        await share_website(db, app_id)
 
     async def app_retentions(
         self, db: AsyncSession

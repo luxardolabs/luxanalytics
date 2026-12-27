@@ -4,7 +4,7 @@ Two new empty tables; no stored row is read or changed. Ingest fills them from h
 holds a website, so there is nothing to fill them with; a server that ran an unreleased build with one
 runs `python -m app.scripts.rebuild_visits` after this.
 
-Downgrade drops both. Every row can be written again from the events.
+Downgrade drops both. After upgrading again, run the same script: events stored in between have no rows.
 
 Revision ID: 016_visits_and_page_views
 Revises: 015_retention

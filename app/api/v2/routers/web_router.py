@@ -15,6 +15,7 @@ from app.schemas.web_event_schema import (
     WEB_OPENAPI,
     WebEventBatch,
 )
+from app.services.core.event_core_service import WebsiteBusy
 from app.services.core.web_ingest_core_service import WebIngestCoreService
 
 router = APIRouter()
@@ -50,5 +51,9 @@ async def create_web_events(
             user_agent,
             client_ip_from_request(request),
         )
+    except WebsiteBusy as e:
+        raise HTTPException(
+            status_code=503, detail=str(e), headers={"Retry-After": "5"}
+        ) from e
     except ValidationError as e:
         raise HTTPException(status_code=422, detail="Invalid event data") from e

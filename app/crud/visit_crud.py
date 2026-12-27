@@ -48,6 +48,7 @@ from app.models.visit_model import Visit
 
 # A holder of the app's DSN can send long labels.
 LABEL_LENGTH = 200
+LONGEST_POST_WAIT_MS = 1000
 
 LEFT = "page_left"
 ACTIONS = ("link_clicked", "file_downloaded", "form_submitted", "action_performed")
@@ -131,7 +132,9 @@ def _sent(some: bool) -> Subquery:
                 else_=null(),
             ).label("status"),
             case(
-                (Event.name == LEFT, number_or_null(said.c.visible_ms)), else_=null()
+                # Whole, so that a sum of them is the same in any order.
+                (Event.name == LEFT, func.round(number_or_null(said.c.visible_ms))),
+                else_=null(),
             ).label("visible_ms"),
             *(
                 case(
@@ -319,8 +322,10 @@ def _merge_visits(some: bool) -> Insert:
 
 class VisitCRUD:
     async def share(self, db: AsyncSession, app_id: str) -> None:
-        """Before a post stores its first row, when it is a website's or no app's yet."""
-        await share_website(db, app_id)
+        """Before a post stores its first row, when it is a website's or no app's yet. It waits for
+        LONGEST_POST_WAIT_MS at most: a waiting post keeps a database connection, and one address can
+        send enough of them to leave no other app one."""
+        await share_website(db, app_id, LONGEST_POST_WAIT_MS)
 
     async def merge(
         self, db: AsyncSession, app_id: str, event_ids: Collection[UUID] | None

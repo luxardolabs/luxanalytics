@@ -115,6 +115,16 @@ def _latest_device_row(
     return merged
 
 
+class WebsiteBusy(Exception):
+    """The website's rows are being written again or a person is being erased: nothing was stored, and
+    a retry in a moment can succeed."""
+
+
+def _waited_too_long(error: DBAPIError) -> bool:
+    """PostgreSQL gave up a wait for a lock (lock_not_available)."""
+    return getattr(error.orig, "sqlstate", None) == "55P03"
+
+
 def _connection_failed(error: Exception) -> bool:
     """The database could not be reached or the connection broke: nothing of the batch was stored
     and a retry can succeed. A failure caused by the batch's own data is not one."""
@@ -132,7 +142,7 @@ class EventCoreService:
     ) -> IngestResult:
         """Validate a decoded ingest payload, hold it to the ingest limits and store its events
         (see events_from_payload). AppRateLimitExceeded when the client address, a device or the
-        app is over its limit. A connection failure during the insert gives the batch's limits back; any
+        app is over its limit; WebsiteBusy when a website's lock is not to be had. A connection failure during the insert gives the batch's limits back; any
         other failure does not (a client could make its own batches fail), and neither does a failure
         at commit, which the request's session owner runs after this returns."""
         with create_service_span("EventCoreService", "ingest", app_id=app_id):
@@ -152,6 +162,9 @@ class EventCoreService:
                 created = await self.create_events(app_id, events)
             except Exception as e:
                 record_exception_in_span(e)
+                # Not given back, or one address could keep posts waiting without end.
+                if isinstance(e, DBAPIError) and _waited_too_long(e):
+                    raise WebsiteBusy("The website is busy, try again shortly") from e
                 if _connection_failed(e):
                     await refund(spent)
                 raise

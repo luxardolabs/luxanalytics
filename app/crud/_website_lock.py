@@ -1,8 +1,8 @@
 """One website's lock, held until the transaction ends (docs/adrs/005).
 
-Posts share it. What rewrites or deletes the website's rows holds it alone, so it sees every event a post
-has merged and no post merges into what it is deleting. Always taken before any row is written: a post
-that waited for it while holding a row could deadlock."""
+Posts and purges share it. What writes the website's rows again, or erases a person, holds it alone, so it
+sees every event a post has merged and no post merges into what it is deleting. Always taken before any row
+is written: a post that waited for it while holding a row could deadlock."""
 
 from collections.abc import Sequence
 
@@ -13,7 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 _WEBSITE_ROWS = 211
 
 
-async def share_website(db: AsyncSession, app_id: str) -> None:
+async def share_website(
+    db: AsyncSession, app_id: str, longest_wait_ms: int | None = None
+) -> None:
+    """`longest_wait_ms`: for this lock and for every row the transaction then waits for."""
+    if longest_wait_ms is not None:
+        await db.execute(
+            select(func.set_config("lock_timeout", str(longest_wait_ms), True))
+        )
     await db.execute(
         select(func.pg_advisory_xact_lock_shared(_WEBSITE_ROWS, func.hashtext(app_id)))
     )

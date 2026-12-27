@@ -3,9 +3,9 @@
 
     python -m app.scripts.rebuild_visits
 
-Safe to run at any time and again: each website is one transaction, during which its own posts wait. Where
-retention deletes events, a visit that crossed the last midnight deleted comes back as what is left of it,
-until the next daily pass.
+Safe to run at any time and again. Each website is one transaction, during which posts to that website are
+refused after a second, so its visits of that time are lost: pick a quiet hour for a large one. What comes
+back from events whose visit was deleted is in the ADR.
 """
 
 import asyncio
