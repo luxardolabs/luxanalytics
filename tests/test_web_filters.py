@@ -339,6 +339,21 @@ async def test_a_filter_is_text_in_the_page_and_in_its_links(
         assert not [link for link in _links(page.text) if link.startswith("java")]
 
 
+async def test_a_row_whose_address_is_too_long_for_a_web_server_is_text(
+    dashboard_client: AsyncClient, db: AsyncSession, site: App
+) -> None:
+    first, last = "/" + "\U00020000" * 400, "/" + "\U00020001" * 400
+    await _view(db, first, "v1")
+    await _view(db, last, "v1", after=5)
+    page = await dashboard_client.get(
+        "/dashboard/web", params={"app_id": SITE, "entry": first}
+    )
+    assert page.status_code == 200
+    assert last in page.text
+    assert max(map(len, _links(page.text))) <= 7500
+    assert not [link for link in _links(page.text) if "saw=" in link]
+
+
 async def test_switching_the_app_leaves_the_filters_behind(
     dashboard_client: AsyncClient, site: App
 ) -> None:
