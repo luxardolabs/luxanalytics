@@ -28,12 +28,14 @@ DSN = urlsplit(os.environ.get("LUXANALYTICS_DSN", ""))
 SERVER = f"{DSN.scheme}://{DSN.netloc.rpartition('@')[2]}"
 KEY = base64.b64encode(f"{DSN.username or ''}:".encode())
 MAX_BODY = 64 * 1024
+MAX_SENDING = 50
 
 router = APIRouter()
 # httpx's own limits, never `asyncio.timeout` around a call: cancelled midway, httpx can lose a
 # connection for good. Nobody waits for a visit's answer, so it may take LuxAnalytics a while.
-client = httpx.AsyncClient(timeout=httpx.Timeout(2, read=10))
+client = httpx.AsyncClient(timeout=httpx.Timeout(2, read=7))
 script = {"body": b"", "until": 0.0}
+sending = 0
 
 
 def visitor_address(request: Request) -> str:
@@ -48,8 +50,9 @@ async def beacon() -> Response:
         script["until"] = time.monotonic() + 60
         try:
             answer = await client.get(f"{SERVER}/static/js/beacon.js", timeout=2)
-            answer.raise_for_status()
-            script.update(body=answer.content, until=time.monotonic() + 3600)
+            kind = answer.headers.get("content-type", "")
+            if answer.is_success and "javascript" in kind:
+                script.update(body=answer.content, until=time.monotonic() + 3600)
         except httpx.HTTPError:
             pass
     cache = "public, max-age=3600" if script["body"] else "no-store"
@@ -62,6 +65,7 @@ async def beacon() -> Response:
 
 @router.post("/_lx/e", include_in_schema=False)
 async def visits(request: Request) -> Response:
+    global sending
     # Put this app's own rate limit on this route: 120 a minute for each visitor is plenty.
     body = b""
     try:
@@ -71,7 +75,9 @@ async def visits(request: Request) -> Response:
                 return Response(status_code=413)
     except ClientDisconnect:
         return Response(status_code=204)
-    if DSN.username:
+    # A post past the limit goes uncounted at once. It must stay well under httpx's 100 connections: posts
+    # that queue for one slow the whole site down, and can lose connections for good.
+    if DSN.username and sending < MAX_SENDING:
         # Only these: not the cookies, the browser's Authorization or the Referer.
         headers = {
             "Authorization": b"Basic " + KEY,
@@ -80,10 +86,13 @@ async def visits(request: Request) -> Response:
             "User-Agent": request.headers.get("user-agent", "").encode("latin-1"),
             "X-Visitor-Address": visitor_address(request).encode("latin-1"),
         }
+        sending += 1
         try:
             await client.post(f"{SERVER}{DSN.path}", content=body, headers=headers)
         except httpx.HTTPError:
             pass  # The visit goes uncounted, and the page does not notice.
+        finally:
+            sending -= 1
     return Response(status_code=204)
 ```
 
@@ -96,7 +105,7 @@ async def visits(request: Request) -> Response:
 
 **2. Which pages.** Let the server decide, once per page: the DSN is set, the page may be counted, and the visitor agreed. Print the tag only then, and mark a page that may be counted, so that the code behind "accept" knows it too. Steps 2 to 5 below are the same for every site.
 
-To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a host missing from the website's list, another website's DSN, or no valid visitor address: LuxAnalytics logs a warning that says which.
+To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a host missing from the website's list, another website's DSN, a website that is not active, or no valid visitor address: LuxAnalytics logs a warning that says which.
 
 ## Setting up a site from its proxy
 

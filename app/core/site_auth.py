@@ -63,6 +63,8 @@ async def verify_site(
     if app is None or app.kind != AppKind.WEB:
         if key:
             forget_key(project_id, key)
+            # Not the project id: a sender may have put its key there.
+            logger.warning("Web batch refused: no active website has its project id")
         raise HTTPException(status_code=404, detail="Invalid project")
     if authorization is not None:
         if key is None or not secrets.compare_digest(

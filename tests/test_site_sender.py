@@ -19,7 +19,7 @@ import maxminddb
 import pytest
 import pytest_asyncio
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient, Response
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import func, select
@@ -28,7 +28,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.redis_client import close_redis_client, get_redis_client
 from app.core.site_auth import know_websites
-from app.main import create_application
+from app.core.site_sender import budget_address
+from app.main import create_application, lifespan
 from app.models.app_model import App
 from app.models.device_model import Device
 from app.models.enum_model import AppKind
@@ -228,11 +229,13 @@ async def test_the_named_address_is_kept_nowhere(
     spans = [span.to_json() for span in span_exporter.get_finished_spans()]
     assert spans, "control: the requests were traced"
     assert VISITOR not in str(spans)
+    assert site.public_id not in str(spans)
     redis_client = await get_redis_client()
     assert redis_client is not None
     keys = [str(name) async for name in redis_client.scan_iter()]
     assert keys, "control: the limits are counted in Redis"
     assert VISITOR not in str(keys)
+    assert site.public_id not in str(keys)
 
 
 # ── the request limit, which runs before the key is looked up ──
@@ -638,6 +641,39 @@ async def test_a_script_in_hand_is_served_while_analytics_is_dead(
     assert {answer.content for answer in answers} == {b"the last one"}
 
 
+async def test_a_website_that_is_off_says_so_in_the_log(
+    client: AsyncClient, db: AsyncSession, site: App, caplog: pytest.LogCaptureFixture
+) -> None:
+    site.is_active = False
+    await db.flush()
+    with caplog.at_level(logging.WARNING):
+        answer = await _send(client, site, authorization=_basic(site.public_id))
+    assert answer.status_code == 404
+    assert "no active website" in caplog.text
+
+
+async def test_the_start_knows_the_websites_that_are_on(
+    owner_session: AsyncSession,
+) -> None:
+    apps = [_website(f"w{n}", f"800000000000000{n}") for n in range(4)]
+    apps[1].is_active = False
+    apps[2].soft_delete()
+    apps[3].kind, apps[3].allowed_hosts = AppKind.MOBILE, []
+    owner_session.add_all(apps)
+    await owner_session.commit()
+    keys = [(app.project_id, app.public_id) for app in apps]
+    async with lifespan(create_application()):
+        pass
+
+    def counted_by(project_id: str, key: str) -> str:
+        headers = {"authorization": _basic(key), "x-visitor-address": VISITOR}
+        raw = [(name.encode(), value.encode()) for name, value in headers.items()]
+        scope = {"type": "http", "headers": raw, "client": ("127.0.0.1", 1)}
+        return budget_address(Request(scope), project_id)
+
+    assert [counted_by(*key) for key in keys] == [VISITOR, *["127.0.0.1"] * 3]
+
+
 @pytest.mark.parametrize("why", ["deactivated", "wrong-key"])
 async def test_a_refused_website_does_not_silence_another_on_the_same_server(
     client: AsyncClient,
@@ -682,6 +718,73 @@ async def _burst(example: Example, visits: int) -> None:
             *(browser.post("/_lx/e", content=b"{}") for _ in range(visits))
         )
     assert {answer.status_code for answer in answers} == {204}
+
+
+async def test_no_post_queues_for_a_connection(
+    site: App, start: Callable[[str], Example]
+) -> None:
+    """A flood while nothing is answered: a few wait, the others are let go at once."""
+    gives_up = asyncio.Event()
+    waiting = 0
+
+    async def analytics(request: httpx.Request) -> Response:
+        nonlocal waiting
+        waiting += 1
+        await gives_up.wait()
+        raise httpx.ReadTimeout("no answer")
+
+    example = start(_dsn(site))
+    async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
+        example["visits"].__globals__["client"] = fake
+        async with _browser(example) as browser:
+            posts = [
+                asyncio.create_task(browser.post("/_lx/e", content=b"{}"))
+                for _ in range(200)
+            ]
+            while sum(post.done() for post in posts) < 150:
+                await asyncio.sleep(0.01)
+            assert waiting == 50
+            gives_up.set()
+            answers = await asyncio.gather(*posts)
+            await browser.post("/_lx/e", content=b"{}")
+    assert {answer.status_code for answer in answers} == {204}
+    assert waiting == 51, "the places are free again"
+
+
+async def test_a_hung_analytics_does_not_hold_the_sites_own_stop(
+    start: Callable[[str], Example],
+) -> None:
+    """`docker stop` kills after 10 seconds, and the site's stop waits for its requests."""
+
+    async def never(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        while await reader.read(65536):
+            pass
+        writer.close()
+
+    hung = await asyncio.start_server(never, "127.0.0.1", 0)
+    port = hung.sockets[0].getsockname()[1]
+    example = start(f"http://key@127.0.0.1:{port}/api/v2/web/1/events")
+    began = time.monotonic()
+    assert await _visit(example, VISITOR) == 204
+    assert time.monotonic() - began < 9
+    hung.close()
+
+
+@pytest.mark.parametrize("kind", ["text/html; charset=utf-8", None])
+async def test_a_page_that_is_not_the_script_is_not_served_as_it(
+    start: Callable[[str], Example], kind: str | None
+) -> None:
+    def analytics(request: httpx.Request) -> Response:
+        return Response(
+            200, content=b"Back soon", headers={"Content-Type": kind} if kind else {}
+        )
+
+    example = start("https://key@analytics.example.com/api/v2/web/1/events")
+    async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
+        example["beacon"].__globals__["client"] = fake
+        async with _browser(example) as browser:
+            script = await browser.get("/_lx/b.js")
+    assert (script.content, script.headers["cache-control"]) == (b"", "no-store")
 
 
 async def test_an_analytics_as_slow_as_the_timeout_costs_no_connection(
