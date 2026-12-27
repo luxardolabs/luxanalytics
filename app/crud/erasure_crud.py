@@ -16,7 +16,10 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from app.crud._event_predicates import PATH_LENGTH, page_view_key
 from app.crud._website_lock import hold_websites
+from app.db.soft_delete import INCLUDE_DELETED
+from app.models.app_model import App
 from app.models.device_model import Device
+from app.models.enum_model import AppKind
 from app.models.event_model import Event
 from app.models.page_view_model import PageView
 from app.models.visit_model import Visit
@@ -94,8 +97,20 @@ class ErasureCRUD:
         every event carries it, and each website visit it had a part in. Returns (events, devices) deleted. The devices go first, while their
         events still say whose they are, and in SQL: a client chooses how many a user id is on."""
         about = _about(person, app_id)
-        apps = select(Event.app_id).where(*about).distinct()
-        await hold_websites(db, [app_id] if app_id else (await db.scalars(apps)).all())
+        # Only a website has rows to hold: another app's posts never wait. One named is held even
+        # when nothing of theirs is in it yet: a post still open may be about to change that.
+        where = (
+            App.app_id == app_id
+            if app_id
+            else App.app_id.in_(select(Event.app_id).where(*about))
+        )
+        websites = (
+            select(App.app_id)
+            .where(App.kind == AppKind.WEB, where)
+            .distinct()
+            .execution_options(**{INCLUDE_DELETED: True})
+        )
+        await hold_websites(db, (await db.scalars(websites)).all())
         own = [Device.device_id == person]
         if app_id:
             own.append(Device.app_id == app_id)

@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -44,6 +44,8 @@ from tests.test_visit_rows import (
 )
 
 pytestmark = pytest.mark.db
+OLD = NOW - timedelta(days=40)
+DAY = datetime.combine(OLD.date(), datetime.min.time(), UTC)
 CHROME = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/143.0.0.0 Safari/537.36"
@@ -452,3 +454,217 @@ async def test_a_rebuild_after_a_purge_makes_what_is_left_of_a_page_view(
     await visit_crud.rebuild(db, SITE)
     left = (await db.scalars(select(PageView.views))).all()
     assert left == ([0] if crosses else [])
+
+
+# ── a purge and an erasure beside posts ──
+
+
+def _what(error: BaseException) -> str:
+    if isinstance(error, DBAPIError):
+        return f"sqlstate {getattr(error.orig, 'sqlstate', None)}"
+    return type(error).__name__
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["control", "three old views"])
+async def test_a_purge_survives_one_sender_posting_departures_from_old_views(
+    alone: None, monkeypatch: pytest.MonkeyPatch, both: bool
+) -> None:
+    """The timing is fixed. Of three page views of the day, `crossing` updates the first by
+    key and then needs the second, which another post of the sender's (`slow`) has; the purge has
+    deleted the third and comes to the first."""
+    from app.db.database import AsyncSessionLocal
+
+    monkeypatch.setattr(settings, "EVENT_RETENTION_DAYS", 30)
+    ids = [f"v{n}" for n in range(3)]
+    async with AsyncSessionLocal() as db:
+        db.add(_app())
+        await db.execute(
+            insert(Event),
+            [
+                {
+                    "id": UUID(int=n + 1),
+                    "app_id": SITE,
+                    "name": "screen_viewed",
+                    "timestamp": OLD,
+                    "received_at": OLD,
+                    "session_id": f"s-{view}",
+                    "device_id": "",
+                    "properties": {"screen": "/", "view_id": view},
+                }
+                for n, view in enumerate(ids)
+            ],
+        )
+        await db.commit()
+        # Views arrive in any order; here the last by key was sent first.
+        await visit_crud.rebuild(db, SITE)
+        by_key = (
+            await db.scalars(select(PageView.session_id).order_by(PageView.view_key))
+        ).all()
+        await db.rollback()
+        for place, visit in enumerate((by_key[2], by_key[0], by_key[1])):
+            await db.execute(
+                text("UPDATE events SET received_at = :at WHERE session_id = :visit"),
+                {"at": DAY + timedelta(seconds=place), "visit": visit},
+            )
+        await db.execute(
+            text("""INSERT INTO events (id, app_id, name, timestamp, received_at, session_id,
+            platform, properties) SELECT gen_random_uuid(), 'www', 'screen_viewed',
+            CAST(:old AS timestamptz), CAST(:old AS timestamptz) + n * interval '1 minute', 'other' || n, 'web', '{"screen": "/"}'
+            FROM generate_series(1, 1400) n"""),
+            {"old": DAY},
+        )
+        for event_id in (
+            await db.scalars(select(Event.id).order_by(Event.received_at).limit(3))
+        ).all():
+            await visit_crud.merge(db, SITE, [event_id])
+        others = select(Event.id).order_by(Event.received_at).offset(3)
+        await visit_crud.merge(db, SITE, (await db.scalars(others)).all())
+        await db.execute(text("ANALYZE page_views"))
+        await db.commit()
+
+    def leave(visit: str | None) -> dict[str, Any]:
+        assert visit is not None
+        return _sent("page_left", "", visit, view_id=visit.removeprefix("s-"))
+
+    outcome: dict[str, str] = {}
+
+    async def purge() -> None:
+        async with AsyncSessionLocal() as db:
+            try:
+                await RetentionCoreService(db).purge_day(SITE, OLD.date(), NOW)
+                await db.commit()
+                outcome["purge"] = "ok"
+            except Exception as error:
+                outcome["purge"] = _what(error)
+
+    async def crossing() -> None:
+        async with AsyncSessionLocal() as db:
+            try:
+                visits = by_key if both else by_key[:2]
+                await _ingest(db, *(leave(visit) for visit in visits))
+                await db.commit()
+                outcome["post"] = "ok"
+            except Exception as error:
+                outcome["post"] = _what(error)
+
+    async with AsyncSessionLocal() as slow:
+        await _ingest(slow, leave(by_key[1]))
+        posting = asyncio.create_task(crossing())
+        await asyncio.sleep(0.3)
+        purging = asyncio.create_task(purge())
+        await asyncio.sleep(0.3)
+        await slow.commit()
+    await asyncio.gather(purging, posting)
+    assert outcome["purge"] == "ok" and outcome["post"] in ("ok", "WebsiteBusy"), (
+        outcome
+    )
+
+
+@pytest.mark.parametrize("registered", [True, False], ids=["control", "key only"])
+async def test_a_phone_apps_post_goes_in_while_another_person_is_erased(
+    alone: None, registered: bool
+) -> None:
+    from app.db.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        if registered:
+            db.add(_app("phone", AppKind.MOBILE))
+            await db.flush()
+        await _ingest(db, _sent(visitor="d1", user="ann"), app="phone")
+        await db.commit()
+    async with AsyncSessionLocal() as erasing, AsyncSessionLocal() as post:
+        await ErasureCoreService(erasing).erase("ann", None)
+        try:
+            await _ingest(post, _sent(visitor="d2", user="bob"), app="phone")
+            answer = "stored"
+        except WebsiteBusy:
+            answer = "refused"
+        await post.rollback()
+        await erasing.rollback()
+    assert answer == "stored"
+
+
+@pytest.mark.parametrize("post_first", [True, False])
+async def test_a_departure_during_the_purge_leaves_no_row_of_the_day(
+    alone: None, monkeypatch: pytest.MonkeyPatch, post_first: bool
+) -> None:
+    from app.db.database import AsyncSessionLocal
+
+    monkeypatch.setattr(settings, "EVENT_RETENTION_DAYS", 30)
+    async with AsyncSessionLocal() as db:
+        db.add(_app())
+        await db.execute(
+            insert(Event),
+            [
+                {
+                    "id": uuid4(),
+                    "app_id": SITE,
+                    "name": "screen_viewed",
+                    "timestamp": OLD,
+                    "received_at": OLD,
+                    "session_id": "s",
+                    "device_id": "d",
+                    "properties": {"screen": "/", "view_id": "v"},
+                }
+            ],
+        )
+        await visit_crud.rebuild(db, SITE)
+        await db.commit()
+
+    async def purge(db: Any) -> None:
+        assert await RetentionCoreService(db).purge_day(SITE, OLD.date(), NOW) == 1
+
+    async def post(db: Any) -> None:
+        await _ingest(db, _sent("page_left", "d", "s", view_id="v", visible_ms="5"))
+
+    async with AsyncSessionLocal() as one, AsyncSessionLocal() as two:
+        first, second = (post, purge) if post_first else (purge, post)
+        await first(one)
+        waiting = asyncio.create_task(second(two))
+        await asyncio.sleep(0.4)
+        assert not waiting.done()
+        await one.commit()
+        await waiting
+        await two.commit()
+    async with AsyncSessionLocal() as db:
+        for table in (PageView, Visit):
+            oldest = await db.scalar(select(func.min(table.received_at)))
+            assert oldest is None or oldest > NOW - timedelta(days=1)
+
+
+async def test_the_wait_limit_ends_with_the_posts_transaction(alone: None) -> None:
+    from app.db.database import AsyncSessionLocal
+
+    show = text("SELECT current_setting('lock_timeout'), pg_backend_pid()")
+    async with AsyncSessionLocal() as db:
+        db.add(_app())
+        await db.commit()
+    for finish in ("commit", "rollback"):
+        async with AsyncSessionLocal() as db:
+            await _ingest(db, _sent())
+            during = (await db.execute(show)).one()
+            await getattr(db, finish)()
+        async with AsyncSessionLocal() as db:
+            after = (await db.execute(show)).one()
+        assert during[0] == "1s" and after[0] == "0" and during[1] == after[1]
+
+
+async def test_tabs_of_one_visit_posting_at_once_are_all_stored(alone: None) -> None:
+    from app.db.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        db.add(_app())
+        await db.commit()
+
+    async def tab(n: int) -> None:
+        async with AsyncSessionLocal() as db:
+            await _ingest(
+                db, _sent(view_id=f"v{n}"), _sent("page_left", view_id=f"v{n}")
+            )
+            await db.commit()
+
+    for lap in range(5):
+        await asyncio.gather(*(tab(lap * 20 + n) for n in range(20)))
+    async with AsyncSessionLocal() as db:
+        [visit] = (await db.scalars(select(Visit))).all()
+        assert visit.page_views == 100

@@ -163,14 +163,16 @@ class RetentionCRUD:
             .where(DailyTotal.app_id == app_id, DailyTotal.day == day)
             .exists()
         )
-        for table in (PageView, Visit):
-            await db.execute(
-                delete(table).where(
-                    table.app_id == app_id,
-                    table.received_at < _day_start(day + timedelta(days=1)),
-                    stored,
-                )
+        for table, key in ((PageView, PageView.view_key), (Visit, Visit.session_id)):
+            begun = (
+                table.app_id == app_id,
+                table.received_at < _day_start(day + timedelta(days=1)),
+                stored,
             )
+            # In the order posts take them, or the two could deadlock.
+            rows = select(key).where(*begun).order_by(key).with_for_update()
+            await db.execute(select(func.count()).select_from(rows.subquery()))
+            await db.execute(delete(table).where(*begun))
         deleted = (
             delete(Event)
             .where(
