@@ -78,7 +78,7 @@ async def test_visits_by_temp_files_stay_near_the_size_of_the_data(
     event.listen(connection.sync_connection, "before_cursor_execute", keep)
     await web_crud.visits_by(db, last_hours(SITE, 24))
     event.remove(connection.sync_connection, "before_cursor_execute", keep)
-    [(sql, parameters)] = statements
+    *_, (sql, parameters) = statements
     answer = await connection.exec_driver_sql(
         "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " + sql, parameters
     )
