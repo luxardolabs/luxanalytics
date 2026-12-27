@@ -73,7 +73,7 @@ column = "device_type"
 evidence = "UIDevice.current.model per event, as sent by the iOS SDK (docs/ios-sdk-platform-field.md:22); an open Apple set"
 
 [[allowlist.enum_freetext_columns]]
-added = "2026-12-26"
+added = "2026-10-07"
 path = "app/models/visit_model.py"
 column = "device_type"
 evidence = "A copy of events.device_type (app/crud/visit_crud.py), the open set above: a client that sends a website's events with the app's DSN names any type"
