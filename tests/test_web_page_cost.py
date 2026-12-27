@@ -184,16 +184,16 @@ async def test_padding_costs_what_letters_do(
     assert found < 2 * letters, (letters, found)
 
 
-async def test_a_large_event_is_unpacked_once(db: AsyncSession) -> None:
-    """6,000 page views, one address's minute, each with 64 KB of properties no figure reads: ten
-    labels cost about what the two checks of view_counts do (the control)."""
+async def test_large_events_cost_the_page_nothing(db: AsyncSession) -> None:
+    """6,000 page views, one address's minute, each with 64 KB of properties no figure reads: no
+    query unpacks them, or together they would take many seconds."""
     filler = ", ".join(f"'x{k}', repeat('a', 16000)" for k in range(4))
     await _seed(
         db, 6000, "'d' || n", "'s' || n", f"jsonb_build_object('screen', '/', {filler})"
     )
     await _settle(db)
     found = await _measure(db)
-    assert found["visits_by"] < 2.5 * found["view_counts"], found
+    assert sum(found.values()) < 1, found
 
 
 @pytest.mark.parametrize("length", [10, 16_000])
