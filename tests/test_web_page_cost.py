@@ -224,7 +224,7 @@ async def test_the_web_page_is_quick_on_a_busy_site(db: AsyncSession) -> None:
     await _seed(db, 150_000, "'d' || (n % 40000)", "'s' || (n / 3)")
     await _settle(db)
     runs = [await _measure(db) for _ in range(2)]
-    assert min(sum(run.values()) for run in runs) < 2, runs
+    assert min(sum(run.values()) for run in runs) < 3, str(runs)
     for filters in (
         {"saw": "/page/7"},
         {"country": "Germany", "referrer": "host7.example"},

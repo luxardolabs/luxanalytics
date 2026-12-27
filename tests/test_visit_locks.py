@@ -7,7 +7,7 @@ import logging
 import random
 import tempfile
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v2.routers.events_router import create_events_by_project_id
 from app.api.v2.routers.web_router import create_web_events
 from app.core.config import settings
+from app.crud import erasure_crud as erasure_module
 from app.crud.visit_crud import visit_crud
 from app.models.app_model import App
 from app.models.enum_model import AppKind
@@ -668,3 +669,33 @@ async def test_tabs_of_one_visit_posting_at_once_are_all_stored(alone: None) -> 
     async with AsyncSessionLocal() as db:
         [visit] = (await db.scalars(select(Visit))).all()
         assert visit.page_views == 100
+
+
+async def test_an_erasure_everywhere_leaves_a_website_it_does_not_hold(
+    real_commits: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person's first event on a second website arrives while they are being erased."""
+    from app.db.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as db:
+        db.add_all([_app(), _app("other")])
+        await db.flush()
+        await _ingest(db, _sent(visitor="ann", user="ann"))
+        await db.commit()
+
+    hold = vars(erasure_module)["hold_websites"]
+
+    async def held_then_posted(db: AsyncSession, app_ids: Sequence[str]) -> None:
+        await hold(db, app_ids)
+        async with AsyncSessionLocal() as poster:
+            await _ingest(poster, _sent(visitor="ann", user="ann"), app="other")
+            await poster.commit()
+
+    monkeypatch.setattr(erasure_module, "hold_websites", held_then_posted)
+    async with AsyncSessionLocal() as db:
+        await ErasureCoreService(db).erase("ann", None)
+        await db.commit()
+        found = [await _rows(db, table) for table in (PageView, Visit)]
+        await visit_crud.rebuild(db, "other")
+        assert found == [await _rows(db, table) for table in (PageView, Visit)]
+        assert await db.scalar(select(func.count()).select_from(Event)) == 1

@@ -112,8 +112,16 @@ class ErasureCRUD:
             .distinct()
             .execution_options(**{INCLUDE_DELETED: True})
         )
-        await hold_websites(db, (await db.scalars(websites)).all())
-        own = [Device.device_id == person]
+        held = (await db.scalars(websites)).all()
+        await hold_websites(db, held)
+        # A website not held may take the person's first event meanwhile: it is left as it is, whole.
+        others = select(App.app_id).where(
+            App.kind == AppKind.WEB, App.app_id.notin_(held)
+        )
+        others = others.execution_options(**{INCLUDE_DELETED: True})
+        left = (await db.scalars(others)).all()
+        about.append(Event.app_id.notin_(left))
+        own = [Device.device_id == person, Device.app_id.notin_(left)]
         if app_id:
             own.append(Device.app_id == app_id)
         devices = await _delete(db, delete(Device).where(*own), Device.device_id)
@@ -165,7 +173,7 @@ class ErasureCRUD:
             )
         )
         for table in (PageView, Visit):
-            theirs = [table.visitor_id == person]
+            theirs = [table.visitor_id == person, table.app_id.notin_(left)]
             if app_id:
                 theirs.append(table.app_id == app_id)
             await db.execute(delete(table).where(*theirs))
