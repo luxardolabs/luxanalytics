@@ -125,8 +125,8 @@ def places(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def _cities(db: AsyncSession) -> list[object]:
-    rows: list[Event | Device] = (await db.execute(select(Event.properties))).scalars()
-    return [(properties or {}).get("city") for properties in rows]
+    events = (await db.execute(select(Event))).scalars()
+    return [(event.properties or {}).get("city") for event in events]
 
 
 async def test_beside_the_key_the_visitor_is_where_the_server_says(

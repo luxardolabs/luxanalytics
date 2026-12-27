@@ -17,6 +17,8 @@ from pathlib import Path
 
 import maxminddb
 
+from app.core.telemetry import create_client_span
+
 HOST = "download.db-ip.com"
 FILE = "/free/dbip-city-lite-{month}.mmdb.gz"
 TIMEOUT_SECONDS = 60
@@ -33,12 +35,13 @@ def fetch(month: str, target: Path) -> int:
     part = target.with_suffix(".part")
     server = HTTPSConnection(HOST, timeout=TIMEOUT_SECONDS)
     try:
-        server.request("GET", FILE.format(month=month))
-        answer = server.getresponse()
-        if answer.status != HTTPStatus.OK:
-            return answer.status
-        with gzip.open(answer) as unpacked, part.open("wb") as file:
-            shutil.copyfileobj(unpacked, file)
+        with create_client_span("geoip.download"):
+            server.request("GET", FILE.format(month=month))
+            answer = server.getresponse()
+            if answer.status != HTTPStatus.OK:
+                return answer.status
+            with gzip.open(answer) as unpacked, part.open("wb") as file:
+                shutil.copyfileobj(unpacked, file)
         with maxminddb.open_database(part, maxminddb.MODE_FILE) as reader:
             if "City" not in reader.metadata().database_type:
                 raise ValueError("not a city file")
