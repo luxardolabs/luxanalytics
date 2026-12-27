@@ -11,14 +11,15 @@ function initCharts(root) {
 
         try {
             var config = JSON.parse(el.getAttribute('data-chart-config'));
-            // data-point-urls: the page each point of the chart leads to.
+            // data-point-urls: the page each point of the chart leads to, or null.
             var urls = JSON.parse(el.getAttribute('data-point-urls') || 'null');
             if (urls) {
+                var leadsTo = function(points) { return points.length ? urls[points[0].index] : null; };
                 config.options.onClick = function(_event, points) {
-                    if (points.length) window.location.href = urls[points[0].index];
+                    if (leadsTo(points)) window.location.href = leadsTo(points);
                 };
                 config.options.onHover = function(_event, points) {
-                    el.style.cursor = points.length ? 'pointer' : 'default';
+                    el.style.cursor = leadsTo(points) ? 'pointer' : 'default';
                 };
             }
             new Chart(el, config);

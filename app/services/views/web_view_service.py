@@ -100,11 +100,15 @@ def _change(
         return None
     difference = now - was if points else (now - was) / was * 100
     shown = round(difference, 1) if points else round(difference)
-    if shown == 0:
+    if now == was:
         text, tone = "no change", "text-fg-subtle"
     else:
-        text = f"{shown:+} pts" if points else f"{shown:+,}%"
-        better = shown * good
+        sign = "+" if difference > 0 else "-"
+        if shown:
+            text = f"{shown:+} pts" if points else f"{shown:+,}%"
+        else:
+            text = f"{sign}<0.1 pts" if points else f"{sign}<1%"
+        better = difference * good
         tone = (
             "text-green-400"
             if better > 0
@@ -362,6 +366,9 @@ class WebViewService:
                     point.start,
                     point.end - timedelta(microseconds=1),
                 )
+                # One without page views leads to an empty page.
+                if point.views
+                else None
                 for point in points
             ],
         }

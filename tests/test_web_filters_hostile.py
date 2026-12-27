@@ -449,7 +449,8 @@ async def test_control_every_link_is_the_dashboards_and_reaches_its_visits(
     )
     assert "<img src=x" not in page.text
     [raw] = re.findall(r"data-point-urls='([^']*)'", page.text)
-    points = json.loads(html.unescape(raw))
+    points = [url for url in json.loads(html.unescape(raw)) if url]
+    assert points
     links = [
         html.unescape(link)
         for link in re.findall(r'href="([^"]*)"', page.text)

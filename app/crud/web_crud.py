@@ -20,6 +20,7 @@ from sqlalchemy import (
     Row,
     Select,
     SQLColumnExpression,
+    String,
     Text,
     and_,
     any_,
@@ -148,6 +149,13 @@ def _since(selection: WebSelection) -> Conditions:
         PageView.app_id == selection.app_id,
         *([PageView.received_at >= selection.start] if selection.start else []),
     ]
+
+
+def _read_once(column: SQLColumnExpression[Any]) -> ColumnElement[Any]:
+    """The text itself, in place of a reference to it. A long one is stored apart from its row, and a
+    sort or a grouping would fetch it again at each comparison. For the columns of a subquery kept
+    whole (`offset(0)`, or a CTE read more than once)."""
+    return column.concat("")
 
 
 def _saw(selection: WebSelection, path: str) -> ColumnElement[bool]:
@@ -299,7 +307,14 @@ class WebCRUD:
         is left out of it, but for the referrer: a visit without one is counted as NO_REFERRER."""
         # Read once, however many filters pick them.
         visit = (
-            select(*(_VISIT[name] for name in _BROKEN_DOWN))
+            select(
+                *(
+                    _read_once(_VISIT[name]).label(name)
+                    if isinstance(_VISIT[name].type, String)
+                    else _VISIT[name]
+                    for name in _BROKEN_DOWN
+                )
+            )
             .where(*_visited(selection))
             .cte("chosen")
             .c
@@ -365,17 +380,18 @@ class WebCRUD:
         self, db: AsyncSession, selection: WebSelection
     ) -> list[Row[Any]]:
         """The same, by the pages asked for that are not there."""
-        missed = (
-            select(PageView.session_id, PageView.path.label("value"))
+        asked = (
+            select(PageView.session_id, _read_once(PageView.path).label("value"))
             .where(
                 *_since(selection),
                 _KEPT,
                 PageView.views > 0,
                 PageView.status.in_(MISSING),
             )
-            .distinct()
-            .subquery("missed")
+            .offset(0)
+            .subquery("asked")
         )
+        missed = select(asked).distinct().subquery("missed")
         result = await _read(
             db,
             select(
@@ -525,18 +541,25 @@ class WebCRUD:
         self, db: AsyncSession, selection: WebSelection
     ) -> list[Row[str, int, int]]:
         """(path, page views, visitors) of the PAGES_SHOWN most viewed pages."""
+        viewed = (
+            select(
+                _read_once(PageView.path).label("path"),
+                PageView.views,
+                case((_KEPT, PageView.visitor_id)).label("visitor"),
+            )
+            .where(*_viewed(selection))
+            .offset(0)
+            .subquery("viewed")
+        )
         result = await _read(
             db,
             select(
-                PageView.path,
-                cast(func.sum(PageView.views), Integer).label("views"),
-                func.count(func.distinct(PageView.visitor_id))
-                .filter(_KEPT)
-                .label("visitors"),
+                viewed.c.path,
+                cast(func.sum(viewed.c.views), Integer).label("views"),
+                func.count(func.distinct(viewed.c.visitor)).label("visitors"),
             )
-            .where(*_viewed(selection))
-            .group_by(PageView.path)
-            .order_by(desc("views"), PageView.path)
+            .group_by(viewed.c.path)
+            .order_by(desc("views"), viewed.c.path)
             .limit(PAGES_SHOWN),
         )
         return list(result.all())
@@ -545,19 +568,26 @@ class WebCRUD:
         self, db: AsyncSession, selection: WebSelection
     ) -> list[tuple[str, str, int]]:
         """(page, next page, times) of the TRANSITIONS_SHOWN commonest moves inside a visit."""
-        moves = (
+        viewed = (
             select(
-                PageView.path.label("next_page"),
-                func.lag(PageView.path)
-                .over(
-                    partition_by=PageView.session_id,
-                    order_by=(PageView.viewed_at, PageView.first_event_id),
-                )
-                .label("page"),
+                _read_once(PageView.path).label("path"),
+                PageView.session_id,
+                PageView.viewed_at,
+                PageView.first_event_id,
             )
             .where(*_viewed(selection), _KEPT)
-            .subquery("moves")
+            .offset(0)
+            .subquery("viewed")
         )
+        moves = select(
+            viewed.c.path.label("next_page"),
+            func.lag(viewed.c.path)
+            .over(
+                partition_by=viewed.c.session_id,
+                order_by=(viewed.c.viewed_at, viewed.c.first_event_id),
+            )
+            .label("page"),
+        ).subquery("moves")
         result = await _read(
             db,
             select(moves.c.page, moves.c.next_page, func.count().label("times"))
@@ -598,24 +628,29 @@ class WebCRUD:
     ) -> list[Row[Any]]:
         """(whole_site, path, loads, each of TIMINGS at its 75th percentile): the whole site first,
         then the PAGES_SHOWN pages loaded most."""
-        whole_site = func.grouping(PageView.path)
-        query = (
-            select(
-                (whole_site == 1).label("whole_site"),
-                PageView.path,
-                func.count().label("loads"),
-                *(
-                    func.percentile_cont(0.75).within_group(timing).label(key)
-                    for key, timing in TIMINGS.items()
-                ),
-            )
+        timed = (
+            select(_read_once(PageView.path).label("path"), *TIMINGS.values())
             .where(
                 *_of_visits(selection),
                 func.coalesce(*TIMINGS.values()).isnot(None),
             )
-            .group_by(func.rollup(PageView.path))
+            .offset(0)
+            .subquery("timed")
+        )
+        whole_site = func.grouping(timed.c.path)
+        query = (
+            select(
+                (whole_site == 1).label("whole_site"),
+                timed.c.path,
+                func.count().label("loads"),
+                *(
+                    func.percentile_cont(0.75).within_group(timed.c[key]).label(key)
+                    for key in TIMINGS
+                ),
+            )
+            .group_by(func.rollup(timed.c.path))
             .having(func.count() > 0)
-            .order_by(desc("whole_site"), desc("loads"), PageView.path)
+            .order_by(desc("whole_site"), desc("loads"), timed.c.path)
             .limit(PAGES_SHOWN + 1)
         )
         return list((await _read(db, query)).all())

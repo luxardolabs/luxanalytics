@@ -14,6 +14,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
+from app.core.constants import VISITOR_NOT_KEPT
 from app.crud._event_predicates import PATH_LENGTH, page_view_key
 from app.crud._planning import never_row_by_row
 from app.crud._website_lock import hold_websites
@@ -150,6 +151,7 @@ class ErasureCRUD:
                     Event.device_id,
                     func.left(Event.properties["screen"].astext, PATH_LENGTH),
                     Event.id,
+                    Event.properties[VISITOR_NOT_KEPT].astext.is_(None),
                 ).label("view_key"),
             )
             .where(*about)

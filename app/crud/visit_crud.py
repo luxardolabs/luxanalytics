@@ -164,7 +164,12 @@ def _sent(some: bool) -> Subquery:
 def _page_views(some: bool) -> Select[Any]:
     sent = _sent(some)
     key = page_view_key(
-        sent.c.view_id, sent.c.session_id, sent.c.visitor_id, sent.c.path, sent.c.id
+        sent.c.view_id,
+        sent.c.session_id,
+        sent.c.visitor_id,
+        sent.c.path,
+        sent.c.id,
+        sent.c.kept,
     )
     viewed = sent.c.name == VIEWED
     rows = (
@@ -333,6 +338,7 @@ def _merge_visits(some: bool) -> Insert:
         [c.name for c in table.columns], _visits(some)
     )
     ours, new = table.c, insert.excluded
+    together = _names_together(func.array_cat(ours.did, new.did))
     first = tuple_(new.page_views == 0, new.started_at, new.first_event_id) < (
         tuple_(ours.page_views == 0, ours.started_at, ours.first_event_id)
     )
@@ -347,7 +353,8 @@ def _merge_visits(some: bool) -> Insert:
             # As it is when nothing is new: its stored value, which can be long, is not written again.
             "did": case(
                 (ours.did.contains(new.did), ours.did),
-                else_=_names_together(func.array_cat(ours.did, new.did)),
+                (together == ours.did, ours.did),
+                else_=together,
             ),
             "received_at": func.least(ours.received_at, new.received_at),
             "visible_ms": _added(ours.visible_ms, new.visible_ms),

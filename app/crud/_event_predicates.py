@@ -15,6 +15,7 @@ from sqlalchemy import (
     null,
 )
 
+from app.core.constants import VISITOR_NOT_KEPT
 from app.core.visible_text import DRAWN_TEXT
 from app.models.event_model import Event
 
@@ -112,11 +113,13 @@ def page_view_key(
     visitor_id: SQLColumnExpression[Any],
     path: SQLColumnExpression[Any],
     event_id: SQLColumnExpression[Any],
+    kept: ColumnElement[bool],
 ) -> ColumnElement[str]:
     """`page_views.view_key` of an event. The visitor and the visit are in it, so no one adds to
-    another's page view by repeating its id. Each part is hashed first: a sender chooses them, and could
+    another's page view by repeating its id; and what a browser that keeps no ids sends stays apart, because
+    it counts as no visit. Each part is hashed first: a sender chooses them, and could
     move a character from one to the next."""
-    parts = (session_id, visitor_id, path)
+    parts = (session_id, visitor_id, path, case((kept, ""), else_=VISITOR_NOT_KEPT))
     return func.coalesce(
         func.md5(
             func.md5(func.nullif(view_id, ""), type_=Text).concat(
