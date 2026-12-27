@@ -1,7 +1,7 @@
 """Event CRUD — all event table queries."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
@@ -15,7 +15,6 @@ from sqlalchemy import (
     column,
     desc,
     func,
-    literal,
     select,
     text,
     true,
@@ -28,7 +27,12 @@ from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.selectable import ScalarSelect, Subquery
 
 from app.core.constants import SCRIPT_FAILED
-from app.crud._event_predicates import Conditions, property_number, time_conditions
+from app.crud._event_predicates import (
+    Conditions,
+    bucket_of,
+    property_number,
+    time_conditions,
+)
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
 from app.models.event_model import Event
@@ -278,36 +282,11 @@ class EventCRUD:
 
     # ── Timeline ──────────────────────────────────────────────────────────
 
-    # Fixed-width buckets are binned from midnight UTC, so a 6-hour bucket is 00/06/12/18.
-    _BIN_ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
-    _BIN_STRIDES = {
-        "5min": timedelta(minutes=5),
-        "30min": timedelta(minutes=30),
-        "6hour": timedelta(hours=6),
-    }
-    _TRUNC_UNITS = {"1hour": "hour", "1day": "day", "1week": "week", "1month": "month"}
-
-    @classmethod
-    def _bucket_expression(cls, bucket_key: str) -> ColumnElement[datetime]:
-        """The start of the timeline bucket each event falls in, built from SQLAlchemy constructs
-        with every unit and stride a bound value, so no SQL is text (fw.no_dynamic_column_sort)."""
-        if bucket_key in cls._BIN_STRIDES:
-            return func.date_bin(
-                literal(cls._BIN_STRIDES[bucket_key]),
-                Event.received_at,
-                literal(cls._BIN_ORIGIN),
-            )
-        if bucket_key in cls._TRUNC_UNITS:
-            return func.date_trunc(
-                cls._TRUNC_UNITS[bucket_key], Event.received_at, "UTC"
-            )
-        raise ValueError(f"Invalid bucket key: {bucket_key}")
-
     async def timeline_buckets(
         self, db: AsyncSession, bucket_key: str, conditions: Conditions
     ) -> list[Row[datetime, int]]:
         """(bucket start, event count) per bucket, oldest first."""
-        bucket = self._bucket_expression(bucket_key).label("bucket")
+        bucket = bucket_of(bucket_key, Event.received_at).label("bucket")
         query = (
             select(bucket, func.count(Event.id).label("count"))
             .where(and_(true(), *conditions))

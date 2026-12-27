@@ -1,29 +1,50 @@
-"""WebViewService: the Web page, one website's visits (docs/web-analytics.md)."""
+"""WebViewService: the Web page, one website's visits, and the visits behind its figures
+(docs/web-analytics.md)."""
 
+from datetime import timedelta
+from functools import partial
 from typing import Any
 
 from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.pagination import fetch_page
+from app.core.query_params import WebQuery
 from app.core.telemetry import create_service_span
 from app.models.enum_model import AppKind
-from app.services.core.analytics_core_service import AnalyticsCoreService
+from app.models.visit_model import Visit
+from app.schemas.web_analytics_schema import (
+    NO_REFERRER,
+    TimelinePoint,
+    ValueVisits,
+    VisitSummary,
+    WebSelection,
+)
+from app.services.core.app_core_service import AppCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
-from app.services.views.dashboard_view_service import timeline_chart_config
+from app.services.views.dashboard_view_service import panel_url, timeline_chart_config
+from app.services.views.web_filter_view_service import WebFilterViewService
 
 Context = dict[str, Any]
 
-# (title, the core's dimension), in page order.
+_PAGE = "dashboard.web.page"
+_VISITS_PAGE = "dashboard.web_visits.page"
+VISITS_PER_PAGE = 50
+NEWEST_VISITS = 10
+
+# (title, the core's dimension, also its filter), in page order.
 _BREAKDOWNS = (
-    ("Entry pages", "entry"),
-    ("Exit pages", "exit"),
     ("Referrers", "referrer"),
     ("Campaigns", "campaign"),
+    ("What visitors did", "action"),
+    ("Entry pages", "entry"),
+    ("Exit pages", "exit"),
+    ("Pages not found", "missing"),
     ("Countries", "country"),
     ("Cities", "city"),
+    ("Device types", "device_type"),
     ("Browsers", "browser"),
     ("Operating systems", "os"),
-    ("Device types", "device_type"),
 )
 
 # Each timing: its heading, and the published Web Vitals bounds (web.dev/articles/vitals): good up
@@ -56,73 +77,306 @@ def _timing_cell(
     return {"text": text, "class": "text-red-400", "rating": "poor"}
 
 
-class WebViewService:
-    def __init__(self, db: AsyncSession, request: Request) -> None:
-        self._web = WebAnalyticsCoreService(db)
-        self._events = AnalyticsCoreService(db)
-        self._request = request
+def _percent(value: float | None) -> str:
+    return "—" if value is None else f"{value}%"
 
-    def _path(self, route: str) -> str:
-        return str(self._request.app.url_path_for(route))
 
-    async def web_context(
-        self, app_id: str | None, kind: AppKind | None, hours: int
+def _change(
+    now: float | None, was: float | None, *, points: bool = False, good: int = 1
+) -> Context | None:
+    """The change since the period before: relative, or in `points` for a percentage. `good` is 1
+    when more is better, -1 when less is, 0 when neither."""
+    if now is None or was is None or (was == 0 and not points):
+        return None
+    difference = now - was if points else (now - was) / was * 100
+    shown = round(difference, 1) if points else round(difference)
+    if shown == 0:
+        text, tone = "no change", "text-fg-subtle"
+    else:
+        text = f"{shown:+} pts" if points else f"{shown:+,}%"
+        better = shown * good
+        tone = (
+            "text-green-400"
+            if better > 0
+            else "text-red-400"
+            if better < 0
+            else "text-fg-subtle"
+        )
+    return {"text": text, "class": tone}
+
+
+def _tiles(now: VisitSummary, was: VisitSummary | None) -> list[Context]:
+    """The figures, each with what it was in the period before when there is one."""
+
+    def tile(
+        title: str,
+        read: str,
+        note: str | None = None,
+        *,
+        kind: str = "count",
+        good: int = 1,
     ) -> Context:
-        """A website's visits; any other selection is asked to pick one."""
-        with create_service_span("WebViewService", "web_context", app_id=app_id):
-            page = {
-                "app_id": app_id,
-                "hours": hours,
-                "pill_filters": {"app_id": app_id or ""},
-                "content_url": self._path("dashboard.web.content"),
-                "page_url": self._path("dashboard.web.page"),
-            }
-            if app_id is None or kind is not AppKind.WEB:
-                return {**page, "requires_website": True}
-            summary = await self._web.summary(app_id, hours)
-            visits_by = await self._web.visits_by(app_id, hours)
-            points = await self._events.get_timeline_data(
-                app_id, hours, views_only=True
+        value = getattr(now, read)
+        before = getattr(was, read) if was else None
+
+        def text(figure: float | None) -> str:
+            if figure is None:
+                return "—"
+            if kind == "percent":
+                return _percent(figure)
+            if kind == "seconds":
+                return f"{figure}s"
+            return f"{figure:,}"
+
+        return {
+            "title": title,
+            "value": text(value),
+            "note": note,
+            "before": text(before) if was else None,
+            "change": _change(value, before, points=kind == "percent", good=good),
+        }
+
+    return [
+        tile("Visitors", "visitors"),
+        tile("Visits", "visits"),
+        tile("Page views", "views"),
+        tile("Did something", "action_rate", "Visits with an action", kind="percent"),
+        tile(
+            "Bounce rate",
+            "bounce_rate",
+            "Visits of one page view",
+            kind="percent",
+            good=-1,
+        ),
+        tile("New visitors", "new", "One visit so far"),
+        tile("Returning visitors", "returning", "More than one visit"),
+        tile("Pages per visit", "views_per_visit"),
+        tile("Time on page", "median_seconds", "Median, while visible", kind="seconds"),
+    ]
+
+
+class WebViewService:
+    def __init__(
+        self, db: AsyncSession, request: Request, app_id: str | None, query: WebQuery
+    ) -> None:
+        self._web = WebAnalyticsCoreService(db)
+        self._apps = AppCoreService(db)
+        self._request = request
+        self._app_id = app_id
+        self._address = WebFilterViewService(request, app_id, query)
+
+    async def web_context(self, kind: AppKind | None) -> Context:
+        """A website's visits; every website's totals for All Apps; any other selection is asked to
+        pick a website."""
+        with create_service_span("WebViewService", "web_context", app_id=self._app_id):
+            page = self._address.page_context("web")
+            if self._app_id is None:
+                websites = await self._websites()
+                return {
+                    **page,
+                    "requires_website": not websites,
+                    "websites": websites,
+                }
+            if kind is not AppKind.WEB:
+                return {**page, "requires_website": True, "websites": []}
+            selection = self._address.selection(self._app_id)
+            summary = await self._web.summary(selection)
+            shown = {**page, "requires_website": False, "websites": []}
+            if not summary.views:
+                return {**shown, "summary": summary}
+            before = await self._web.summary_before(selection)
+            visits_by = await self._web.visits_by(selection)
+            newest, total = await self._web.visits(
+                selection, skip=0, limit=NEWEST_VISITS
             )
-            timings = await self._web.page_timings(app_id, hours)
             return {
-                **page,
-                "requires_website": False,
+                **shown,
                 "summary": summary,
-                # Counted a moment apart: a visitor who returned in between is in the second only.
-                "new_visitors": max(summary.visitors - summary.returning, 0),
-                "bounce_rate": summary.bounce_rate,
-                "timeline_counts": [p["count"] for p in points],
-                "timeline_chart_config": timeline_chart_config(
-                    [p["hour"] for p in points],
-                    [p["count"] for p in points],
-                    "Page views",
-                ),
-                "pages": await self._web.pages(app_id, hours),
+                "tiles": _tiles(summary, before),
+                "compared_with": selection.before() if before else None,
+                "has_period_before": selection.before() is not None,
+                **self._timeline(await self._web.timeline(selection)),
+                "pages": [
+                    {**row, **self._link("saw", row["path"])}
+                    for row in await self._web.pages(selection)
+                ],
                 "breakdowns": [
                     {
                         "title": title,
-                        "rows": visits_by[dimension],
+                        "rows": self._rows(name, visits_by[name]),
                         # The location data's licence asks for a credit where it is shown.
-                        "credit": dimension in ("country", "city")
-                        and bool(visits_by[dimension]),
+                        "credit": name in ("country", "city") and bool(visits_by[name]),
                     }
-                    for title, dimension in _BREAKDOWNS
+                    for title, name in _BREAKDOWNS
                 ],
-                "timing_columns": [
-                    "Page",
-                    {"label": "Loads", "class": "text-right"},
-                    *(heading for _, heading, _ in _TIMINGS),
-                ],
-                "timings": [
-                    {
-                        "path": row["path"],
-                        "loads": row["loads"],
-                        "cells": [
-                            _timing_cell(key, row[key], bounds)
-                            for key, _, bounds in _TIMINGS
-                        ],
-                    }
-                    for row in timings
-                ],
+                "visits": [self._visit(visit) for visit in newest],
+                "visits_total": total,
+                "visits_url": self._address.url(_VISITS_PAGE),
+                **self._timings(await self._web.page_timings(selection)),
             }
+
+    async def visits_context(self, kind: AppKind | None, page: int) -> Context:
+        """The visits behind the figures, the latest first."""
+        with create_service_span(
+            "WebViewService", "visits_context", app_id=self._app_id
+        ):
+            context = self._address.page_context("web_visits")
+            if self._app_id is None or kind is not AppKind.WEB:
+                return {**context, "requires_website": True}
+            selection: WebSelection = self._address.selection(self._app_id)
+            visits, pagination = await fetch_page(
+                partial(self._web.visits, selection),
+                page=page,
+                per_page=VISITS_PER_PAGE,
+            )
+            return {
+                **context,
+                "requires_website": False,
+                "visits": [self._visit(visit) for visit in visits],
+                "pagination": pagination,
+                "pagination_base_url": self._address.path(_VISITS_PAGE),
+                "query_params": self._address.params(),
+            }
+
+    async def visit_context(self, session_id: str) -> Context:
+        """One visit's pages and actions, in order."""
+        with create_service_span(
+            "WebViewService", "visit_context", app_id=self._app_id
+        ):
+            found = (
+                await self._web.visit(self._app_id, session_id)
+                if self._app_id
+                else None
+            )
+            if found is None:
+                return {"visit": None}
+            visit, steps = found
+            return {
+                "visit": self._visit(visit),
+                "began": visit.started_at,
+                "exit": visit.exit,
+                "steps": steps,
+                # Everything else that arrived for this visit, event by event.
+                "events_url": panel_url(
+                    self._request,
+                    "dashboard.sessions.detail_panel",
+                    "session_id",
+                    session_id,
+                    self._app_id,
+                ),
+            }
+
+    async def _websites(self) -> list[Context]:
+        """Every website with its visits in the range, the most visited first."""
+        names = {
+            app.app_id: app.name or app.app_id
+            for app in await self._apps.get_all_apps(include_inactive=True)
+            if app.kind is AppKind.WEB
+        }
+        start, end = self._address.window
+        totals = await self._web.websites(names, start, end)
+        before = await self._web.websites_before(names, start, end)
+        rows = [
+            {
+                "name": names[app_id],
+                "url": self._address.url(_PAGE, app_id=app_id),
+                "visitors": site.visitors,
+                "visits": site.visits,
+                "change": _change(site.visits, before[app_id].visits)
+                if app_id in before
+                else None,
+                "bounce_rate": _percent(site.bounce_rate),
+                "action_rate": _percent(site.action_rate),
+            }
+            for app_id, site in totals.items()
+        ]
+        return sorted(rows, key=lambda row: (-row["visits"], row["name"]))
+
+    def _link(self, name: str, value: str) -> Context:
+        return {
+            "url": self._address.toggle_url(_PAGE, name, value),
+            "active": self._address.filters.get(name) == value,
+        }
+
+    def _rows(self, name: str, values: list[ValueVisits]) -> list[Context]:
+        most = max((value.visits for value in values), default=1)
+        return [
+            {
+                "text": value.value,
+                **self._link(name, value.value),
+                "visits": value.visits,
+                "share": round(value.visits / most * 100, 1),
+                "bounce_rate": _percent(value.bounce_rate),
+                "action_rate": _percent(value.action_rate),
+            }
+            for value in values
+        ]
+
+    def _timeline(self, points: list[TimelinePoint]) -> Context:
+        """The chart, and the page each of its points leads to: the days the point covers. A point
+        of a chart of one day, or of the last 24 hours, leads nowhere: its day is no narrower."""
+        one_day = not points or points[-1].start - points[0].start <= timedelta(days=1)
+        return {
+            "timeline_chart_config": timeline_chart_config(
+                [point.start.isoformat() for point in points],
+                [point.views for point in points],
+                "Page views",
+            ),
+            "point_urls": None
+            if one_day
+            else [
+                self._address.days_url(
+                    _PAGE, point.start, point.end - timedelta(microseconds=1)
+                )
+                for point in points
+            ],
+        }
+
+    def _visit(self, visit: Visit) -> Context:
+        campaign = " / ".join(
+            tag
+            for tag in (visit.utm_source, visit.utm_medium, visit.utm_campaign)
+            if tag
+        )
+        return {
+            "at": visit.received_at,
+            "place": ", ".join(part for part in (visit.city, visit.country) if part),
+            "with": ", ".join(
+                part for part in (visit.device_type, visit.browser, visit.os) if part
+            ),
+            "source": campaign or visit.referrer_host or NO_REFERRER,
+            "entry": visit.entry,
+            "pages": visit.page_views,
+            "actions": visit.actions,
+            "seconds": None
+            if visit.visible_ms is None
+            else round(visit.visible_ms / 1000),
+            "url": panel_url(
+                self._request,
+                "dashboard.web_visits.detail_panel",
+                "session_id",
+                visit.session_id,
+                self._app_id,
+            ),
+        }
+
+    @staticmethod
+    def _timings(timings: list[Context]) -> Context:
+        return {
+            "timing_columns": [
+                "Page",
+                {"label": "Loads", "class": "text-right"},
+                *(heading for _, heading, _ in _TIMINGS),
+            ],
+            "timings": [
+                {
+                    "path": row["path"],
+                    "loads": row["loads"],
+                    "cells": [
+                        _timing_cell(key, row[key], bounds)
+                        for key, _, bounds in _TIMINGS
+                    ],
+                }
+                for row in timings
+            ],
+        }

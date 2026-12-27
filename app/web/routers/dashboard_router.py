@@ -1,11 +1,13 @@
 """Dashboard pages + HTMX partials. HTTP only: each route renders the context its view method builds."""
 
-from fastapi import APIRouter, Depends, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_auth
-from app.core.query_params import Hours, Page, PathText, TextFilter
+from app.core.query_params import Hours, Page, PathText, TextFilter, WebQuery
 from app.core.route_convertors import KEY_NAME_PARAM, SESSION_ID_PARAM, USER_ID_PARAM
 from app.db.database import get_db
 from app.models.enum_model import AppKind
@@ -18,6 +20,11 @@ from app.web.app_kind import selected_app_kind
 from app.web.templates import templates
 
 router = APIRouter(dependencies=[Depends(require_auth), Depends(selected_app_kind)])
+
+
+def web_query(query: Annotated[WebQuery, Query()]) -> WebQuery:
+    """A model reads the whole query only where it is the one query parameter, so not in a route."""
+    return query
 
 
 @router.get(
@@ -264,10 +271,10 @@ async def journey_page(
     db: AsyncSession = Depends(get_db, scope="function"),
     app_id: str | None = Depends(selected_app_id),
     kind: AppKind | None = Depends(selected_app_kind),
-    hours: Hours = 24,
+    query: WebQuery = Depends(web_query),
 ) -> Response:
     context = await DashboardViewService(db, request).journey_context(
-        app_id, hours, kind
+        app_id, query, kind
     )
     return templates.TemplateResponse(request, "pages/dashboard/journey.html", context)
 
@@ -280,10 +287,10 @@ async def journey_content(
     db: AsyncSession = Depends(get_db, scope="function"),
     app_id: str | None = Depends(selected_app_id),
     kind: AppKind | None = Depends(selected_app_kind),
-    hours: Hours = 24,
+    query: WebQuery = Depends(web_query),
 ) -> Response:
     context = await DashboardViewService(db, request).journey_context(
-        app_id, hours, kind
+        app_id, query, kind
     )
     return templates.TemplateResponse(
         request, "partials/dashboard/journey_content.html", context
@@ -296,10 +303,10 @@ async def web_page(
     db: AsyncSession = Depends(get_db, scope="function"),
     app_id: str | None = Depends(selected_app_id),
     kind: AppKind | None = Depends(selected_app_kind),
-    hours: Hours = 24,
+    query: WebQuery = Depends(web_query),
 ) -> Response:
     """A website's visits."""
-    context = await WebViewService(db, request).web_context(app_id, kind, hours)
+    context = await WebViewService(db, request, app_id, query).web_context(kind)
     return templates.TemplateResponse(request, "pages/dashboard/web.html", context)
 
 
@@ -309,11 +316,69 @@ async def web_content(
     db: AsyncSession = Depends(get_db, scope="function"),
     app_id: str | None = Depends(selected_app_id),
     kind: AppKind | None = Depends(selected_app_kind),
-    hours: Hours = 24,
+    query: WebQuery = Depends(web_query),
 ) -> Response:
-    context = await WebViewService(db, request).web_context(app_id, kind, hours)
+    context = await WebViewService(db, request, app_id, query).web_context(kind)
     return templates.TemplateResponse(
         request, "partials/dashboard/web_content.html", context
+    )
+
+
+@router.get(
+    "/web/visits", response_class=HTMLResponse, name="dashboard.web_visits.page"
+)
+async def web_visits_page(
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    app_id: str | None = Depends(selected_app_id),
+    kind: AppKind | None = Depends(selected_app_kind),
+    query: WebQuery = Depends(web_query),
+    page: Page = 1,
+) -> Response:
+    """The visits behind a website's figures."""
+    view = WebViewService(db, request, app_id, query)
+    context = await view.visits_context(kind, page)
+    return templates.TemplateResponse(
+        request, "pages/dashboard/web_visits.html", context
+    )
+
+
+@router.get(
+    "/web/visits/content",
+    response_class=HTMLResponse,
+    name="dashboard.web_visits.content",
+)
+async def web_visits_content(
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    app_id: str | None = Depends(selected_app_id),
+    kind: AppKind | None = Depends(selected_app_kind),
+    query: WebQuery = Depends(web_query),
+    page: Page = 1,
+) -> Response:
+    view = WebViewService(db, request, app_id, query)
+    context = await view.visits_context(kind, page)
+    return templates.TemplateResponse(
+        request, "partials/dashboard/web_visits_content.html", context
+    )
+
+
+@router.get(
+    f"/web/visit/{SESSION_ID_PARAM}",
+    response_class=HTMLResponse,
+    name="dashboard.web_visits.detail_panel",
+)
+async def web_visit_panel(
+    request: Request,
+    session_id: PathText,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    app_id: str | None = Depends(selected_app_id),
+) -> Response:
+    """One visit, as a slider panel."""
+    view = WebViewService(db, request, app_id, WebQuery())
+    context = await view.visit_context(session_id)
+    return templates.TemplateResponse(
+        request, "partials/dashboard/web_visit_panel.html", context
     )
 
 

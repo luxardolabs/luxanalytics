@@ -13,12 +13,14 @@ from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud.visit_crud import visit_crud
-from app.crud.web_crud import NO_REFERRER, PAGES_SHOWN
+from app.crud.web_crud import PAGES_SHOWN
 from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.models.event_model import Event
+from app.schemas.web_analytics_schema import NO_REFERRER
 from app.services.core.analytics_core_service import AnalyticsCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
+from tests.website_rows import counts, last_hours
 
 pytestmark = pytest.mark.db
 
@@ -97,7 +99,7 @@ async def test_visits_visitors_and_bounces(db: AsyncSession, site: App) -> None:
     await _view(db, "/", visitor="bob", visit="b1")
     await _view(db, "/", visitor="bob", visit="other-app", app_id="phone")
 
-    summary = await WebAnalyticsCoreService(db).summary(SITE, 24)
+    summary = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
 
     assert (summary.views, summary.visitors, summary.visits) == (3, 2, 2)
     assert (summary.bounces, summary.bounce_rate) == (1, 50.0)
@@ -118,8 +120,8 @@ async def test_a_visitor_returns_by_an_earlier_visit_wherever_it_was(
     await _view(db, "/", visitor="gone", visit="g1", at=long_ago)
     await _view(db, "/", visitor="gone", visit="g2", at=long_ago)
 
-    day = await WebAnalyticsCoreService(db).summary(SITE, 24)
-    ever = await WebAnalyticsCoreService(db).summary(SITE, 0)
+    day = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
+    ever = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 0))
 
     assert (day.visitors, day.returning) == (3, 2)
     assert (ever.visitors, ever.returning) == (4, 3)
@@ -140,13 +142,15 @@ async def test_a_browser_that_keeps_no_id_adds_views_and_no_visit(
         )
     web = WebAnalyticsCoreService(db)
 
-    summary = await web.summary(SITE, 24)
-    [page_row] = await web.pages(SITE, 24)
+    summary = await web.summary(last_hours(SITE, 24))
+    [page_row] = await web.pages(last_hours(SITE, 24))
 
     assert (summary.views, summary.unkept_views) == (4, 3)
     assert (summary.visitors, summary.visits, summary.returning) == (1, 1, 0)
     assert (page_row["views"], page_row["visitors"]) == (4, 1)
-    assert (await web.visits_by(SITE, 24))["referrer"] == [("news.example", 1)]
+    assert counts((await web.visits_by(last_hours(SITE, 24)))["referrer"]) == [
+        ("news.example", 1)
+    ]
 
 
 # ── where visits come from, and where they begin and end ──
@@ -172,17 +176,17 @@ async def test_a_visit_counts_once_by_how_it_arrived(
     await _view(db, "/thanks", visit="a1", after=20, referrer_host="pay.example")
     await _view(db, "/", visitor="bob", visit="b1", country="DE", device_type="Mobile")
 
-    visits = await WebAnalyticsCoreService(db).visits_by(SITE, 24)
+    visits = await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24))
 
-    assert visits["entry"] == [("/", 1), ("/landing", 1)]
-    assert visits["exit"] == [("/", 1), ("/thanks", 1)]
-    assert visits["referrer"] == [(NO_REFERRER, 1), ("news.example", 1)]
-    assert visits["campaign"] == [("mail / june", 1)]
-    assert visits["country"] == [("DE", 2)]
-    assert visits["city"] == [("Berlin, Berlin, DE", 1)]
-    assert visits["browser"] == [("Firefox", 1)]
-    assert visits["os"] == [("Linux", 1)]
-    assert visits["device_type"] == [("Desktop", 1), ("Mobile", 1)]
+    assert counts(visits["entry"]) == [("/", 1), ("/landing", 1)]
+    assert counts(visits["exit"]) == [("/", 1), ("/thanks", 1)]
+    assert counts(visits["referrer"]) == [(NO_REFERRER, 1), ("news.example", 1)]
+    assert counts(visits["campaign"]) == [("mail / june", 1)]
+    assert counts(visits["country"]) == [("DE", 2)]
+    assert counts(visits["city"]) == [("Berlin, Berlin, DE", 1)]
+    assert counts(visits["browser"]) == [("Firefox", 1)]
+    assert counts(visits["os"]) == [("Linux", 1)]
+    assert counts(visits["device_type"]) == [("Desktop", 1), ("Mobile", 1)]
 
 
 async def test_a_batch_that_arrives_late_keeps_the_order_of_its_visit(
@@ -203,8 +207,11 @@ async def test_a_batch_that_arrives_late_keeps_the_order_of_its_visit(
             )
         )
     await visit_crud.merge(db, SITE, None)
-    visits = await WebAnalyticsCoreService(db).visits_by(SITE, 24)
-    assert (visits["entry"], visits["exit"]) == ([("/first", 1)], [("/third", 1)])
+    visits = await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24))
+    assert (counts(visits["entry"]), counts(visits["exit"])) == (
+        [("/first", 1)],
+        [("/third", 1)],
+    )
 
 
 # ── time and timing ──
@@ -218,11 +225,11 @@ async def test_a_page_hidden_twice_is_one_page_view_of_both_stretches(
     await _leave(db, "/", view_id="v1", visible_ms="6000", lcp_ms="900", cls="0.2")
     web = WebAnalyticsCoreService(db)
 
-    [page] = await web.pages(SITE, 24)
-    whole, only = await web.page_timings(SITE, 24)
+    [page] = await web.pages(last_hours(SITE, 24))
+    whole, only = await web.page_timings(last_hours(SITE, 24))
 
     assert page["median_seconds"] == 10.0
-    assert (await web.summary(SITE, 24)).median_seconds == 10.0
+    assert (await web.summary(last_hours(SITE, 24))).median_seconds == 10.0
     assert (whole["path"], whole["loads"], whole["cls"]) == (None, 1, 0.2)
     assert (only["path"], only["loads"], only["lcp_ms"]) == ("/", 1, 900.0)
 
@@ -236,7 +243,7 @@ async def test_page_timing_is_the_75th_percentile_of_the_loads(
     await _leave(db, "/", load_ms="abc", visible_ms="NaN")
     await _leave(db, "/", visible_ms="10")
 
-    whole, page = await WebAnalyticsCoreService(db).page_timings(SITE, 24)
+    whole, page = await WebAnalyticsCoreService(db).page_timings(last_hours(SITE, 24))
 
     assert (whole["loads"], whole["load_ms"], whole["inp_ms"]) == (5, 400.0, None)
     assert (page["path"], page["load_ms"]) == ("/", 400.0)
@@ -247,9 +254,9 @@ async def test_a_flood_of_made_up_pages_is_cut(db: AsyncSession, site: App) -> N
         await _view(db, f"/{number}", visit=f"s{number}")
         await _leave(db, f"/{number}", load_ms="1")
     web = WebAnalyticsCoreService(db)
-    assert len(await web.pages(SITE, 24)) == PAGES_SHOWN
-    assert len(await web.page_timings(SITE, 24)) == PAGES_SHOWN + 1
-    assert len((await web.visits_by(SITE, 24))["entry"]) == 10
+    assert len(await web.pages(last_hours(SITE, 24))) == PAGES_SHOWN
+    assert len(await web.page_timings(last_hours(SITE, 24))) == PAGES_SHOWN + 1
+    assert len((await web.visits_by(last_hours(SITE, 24)))["entry"]) == 10
 
 
 # ── the pages ──
@@ -334,7 +341,7 @@ async def test_a_page_of_only_uncounted_browsers_renders(
 @pytest.mark.parametrize(
     ("query", "shown"),
     [
-        ("?app_id=", "Select a website"),
+        ("?app_id=", "All websites"),
         ("?app_id=test_app", "Select a website"),
         ("?app_id=never-seen", "Select a website"),
         (f"?app_id={SITE}", "No page views in the selected time range"),
@@ -375,7 +382,7 @@ async def test_a_websites_journey_ends_where_its_visits_end(
     await _view(db, "/", visitor="x", visit="x", visitor_not_kept="true")
 
     journey = await AnalyticsCoreService(db).get_user_journey_analytics(
-        SITE, 24, AppKind.WEB
+        SITE, 24, last_hours(SITE, 24)
     )
 
     assert journey["entry_points"] == [("/", 1)]

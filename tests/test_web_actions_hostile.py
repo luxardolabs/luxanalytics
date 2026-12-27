@@ -21,6 +21,7 @@ from app.models.enum_model import AppKind
 from app.models.event_model import Event
 from app.services.core.erasure_core_service import ErasureCoreService
 from tests.test_dashboard_pages import PAGES
+from tests.website_rows import last_hours
 
 pytestmark = pytest.mark.db
 
@@ -109,13 +110,16 @@ async def test_the_actions_change_no_figure_of_the_web_page(
     await _post(client, "leave", visible_ms=1000, load_ms=50)
 
     async def figures() -> list[object]:
+        visits, bounces, _acted, per_visit = await web_crud.visit_counts(
+            db, last_hours("www", 24)
+        )
         return [
-            await web_crud.view_counts(db, "www", 24),
-            await web_crud.visit_counts(db, "www", 24),
-            await web_crud.returning_visitors(db, "www", 24),
-            await web_crud.pages(db, "www", 24),
-            await web_crud.time_on_page(db, "www", 24),
-            await web_crud.page_timings(db, "www", 24),
+            (visits, bounces, per_visit),
+            await web_crud.view_counts(db, last_hours("www", 24)),
+            await web_crud.returning_visitors(db, last_hours("www", 24)),
+            await web_crud.pages(db, last_hours("www", 24)),
+            await web_crud.time_on_page(db, last_hours("www", 24)),
+            await web_crud.page_timings(db, last_hours("www", 24)),
         ]
 
     before = await figures()

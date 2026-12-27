@@ -1,0 +1,40 @@
+{# A website's pages: which of them, its dates and its filters. Plain links and a plain form, so the
+   address holds them all and Back undoes one. #}
+{% from "macros/buttons.html" import button %}
+{% from "macros/icons.html" import icon %}
+<div class="flex flex-wrap items-center gap-x-6 gap-y-3 mb-4 pb-4 border-b border-surface-20">
+    {% if filter_bar.views %}
+    <nav aria-label="Website views" class="flex gap-1">
+        {% for view in filter_bar.views %}
+        <a href="{{ view.url }}" {% if view.active %}aria-current="page"{% endif %}
+           class="px-3 py-1.5 rounded-md text-sm {% if view.active %}bg-surface-20 text-fg font-medium{% else %}text-fg-subtle hover:text-fg{% endif %}">{{ view.label }}</a>
+        {% endfor %}
+    </nav>
+    {% endif %}
+    <form method="get" action="{{ filter_bar.url }}" class="flex flex-wrap items-center gap-2 text-sm text-fg-subtle">
+        {% for name, value in filter_bar.kept.items() %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+        {% endfor %}
+        <label for="web-from">From</label>
+        <input type="date" id="web-from" name="from" value="{{ filter_bar.from_day }}" min="{{ filter_bar.first_day }}" max="{{ filter_bar.last_day }}"
+               class="px-2 py-1.5 border border-surface-20 rounded-lg bg-surface-10 text-fg [color-scheme:dark] focus:ring-2 focus:ring-brand-500">
+        <label for="web-to">to</label>
+        <input type="date" id="web-to" name="to" value="{{ filter_bar.to_day }}" min="{{ filter_bar.first_day }}" max="{{ filter_bar.last_day }}"
+               class="px-2 py-1.5 border border-surface-20 rounded-lg bg-surface-10 text-fg [color-scheme:dark] focus:ring-2 focus:ring-brand-500">
+        {{ button("Show days", variant='secondary', size='xs', type='submit', title='Whole days, UTC') }}
+    </form>
+    {% if filter_bar.tags %}
+    <div class="flex flex-wrap items-center gap-2 basis-full">
+        {% for tag in filter_bar.tags %}
+        <a href="{{ tag.remove_url }}" title="Remove this filter"
+           class="inline-flex items-center gap-1.5 max-w-full rounded-full bg-brand-500/15 hover:bg-brand-500/25 px-3 py-1.5 text-sm text-fg">
+            <span class="truncate max-w-md"><span class="text-fg-subtle">{{ tag.name }}:</span> {{ tag.value }}</span>
+            {{ icon('x-mark', class='w-3.5 h-3.5') }}<span class="sr-only">, remove filter</span>
+        </a>
+        {% endfor %}
+        {% if filter_bar.tags | length > 1 %}
+        <a href="{{ filter_bar.clear_url }}" class="text-sm text-fg-subtle hover:text-fg underline">Clear all</a>
+        {% endif %}
+    </div>
+    {% endif %}
+</div>

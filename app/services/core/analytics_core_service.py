@@ -11,13 +11,13 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.telemetry import create_service_span
+from app.core.timeline import filled_timeline, timeline_bucket
 from app.crud.device_crud import device_crud
 from app.crud.event_crud import Conditions, event_crud
-from app.crud.web_crud import page_views
 from app.models.device_model import Device
-from app.models.enum_model import AppKind
 from app.models.event_model import Event
 from app.schemas.event_schema import EventInDB
+from app.schemas.web_analytics_schema import WebSelection
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 
 # The user profile panel lists the newest of each; its headings show the full totals.
@@ -36,24 +36,6 @@ KEY_VALUES_BY_EVENT = 100
 KEY_SAMPLES = 20
 
 
-# The timeline's buckets, widest window first to use each: (hours, key, what the page calls it).
-_TIMELINE_BUCKETS = (
-    (1, "5min", "5 minutes"),
-    (6, "30min", "30 minutes"),
-    (24, "1hour", "1 hour"),
-    (168, "6hour", "6 hours"),
-    (720, "1day", "1 day"),
-    (8760, "1week", "1 week"),
-)
-_FIXED_BUCKETS = {
-    "5min": timedelta(minutes=5),
-    "30min": timedelta(minutes=30),
-    "1hour": timedelta(hours=1),
-    "6hour": timedelta(hours=6),
-    "1day": timedelta(days=1),
-}
-MAX_TIMELINE_POINTS = 200
-
 # A measurement's band: up to the window's p50, p75, p90 and p95, then above.
 PERFORMANCE_CATEGORIES = ("excellent", "good", "average", "slow", "very_slow")
 
@@ -69,34 +51,6 @@ COPIED_KEYS = 1000
 # named "App Start" would otherwise be linked to itself, and ECharts draws no chart with a cycle.
 SANKEY_START = {"id": "App Start\x00", "name": "App Start"}
 WEBSITE_SANKEY_START = {**SANKEY_START, "name": "Visit Start"}
-
-
-def _timeline_bucket(hours: int) -> tuple[str, str]:
-    """(bucket key, its name) for a window; months past a year and for "All" (hours=0)."""
-    for most, key, name in _TIMELINE_BUCKETS:
-        if 0 < hours <= most:
-            return key, name
-    return "1month", "1 month"
-
-
-def bucket_start(key: str, moment: datetime) -> datetime:
-    """The start of the bucket `moment` is in, as the query's date_bin and date_trunc cut them:
-    fixed buckets from midnight UTC, weeks from Monday, months from the 1st."""
-    midnight = moment.replace(hour=0, minute=0, second=0, microsecond=0)
-    if key == "1week":
-        return midnight - timedelta(days=midnight.weekday())
-    if key == "1month":
-        return midnight.replace(day=1)
-    size = _FIXED_BUCKETS[key]
-    return midnight + (moment - midnight) // size * size
-
-
-def next_bucket(key: str, start: datetime) -> datetime:
-    if key == "1week":
-        return start + timedelta(weeks=1)
-    if key == "1month":
-        return (start + timedelta(days=31)).replace(day=1)
-    return start + _FIXED_BUCKETS[key]
 
 
 def _as_text(value: object) -> str:
@@ -222,45 +176,25 @@ class AnalyticsCoreService:
     # ── Timeline ──────────────────────────────────────────────────────────
 
     async def get_timeline_data(
-        self,
-        app_id: str | None = None,
-        hours: int = 24,
-        views_only: bool = False,
+        self, app_id: str | None = None, hours: int = 24
     ) -> list[dict[str, Any]]:
-        """Events per bucket of the window: all of them, or a website's page views."""
+        """Events per bucket of the window."""
         with create_service_span(
             "AnalyticsCoreService", "get_timeline_data", app_id=app_id
         ):
             conditions = event_crud.time_conditions(hours, app_id)
-            if views_only and app_id:
-                conditions = page_views(app_id, hours)
-            bucket_key, bucket_size = _timeline_bucket(hours)
-            raw = await event_crud.timeline_buckets(self.db, bucket_key, conditions)
-            if not raw:
-                return []
-
-            # Fill the gaps, from the bucket the window starts in ("All" starts at its first event)
-            counts = {
-                (start if start.tzinfo else start.replace(tzinfo=UTC)): count
-                for start, count in raw
-            }
-            end = datetime.now(UTC)
-            current = (
-                bucket_start(bucket_key, end - timedelta(hours=hours))
-                if hours > 0
-                else min(counts)
-            )
-            complete: list[dict[str, Any]] = []
-            while current <= end and len(complete) < MAX_TIMELINE_POINTS:
-                complete.append(
-                    {
-                        "hour": current.isoformat(),
-                        "count": counts.get(current, 0),
-                        "bucket_size": bucket_size,
-                    }
+            key, name = timeline_bucket(hours)
+            counted = await event_crud.timeline_buckets(self.db, key, conditions)
+            now = datetime.now(UTC)
+            return [
+                {"hour": start.isoformat(), "count": count, "bucket_size": name}
+                for start, count in filled_timeline(
+                    [(row.bucket, row[1]) for row in counted],
+                    key,
+                    now - timedelta(hours=hours) if hours > 0 else None,
+                    now,
                 )
-                current = next_bucket(bucket_key, current)
-            return complete
+            ]
 
     # ── Device Analytics ──────────────────────────────────────────────────
 
@@ -688,10 +622,10 @@ class AnalyticsCoreService:
         self,
         app_id: str | None = None,
         hours: int = 24,
-        kind: AppKind | None = None,
+        selection: WebSelection | None = None,
     ) -> dict[str, Any]:
-        """A website's journey takes where visits begin and end, and the time pages were looked at,
-        from the beacon's own reports (WebAnalyticsCoreService)."""
+        """A mobile app's journey, or the website's of `selection`, whose own figures come from the
+        beacon's reports (WebAnalyticsCoreService)."""
         with create_service_span(
             "AnalyticsCoreService", "get_user_journey_analytics", app_id=app_id
         ):
@@ -699,8 +633,8 @@ class AnalyticsCoreService:
 
             screen_conds = conditions + [Event.name == "screen_viewed"]
             website = (
-                await WebAnalyticsCoreService(self.db).journey(app_id, hours)
-                if app_id and kind is AppKind.WEB
+                await WebAnalyticsCoreService(self.db).journey(selection)
+                if selection
                 else None
             )
             popular_screens = (
@@ -715,11 +649,19 @@ class AnalyticsCoreService:
                 Event.name.in_(["button_tap", "button_tapped"])
             ]
             # Get button flows as screen→button
-            button_flows = await event_crud.get_button_flows(self.db, button_conds)
+            button_flows = (
+                []
+                if website
+                else await event_crud.get_button_flows(self.db, button_conds)
+            )
 
             launch_conds = conditions + [Event.name == "app_launched"]
-            launch_patterns = await event_crud.count_by_property(
-                self.db, "launch_type", launch_conds
+            launch_patterns = (
+                []
+                if website
+                else await event_crud.count_by_property(
+                    self.db, "launch_type", launch_conds
+                )
             )
 
             # Screen details with features
@@ -746,7 +688,11 @@ class AnalyticsCoreService:
                     ["screen_viewed", "button_tap", "button_tapped", "app_launched"]
                 )
             ]
-            total = await event_crud.count(self.db, journey_conds)
+            total = (
+                website.summary.views
+                if website
+                else await event_crud.count(self.db, journey_conds)
+            )
 
             # Screen transition flow for Sankey diagram
             transitions = (

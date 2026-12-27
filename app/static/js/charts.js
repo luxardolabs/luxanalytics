@@ -11,6 +11,16 @@ function initCharts(root) {
 
         try {
             var config = JSON.parse(el.getAttribute('data-chart-config'));
+            // data-point-urls: the page each point of the chart leads to.
+            var urls = JSON.parse(el.getAttribute('data-point-urls') || 'null');
+            if (urls) {
+                config.options.onClick = function(_event, points) {
+                    if (points.length) window.location.href = urls[points[0].index];
+                };
+                config.options.onHover = function(_event, points) {
+                    el.style.cursor = points.length ? 'pointer' : 'default';
+                };
+            }
             new Chart(el, config);
         } catch (e) {
             console.error('Chart init failed:', e, el.id);

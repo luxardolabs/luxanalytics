@@ -1,0 +1,16 @@
+{% from "macros/layout.html" import empty_state %}
+{% from "macros/tables.html" import pagination_controls %}
+{% from "macros/badges.html" import info_box %}
+{% if requires_website %}
+{% call info_box("Website Selection Required", icon_name="globe-alt", variant="info") %}
+    Select a website in the app menu to see its visits.
+{% endcall %}
+{% else %}
+{% include "partials/dashboard/web_filter_bar.html" %}
+{% if visits %}
+{% include "partials/dashboard/web_visits_table.html" %}
+{{ pagination_controls(pagination, pagination_base_url, query_params) }}
+{% else %}
+{{ empty_state("No Visits", description="No visits match in the selected time range", icon_name="globe-alt") }}
+{% endif %}
+{% endif %}

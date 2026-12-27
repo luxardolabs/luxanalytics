@@ -1,12 +1,27 @@
 """Website analytics: the figures of the Web page, and a website's part of the Journey page."""
 
+import math
+from collections.abc import Collection, Sequence
+from datetime import datetime, timedelta
 from typing import Any
 
+from sqlalchemy import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.telemetry import create_service_span
-from app.crud.web_crud import TIMINGS, web_crud
-from app.schemas.web_analytics_schema import PageDwell, VisitSummary, WebsiteJourney
+from app.core.timeline import filled_timeline, next_bucket, timeline_bucket
+from app.crud.web_crud import MISSING, TIMINGS, web_crud
+from app.models.visit_model import Visit
+from app.schemas.web_analytics_schema import (
+    PageDwell,
+    TimelinePoint,
+    ValueVisits,
+    VisitStep,
+    VisitSummary,
+    WebSelection,
+    WebsiteJourney,
+    WebsiteTotals,
+)
 
 # How many the Journey page lists: pages visits begin and end on, and its most viewed ones.
 JOURNEY_PAGES = 20
@@ -17,44 +32,97 @@ def _seconds(milliseconds: float) -> float:
     return round(milliseconds / 1000, 1)
 
 
+def _value_visits(rows: Sequence[Row[Any]]) -> list[ValueVisits]:
+    return [
+        ValueVisits(
+            value=row.value, visits=row.visits, bounces=row.bounces, acted=row.acted
+        )
+        for row in rows
+    ]
+
+
 class WebAnalyticsCoreService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def summary(self, app_id: str, hours: int) -> VisitSummary:
-        with create_service_span("WebAnalyticsCoreService", "summary", app_id=app_id):
-            views, unkept, visitors = await web_crud.view_counts(self.db, app_id, hours)
-            visits, bounces, per_visit = await web_crud.visit_counts(
-                self.db, app_id, hours
+    async def summary(self, selection: WebSelection) -> VisitSummary:
+        with create_service_span(
+            "WebAnalyticsCoreService", "summary", app_id=selection.app_id
+        ):
+            views, unkept, visitors = await web_crud.view_counts(self.db, selection)
+            visits, bounces, acted, per_visit = await web_crud.visit_counts(
+                self.db, selection
             )
-            time = await web_crud.time_on_page(self.db, app_id, hours)
+            time = await web_crud.time_on_page(self.db, selection)
             return VisitSummary(
                 views=views,
                 unkept_views=unkept,
                 visitors=visitors,
-                returning=await web_crud.returning_visitors(self.db, app_id, hours),
+                returning=await web_crud.returning_visitors(self.db, selection),
                 visits=visits,
                 bounces=bounces,
+                acted=acted,
                 views_per_visit=round(float(per_visit or 0), 1),
                 median_seconds=_seconds(time[0].median) if time else None,
             )
 
-    async def visits_by(
-        self, app_id: str, hours: int
-    ) -> dict[str, list[tuple[str, int]]]:
-        """Visits by entry and exit page, referrer, campaign, place, browser, system and device."""
-        with create_service_span("WebAnalyticsCoreService", "visits_by", app_id=app_id):
-            return await web_crud.visits_by(self.db, app_id, hours)
+    async def summary_before(self, selection: WebSelection) -> VisitSummary | None:
+        """The summary of the period of the same length just before; None when there is none, or the
+        website was not counted, or its events are gone, for a part of it."""
+        with create_service_span(
+            "WebAnalyticsCoreService", "summary_before", app_id=selection.app_id
+        ):
+            before = selection.before()
+            if before is None or before.start is None:
+                return None
+            first = await web_crud.first_view_at(self.db, selection.app_id)
+            if first is None or first > before.start:
+                return None
+            return await self.summary(before)
 
-    async def pages(self, app_id: str, hours: int) -> list[dict[str, Any]]:
+    async def visits_by(self, selection: WebSelection) -> dict[str, list[ValueVisits]]:
+        """Visits by entry and exit page, referrer, campaign, place, browser, system and device, by
+        what was done (`action`) and by the pages that were not there (`missing`)."""
+        with create_service_span(
+            "WebAnalyticsCoreService", "visits_by", app_id=selection.app_id
+        ):
+            found = await web_crud.visits_by(self.db, selection)
+            found["action"] = await web_crud.visits_by_action(self.db, selection)
+            found["missing"] = await web_crud.visits_by_missing_page(self.db, selection)
+            return {name: _value_visits(rows) for name, rows in found.items()}
+
+    async def timeline(self, selection: WebSelection) -> list[TimelinePoint]:
+        """Page views per bucket of the range, empty buckets too."""
+        with create_service_span(
+            "WebAnalyticsCoreService", "timeline", app_id=selection.app_id
+        ):
+            span = selection.end - selection.start if selection.start else None
+            hours = math.ceil(span / timedelta(hours=1)) if span else 0
+            key, _ = timeline_bucket(hours)
+            counted = await web_crud.timeline(self.db, selection, key)
+            # A filtered visit is counted whole, past the end of the range too.
+            last = max(
+                [
+                    selection.end - timedelta(microseconds=1),
+                    *(start for start, _ in counted),
+                ]
+            )
+            return [
+                TimelinePoint(start=start, end=next_bucket(key, start), views=views)
+                for start, views in filled_timeline(counted, key, selection.start, last)
+            ]
+
+    async def pages(self, selection: WebSelection) -> list[dict[str, Any]]:
         """The most viewed pages: views, visitors, and seconds looked at (None when no browser
         reported any)."""
-        with create_service_span("WebAnalyticsCoreService", "pages", app_id=app_id):
-            pages = await web_crud.pages(self.db, app_id, hours)
+        with create_service_span(
+            "WebAnalyticsCoreService", "pages", app_id=selection.app_id
+        ):
+            pages = await web_crud.pages(self.db, selection)
             times = {
                 row.path: row
                 for row in await web_crud.time_on_page(
-                    self.db, app_id, hours, [page.path for page in pages]
+                    self.db, selection, [page.path for page in pages]
                 )
             }
             return [
@@ -69,10 +137,10 @@ class WebAnalyticsCoreService:
                 for page in pages
             ]
 
-    async def page_timings(self, app_id: str, hours: int) -> list[dict[str, Any]]:
+    async def page_timings(self, selection: WebSelection) -> list[dict[str, Any]]:
         """How fast pages were for three loads in four: the whole site (no path), then each page."""
         with create_service_span(
-            "WebAnalyticsCoreService", "page_timings", app_id=app_id
+            "WebAnalyticsCoreService", "page_timings", app_id=selection.app_id
         ):
             return [
                 {
@@ -80,27 +148,92 @@ class WebAnalyticsCoreService:
                     "loads": row.loads,
                     **{key: getattr(row, key) for key in TIMINGS},
                 }
-                for row in await web_crud.page_timings(self.db, app_id, hours)
+                for row in await web_crud.page_timings(self.db, selection)
             ]
 
-    async def journey(self, app_id: str, hours: int) -> WebsiteJourney:
-        with create_service_span("WebAnalyticsCoreService", "journey", app_id=app_id):
-            visits_by = await web_crud.visits_by(self.db, app_id, hours, JOURNEY_PAGES)
-            pages = await web_crud.pages(self.db, app_id, hours)
+    async def visits(
+        self, selection: WebSelection, *, skip: int, limit: int
+    ) -> tuple[list[Visit], int]:
+        with create_service_span(
+            "WebAnalyticsCoreService", "visits", app_id=selection.app_id
+        ):
+            return await web_crud.visits(self.db, selection, skip=skip, limit=limit)
+
+    async def visit(
+        self, app_id: str, session_id: str
+    ) -> tuple[Visit, list[VisitStep]] | None:
+        """A visit, and the pages and actions of it in order."""
+        with create_service_span("WebAnalyticsCoreService", "visit", app_id=app_id):
+            visit = await web_crud.visit(self.db, app_id, session_id)
+            if visit is None:
+                return None
+            steps = [
+                VisitStep(
+                    at=page.viewed_at,
+                    text=page.path,
+                    is_page=True,
+                    seconds=None
+                    if page.visible_ms is None
+                    else _seconds(page.visible_ms),
+                    missing=page.status in MISSING,
+                )
+                for page in await web_crud.visit_pages(self.db, app_id, session_id)
+            ]
+            steps += [
+                VisitStep(at=at, text=done, is_page=False)
+                for at, done in await web_crud.visit_actions(
+                    self.db, app_id, session_id
+                )
+            ]
+            return visit, sorted(steps, key=lambda step: (step.at, not step.is_page))
+
+    async def websites(
+        self, app_ids: Collection[str], start: datetime | None, end: datetime
+    ) -> dict[str, WebsiteTotals]:
+        """Each website's visits in the range, by app_id; one with none has zeros."""
+        with create_service_span("WebAnalyticsCoreService", "websites"):
+            totals = {app_id: WebsiteTotals(app_id=app_id) for app_id in app_ids}
+            for row in await web_crud.website_visits(self.db, app_ids, start, end):
+                totals[row.app_id] = WebsiteTotals(**row._mapping)
+            return totals
+
+    async def websites_before(
+        self, app_ids: Collection[str], start: datetime | None, end: datetime
+    ) -> dict[str, WebsiteTotals]:
+        """`websites` over the period of the same length just before, of those that were counted for
+        all of it."""
+        with create_service_span("WebAnalyticsCoreService", "websites_before"):
+            if start is None or end <= start:
+                return {}
+            since = start - (end - start)
+            counted = [
+                app_id
+                for app_id in app_ids
+                if (first := await web_crud.first_view_at(self.db, app_id))
+                and first <= since
+            ]
+            return await self.websites(counted, since, start)
+
+    async def journey(self, selection: WebSelection) -> WebsiteJourney:
+        with create_service_span(
+            "WebAnalyticsCoreService", "journey", app_id=selection.app_id
+        ):
+            visits_by = await web_crud.visits_by(self.db, selection, JOURNEY_PAGES)
+            pages = await web_crud.pages(self.db, selection)
             times = {
                 row.path: row
                 for row in await web_crud.time_on_page(
-                    self.db, app_id, hours, [page.path for page in pages]
+                    self.db, selection, [page.path for page in pages]
                 )
             }
             return WebsiteJourney(
-                summary=await self.summary(app_id, hours),
+                summary=await self.summary(selection),
                 popular_pages=[
                     (page.path, page.views) for page in pages[:POPULAR_PAGES]
                 ],
-                transitions=await web_crud.transitions(self.db, app_id, hours),
-                entry_points=visits_by["entry"],
-                exit_pages=visits_by["exit"],
+                transitions=await web_crud.transitions(self.db, selection),
+                entry_points=[(row.value, row.visits) for row in visits_by["entry"]],
+                exit_pages=[(row.value, row.visits) for row in visits_by["exit"]],
                 dwell_times=[
                     PageDwell(
                         screen=page.path,

@@ -19,7 +19,7 @@ from app.crud.web_crud import web_crud
 from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
-from tests.website_rows import derive
+from tests.website_rows import derive, last_hours
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -100,15 +100,19 @@ async def site(db: AsyncSession) -> App:
 def _queries(db: AsyncSession) -> dict[str, Callable[[], Awaitable[Any]]]:
     paths = [f"/page/{n}" for n in range(50)]
     return {
-        "view_counts": lambda: web_crud.view_counts(db, SITE, 24),
-        "returning": lambda: web_crud.returning_visitors(db, SITE, 24),
-        "visit_counts": lambda: web_crud.visit_counts(db, SITE, 24),
-        "visits_by": lambda: web_crud.visits_by(db, SITE, 24),
-        "pages": lambda: web_crud.pages(db, SITE, 24),
-        "transitions": lambda: web_crud.transitions(db, SITE, 24),
-        "time_site": lambda: web_crud.time_on_page(db, SITE, 24),
-        "time_pages": lambda: web_crud.time_on_page(db, SITE, 24, paths),
-        "page_timings": lambda: web_crud.page_timings(db, SITE, 24),
+        "view_counts": lambda: web_crud.view_counts(db, last_hours(SITE, 24)),
+        "returning": lambda: web_crud.returning_visitors(db, last_hours(SITE, 24)),
+        "visit_counts": lambda: web_crud.visit_counts(db, last_hours(SITE, 24)),
+        "visits_by": lambda: web_crud.visits_by(db, last_hours(SITE, 24)),
+        "pages": lambda: web_crud.pages(db, last_hours(SITE, 24)),
+        "transitions": lambda: web_crud.transitions(db, last_hours(SITE, 24)),
+        "time_site": lambda: web_crud.time_on_page(db, last_hours(SITE, 24)),
+        "time_pages": lambda: web_crud.time_on_page(db, last_hours(SITE, 24), paths),
+        "page_timings": lambda: web_crud.page_timings(db, last_hours(SITE, 24)),
+        "timeline": lambda: web_crud.timeline(db, last_hours(SITE, 24), "1hour"),
+        "missing": lambda: web_crud.visits_by_missing_page(db, last_hours(SITE, 24)),
+        "actions": lambda: web_crud.visits_by_action(db, last_hours(SITE, 24)),
+        "visits": lambda: web_crud.visits(db, last_hours(SITE, 24), skip=0, limit=10),
     }
 
 
@@ -186,8 +190,8 @@ async def test_temp_files_of_long_view_ids(db: AsyncSession, length: int) -> Non
         await db.execute(text("SELECT pg_total_relation_size('events')"))
     ).scalar_one()
     for run in (
-        lambda: web_crud.time_on_page(db, SITE, 24),
-        lambda: web_crud.page_timings(db, SITE, 24),
+        lambda: web_crud.time_on_page(db, last_hours(SITE, 24)),
+        lambda: web_crud.page_timings(db, last_hours(SITE, 24)),
     ):
         written = await _temp(db, run)
         assert written <= 5 * size, f"{written:,} bytes written, {size:,} stored"
@@ -239,7 +243,9 @@ async def test_campaign_of_nothing_drawn(
     """An anonymous post; app.core.visible_text.blank calls each of these blank."""
     assert blank(value)
     await _post(dashboard_client, "a" * 32, utm_source=value)
-    assert (await WebAnalyticsCoreService(db).visits_by(SITE, 24))["campaign"] == []
+    assert (await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24)))[
+        "campaign"
+    ] == []
 
 
 @pytest.mark.parametrize("pad", [1, 500])
@@ -260,5 +266,5 @@ async def test_page_shown_with_no_name(
     assert r.status_code < 300, r.text
     assert all(
         not blank(page["path"])
-        for page in await WebAnalyticsCoreService(db).pages(SITE, 24)
+        for page in await WebAnalyticsCoreService(db).pages(last_hours(SITE, 24))
     )

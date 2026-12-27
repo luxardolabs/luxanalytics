@@ -1,0 +1,17 @@
+{% from "macros/tables.html" import td, data_table %}
+{% from "macros/buttons.html" import icon_view %}
+{% call data_table(["Began (UTC)", "From", "First page", {"label": "Pages", "class": "text-right"}, {"label": "Actions", "class": "text-right"}, {"label": "Visible", "class": "text-right"}, "Place", "With", {"label": "", "class": "w-12"}]) %}
+    {% for visit in visits %}
+    <tr class="hover:bg-surface-10/50 transition-colors">
+        {% call td() %}<span class="tabular-nums">{{ visit.at | datetime('%b %d, %H:%M') }}</span>{% endcall %}
+        {% call td() %}<span class="block max-w-52 truncate" title="{{ visit.source }}">{{ visit.source }}</span>{% endcall %}
+        {% call td() %}<span class="block max-w-xs truncate text-fg font-medium" title="{{ visit.entry }}">{{ visit.entry }}</span>{% endcall %}
+        {% call td(class="text-right tabular-nums") %}{{ visit.pages | number_format }}{% endcall %}
+        {% call td(class="text-right tabular-nums") %}{{ visit.actions | number_format }}{% endcall %}
+        {% call td(class="text-right tabular-nums") %}{{ (visit.seconds | duration) if visit.seconds is not none else "—" }}{% endcall %}
+        {% call td() %}<span class="block max-w-52 truncate" title="{{ visit.place }}">{{ visit.place or "—" }}</span>{% endcall %}
+        {% call td() %}<span class="block max-w-52 truncate" title="{{ visit.with }}">{{ visit.with or "—" }}</span>{% endcall %}
+        {% call td() %}{% if visit.url %}{{ icon_view(hx_get=visit.url, hx_target='#panel-container', hx_swap='innerHTML', title='Show this visit') }}{% endif %}{% endcall %}
+    </tr>
+    {% endfor %}
+{% endcall %}

@@ -1,4 +1,4 @@
-"""Query predicates over the events table, for every CRUD that reads it."""
+"""Query predicates and expressions the CRUDs share."""
 
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -11,6 +11,7 @@ from sqlalchemy import (
     case,
     cast,
     func,
+    literal,
     null,
 )
 
@@ -21,8 +22,38 @@ Conditions = list[ColumnElement[bool]]
 
 # A page view, or a mobile app's screen view.
 VIEWED = "screen_viewed"
+# What a visitor did on a website, and what the dashboard calls each.
+ACTIONS = {
+    "link_clicked": "Link",
+    "file_downloaded": "Download",
+    "form_submitted": "Form",
+    "action_performed": "Action",
+}
 # Anyone can send long paths. All are cut alike, so pages that differ only later on count as one.
 PATH_LENGTH = 500
+
+# Fixed-width buckets are binned from midnight UTC, so a 6-hour bucket is 00/06/12/18.
+_BIN_ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
+_BIN_STRIDES = {
+    "5min": timedelta(minutes=5),
+    "30min": timedelta(minutes=30),
+    "6hour": timedelta(hours=6),
+}
+_TRUNC_UNITS = {"1hour": "hour", "1day": "day", "1week": "week", "1month": "month"}
+
+
+def bucket_of(
+    bucket_key: str, moment: SQLColumnExpression[datetime]
+) -> ColumnElement[datetime]:
+    """The start of the timeline bucket `moment` falls in, built from SQLAlchemy constructs with
+    every unit and stride a bound value, so no SQL is text (fw.no_dynamic_column_sort)."""
+    if bucket_key in _BIN_STRIDES:
+        return func.date_bin(
+            literal(_BIN_STRIDES[bucket_key]), moment, literal(_BIN_ORIGIN)
+        )
+    if bucket_key in _TRUNC_UNITS:
+        return func.date_trunc(_TRUNC_UNITS[bucket_key], moment, "UTC")
+    raise ValueError(f"Invalid bucket key: {bucket_key}")
 
 
 def time_conditions(

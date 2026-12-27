@@ -1,6 +1,6 @@
-{% from "macros/cards.html" import stat_card, stat_card_compact, stat_grid %}
 {% from "macros/layout.html" import empty_state, grid %}
-{% from "macros/analytics.html" import analytics_card, value_breakdown %}
+{% from "macros/cards.html" import stat_grid %}
+{% from "macros/analytics.html" import analytics_card, compared_stat, visit_breakdown %}
 {% from "macros/tables.html" import td, data_table %}
 {% from "macros/badges.html" import info_box %}
 
@@ -8,36 +8,60 @@
 {% call info_box("Website Selection Required", icon_name="globe-alt", variant="info") %}
     Select a website in the app menu to see its visits. A website is an app of type Website (Manage Apps, New App).
 {% endcall %}
+{% else %}
+{% include "partials/dashboard/web_filter_bar.html" %}
+{% if websites %}
+{% call analytics_card("All websites") %}
+    {% call data_table(["Website", {"label": "Visitors", "class": "text-right"}, {"label": "Visits", "class": "text-right"}, {"label": "Since the period before", "class": "text-right"}, {"label": "Bounce rate", "class": "text-right"}, {"label": "Did something", "class": "text-right"}]) %}
+        {% for site in websites %}
+        <tr class="hover:bg-surface-10/50 transition-colors">
+            {% call td() %}<a href="{{ site.url }}" class="text-fg font-medium hover:text-brand-500">{{ site.name }}</a>{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ site.visitors | number_format }}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ site.visits | number_format }}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{% if site.change %}<span class="{{ site.change.class }}">{{ site.change.text }}</span>{% else %}—{% endif %}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ site.bounce_rate }}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ site.action_rate }}{% endcall %}
+        </tr>
+        {% endfor %}
+    {% endcall %}
+{% endcall %}
 {% elif not summary.views %}
-{{ empty_state("No Visits", description="No page views in the selected time range", icon_name="globe-alt") }}
+{{ empty_state("No Visits", description="No page views in the selected time range" ~ (" match these filters" if filter_bar.tags else ""), icon_name="globe-alt") }}
 {% else %}
 
 {# ── Summary ── #}
-{% call stat_grid(columns=3, class="mb-4") %}
-    {{ stat_card("Visitors", summary.visitors | number_format, icon_name="users", color="brand") }}
-    {{ stat_card("Visits", summary.visits | number_format, icon_name="globe-alt", color="blue") }}
-    {{ stat_card("Page Views", summary.views | number_format, icon_name="eye", color="green") }}
+{% call stat_grid(columns=5, class="mb-3") %}
+    {% for tile in tiles %}{{ compared_stat(tile) }}{% endfor %}
 {% endcall %}
-{% call stat_grid(columns=5, class="mb-6") %}
-    {{ stat_card_compact("New Visitors", new_visitors | number_format, subtitle="One visit so far") }}
-    {{ stat_card_compact("Returning Visitors", summary.returning | number_format, subtitle="More than one visit") }}
-    {{ stat_card_compact("Bounce Rate", (bounce_rate ~ "%") if bounce_rate is not none else "—", subtitle="Visits of one page view") }}
-    {{ stat_card_compact("Pages per Visit", summary.views_per_visit) }}
-    {{ stat_card_compact("Time on Page", (summary.median_seconds ~ "s") if summary.median_seconds is not none else "—", subtitle="Median, while visible") }}
-{% endcall %}
-{% if summary.unkept_views %}
-<p class="text-xs text-fg-subtle mb-6">{{ summary.unkept_views | number_format }} page views came from browsers that keep no visitor id. They count as page views only: not as visitors or visits.</p>
-{% endif %}
+<p class="text-xs text-fg-subtle mb-6">
+    {% if compared_with %}Compared with {{ compared_with.start | datetime('%b %d %Y, %H:%M') }} to {{ compared_with.end | datetime('%b %d %Y, %H:%M') }} UTC, as long as the time shown.
+    {% elif has_period_before %}No comparison: this website was not counted for a whole period before this one.{% endif %}
+    {% if summary.unkept_views %}{{ summary.unkept_views | number_format }} page views came from browsers that keep no visitor id. They count as page views only: not as visitors or visits.{% endif %}
+</p>
 
 {# ── Page views over time ── #}
 <div class="mb-6">
 {% call analytics_card("Page Views") %}
     <div class="h-[300px] relative">
         <canvas id="web-timeline-chart" role="img" aria-label="Page views over time"
+                {% if point_urls %}data-point-urls='{{ point_urls | tojson_safe }}'{% endif %}
                 data-chart-config='{{ timeline_chart_config | tojson_safe }}'></canvas>
     </div>
+    {% if point_urls %}<p class="text-xs text-fg-subtle mt-2">Click the chart to see only those days.</p>{% endif %}
 {% endcall %}
 </div>
+
+{# ── Visits by where they came from, and with what ── #}
+{% call grid(columns=3, class="mb-6") %}
+    {% for breakdown in breakdowns %}
+    {% call analytics_card(breakdown.title) %}
+        {{ visit_breakdown(breakdown.rows) }}
+        {% if breakdown.credit %}
+        <p class="text-xs text-fg-subtle mt-3"><a href="https://db-ip.com" target="_blank" rel="noopener noreferrer" class="underline hover:text-fg">IP Geolocation by DB-IP</a></p>
+        {% endif %}
+    {% endcall %}
+    {% endfor %}
+{% endcall %}
 
 {# ── Pages ── #}
 <div class="mb-6">
@@ -45,7 +69,7 @@
     {% call data_table(["Page", {"label": "Views", "class": "text-right"}, {"label": "Visitors", "class": "text-right"}, {"label": "Median time", "class": "text-right"}]) %}
         {% for page in pages %}
         <tr class="hover:bg-surface-10/50 transition-colors">
-            {% call td() %}<span class="block max-w-xl truncate text-fg font-medium" title="{{ page.path }}">{{ page.path }}</span>{% endcall %}
+            {% call td() %}<a href="{{ page.url }}" {% if page.active %}aria-current="true"{% endif %} title="{{ page.path }}" class="block max-w-xl truncate font-medium hover:text-brand-500 {% if page.active %}text-brand-500{% else %}text-fg{% endif %}">{{ page.path }}</a>{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ page.views | number_format }}{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ page.visitors | number_format }}{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ (page.median_seconds ~ "s") if page.median_seconds is not none else "—" }}{% endcall %}
@@ -54,18 +78,6 @@
     {% endcall %}
 {% endcall %}
 </div>
-
-{# ── Visits by where they came from, and with what ── #}
-{% call grid(columns=3, class="mb-6") %}
-    {% for breakdown in breakdowns %}
-    {% call analytics_card(breakdown.title) %}
-        {{ value_breakdown(breakdown.rows) }}
-        {% if breakdown.credit %}
-        <p class="text-xs text-fg-subtle mt-3"><a href="https://db-ip.com" target="_blank" rel="noopener noreferrer" class="underline hover:text-fg">IP Geolocation by DB-IP</a></p>
-        {% endif %}
-    {% endcall %}
-    {% endfor %}
-{% endcall %}
 
 {# ── Page timing ── #}
 {% call analytics_card("Page Timing") %}
@@ -87,4 +99,17 @@
     {% endif %}
 {% endcall %}
 
+{# ── The visits behind the figures ── #}
+{% if visits %}
+<div class="mt-6">
+{% call analytics_card("The visits behind these figures") %}
+    {% include "partials/dashboard/web_visits_table.html" %}
+    {% if visits_total > visits | length %}
+    <p class="mt-3 text-sm"><a href="{{ visits_url }}" class="text-brand-500 hover:underline">All {{ visits_total | number_format }} visits</a></p>
+    {% endif %}
+{% endcall %}
+</div>
+{% endif %}
+
+{% endif %}
 {% endif %}

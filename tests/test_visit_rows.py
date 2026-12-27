@@ -23,6 +23,7 @@ from app.services.core.erasure_core_service import ErasureCoreService
 from app.services.core.event_core_service import EventCoreService
 from app.services.core.retention_core_service import RetentionCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
+from tests.website_rows import last_hours
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -149,7 +150,7 @@ async def test_a_visit_says_how_it_began_and_ended_and_what_was_done(
     await _ingest(db, _sent("link_clicked", ago=20, link_host="b.example"))
     [early] = (await db.execute(select(Visit))).scalars().all()
     assert (early.page_views, early.actions, early.entry) == (0, 1, None)
-    assert (await WebAnalyticsCoreService(db).summary(SITE, 24)).visits == 0
+    assert (await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))).visits == 0
 
     await _ingest(db, _sent(ago=10, screen="/last", country="FR", view_id="two"))
     await _ingest(

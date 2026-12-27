@@ -9,6 +9,7 @@
     Select an app to view user journeys. Journey data tracks screen flows and session paths which are only meaningful within a single app.
 {% endcall %}
 {% else %}
+{% if filter_bar is defined %}{% include "partials/dashboard/web_filter_bar.html" %}{% endif %}
 
 {# ── Session Metrics ── #}
 {% if visit_metrics %}

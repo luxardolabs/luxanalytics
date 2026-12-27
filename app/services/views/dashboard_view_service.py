@@ -18,13 +18,19 @@ from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.pagination import build_pagination, fetch_page
-from app.core.query_params import MAX_ENCODED_APP_ID, TextFilter
+from app.core.query_params import (
+    MAX_ENCODED_APP_ID,
+    WEB_FILTERS,
+    TextFilter,
+    WebQuery,
+)
 from app.core.safe_redirect import safe_redirect_target
 from app.core.telemetry import create_service_span
 from app.core.visible_text import blank
 from app.models.enum_model import AppKind
 from app.schemas.event_schema import EventInDB
 from app.services.core.analytics_core_service import AnalyticsCoreService
+from app.services.views.web_filter_view_service import WebFilterViewService
 from app.web.template_filters import friendly_name
 
 # The cookie the nav app selector sets (POST /set-app-context).
@@ -393,8 +399,8 @@ def page_app_id(request: Request) -> str:
 
 def switch_app_response(request: Request, current_url: str, app_id: str) -> Response:
     """The nav app selector's answer: set (or clear) the app cookie, and send htmx back to the page
-    it was on (HX-Current-URL) minus any ?app_id= or ?all_apps= (which would override the new cookie) and ?page=
-    (the old app's page number).
+    it was on (HX-Current-URL) minus any ?app_id= or ?all_apps= (which would override the new cookie), ?page=
+    (the old app's page number) and a website's filters.
     Server-driven; no reload in the client (luxarch --playbook hypermedia)."""
     overview = request.app.url_path_for("dashboard.overview.page")
     try:
@@ -403,9 +409,9 @@ def switch_app_response(request: Request, current_url: str, app_id: str) -> Resp
         # A header the browser never sends (a malformed bracketed host): no page to return to.
         current = urlsplit("")
     path = current.path if current.path.startswith("/") else overview
-    # An explicit ?app_id= would override the new cookie, and the page number belongs to the
-    # list of the app being left: the new app starts on its first page.
-    dropped = ("app_id", ALL_APPS_PARAM, "page")
+    # An explicit ?app_id= would override the new cookie, and the page number and a website's
+    # filters belong to the app being left: the new app starts on its first page, unfiltered.
+    dropped = ("app_id", ALL_APPS_PARAM, "page", *WEB_FILTERS)
     query = [(k, v) for k, v in parse_qsl(current.query) if k not in dropped]
     target = safe_redirect_target(
         f"{path}?{urlencode(query)}" if query else path, overview
@@ -434,6 +440,39 @@ def _canonical_uuid(value: str) -> str | None:
         return None
 
 
+def route_url(
+    request: Request, route: str, query: dict[str, Any] | None = None, **params: str
+) -> str:
+    """A route's PATH resolved by name, plus an encoded query with None values dropped: an empty
+    app_id is All Apps, not "no filter" (luxarch --playbook url-in-view). A path, not an absolute URL:
+    behind the proxy the request scheme can read http, and an http:// link inside the https dashboard
+    is blocked."""
+    # Path values are SDK input (user ids, session ids, property keys): percent-encode them, so a
+    # "?" or "#" stays part of the value and a "/" reaches the route's {…:sdkid} parameter.
+    path = request.app.url_path_for(
+        route, **{k: quote(v, safe="") for k, v in params.items()}
+    )
+    kept = {k: v for k, v in (query or {}).items() if v is not None}
+    return f"{path}?{urlencode(kept)}" if kept else path
+
+
+def panel_url(
+    request: Request, route: str, id_name: str, id_value: str | None, app_id: str | None
+) -> str | None:
+    """A user, session or visit panel link scoped to `app_id`, or None when no link can reach the
+    row: the id is a dot segment (a browser rewrites `/user/..`), or the id has nothing visible (a
+    link with no label is nothing to click), or the row's app is the empty string or too long for a
+    URL (dropped from the link, the panel would show another app's row under this one's). A row with
+    no link shows its id as text."""
+    if id_value is None or blank(id_value) or id_value in (".", "..") or app_id == "":
+        return None
+    if app_id is None:
+        return route_url(request, route, None, **{id_name: id_value})
+    if len(quote(app_id, safe="")) > MAX_ENCODED_APP_ID:
+        return None
+    return route_url(request, route, {"app_id": app_id}, **{id_name: id_value})
+
+
 class DashboardViewService:
     def __init__(self, db: AsyncSession, request: Request) -> None:
         self._core = AnalyticsCoreService(db)
@@ -442,37 +481,12 @@ class DashboardViewService:
     def _path(
         self, route: str, query: dict[str, Any] | None = None, **params: str
     ) -> str:
-        """A route's PATH resolved by name, plus an encoded query with None values dropped: an
-        empty app_id is All Apps, not "no filter" (luxarch --playbook url-in-view). A path, not an absolute URL: behind the proxy the request
-        scheme can read http, and an http:// link inside the https dashboard is blocked."""
-        # Path values are SDK input (user ids, session ids, property keys): percent-encode them, so a
-        # "?" or "#" stays part of the value and a "/" reaches the route's {…:sdkid} parameter.
-        path = self._request.app.url_path_for(
-            route, **{k: quote(v, safe="") for k, v in params.items()}
-        )
-        kept = {k: v for k, v in (query or {}).items() if v is not None}
-        return f"{path}?{urlencode(kept)}" if kept else path
+        return route_url(self._request, route, query, **params)
 
     def _panel_url(
         self, route: str, id_name: str, id_value: str | None, app_id: str | None
     ) -> str | None:
-        """A user or session panel link scoped to `app_id`, or None when no link can reach the
-        row: the id is a dot segment (a browser rewrites `/user/..`), or the id has nothing visible
-        (a link with no label is nothing to click), or the row's app is the empty string or too
-        long for a URL (dropped from the link, the panel would show another app's row under this
-        one's). A row with no link shows its id as text."""
-        if (
-            id_value is None
-            or blank(id_value)
-            or id_value in (".", "..")
-            or app_id == ""
-        ):
-            return None
-        if app_id is None:
-            return self._path(route, None, **{id_name: id_value})
-        if len(quote(app_id, safe="")) > MAX_ENCODED_APP_ID:
-            return None
-        return self._path(route, {"app_id": app_id}, **{id_name: id_value})
+        return panel_url(self._request, route, id_name, id_value, app_id)
 
     def _user_panel_url(self, user_id: str | None, app_id: str | None) -> str | None:
         return self._panel_url(
@@ -848,16 +862,25 @@ class DashboardViewService:
             )
 
     async def journey_context(
-        self, app_id: str | None, hours: int, kind: AppKind | None = None
+        self, app_id: str | None, query: WebQuery, kind: AppKind | None = None
     ) -> Context:
-        """Journeys need one app: a cross-app Sankey flow is meaningless."""
+        """Journeys need one app: a cross-app Sankey flow is meaningless. A website's takes the
+        dates and filters of its Web page."""
+        hours = query.hours
         with create_service_span(
             "DashboardViewService", "journey_context", app_id=app_id
         ):
             if not app_id:
                 return self._page("journey", app_id, hours, {"requires_app": True})
+            website = (
+                WebFilterViewService(self._request, app_id, query)
+                if kind is AppKind.WEB
+                else None
+            )
             data = await self._core.get_user_journey_analytics(
-                app_id=app_id, hours=hours, kind=kind
+                app_id=app_id,
+                hours=hours,
+                selection=website.selection(app_id) if website else None,
             )
             words = WEBSITE_WORDS if kind is AppKind.WEB else MOBILE_WORDS
             # The heatmap grows a row per screen; its height is layout data the view decides.
@@ -889,6 +912,7 @@ class DashboardViewService:
                 hours,
                 {
                     **data,
+                    **(website.page_context("journey") if website else {}),
                     "requires_app": False,
                     "words": words,
                     "dwell_columns": [

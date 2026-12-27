@@ -18,7 +18,7 @@ from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.services.core.analytics_core_service import AnalyticsCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
-from tests.website_rows import derive
+from tests.website_rows import counts, derive, last_hours
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -83,7 +83,7 @@ async def _returning_seconds(db: AsyncSession, hidden: str) -> float:
     await _seed(db, 2_000, "'h' || n", "'h' || n", analyze=False)
     await _seed(db, 10_000, hidden, "'x'", name="page_left", analyze=False)
     await _seed(db, 1_500, "'x'", "'x'")
-    c = await _cost(db, lambda: web_crud.returning_visitors(db, SITE, 24))
+    c = await _cost(db, lambda: web_crud.returning_visitors(db, last_hours(SITE, 24)))
     return float(c["seconds"])
 
 
@@ -107,7 +107,7 @@ async def test_visits_by_temp_files_long_paths(db: AsyncSession, length: int) ->
     size: int = (
         await db.execute(text("SELECT pg_total_relation_size('events')"))
     ).scalar_one()
-    c = await _cost(db, lambda: web_crud.visits_by(db, SITE, 24))
+    c = await _cost(db, lambda: web_crud.visits_by(db, last_hours(SITE, 24)))
     assert c["temp"] <= 5 * size
 
 
@@ -180,7 +180,9 @@ async def test_campaign_of_nothing_visible(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, value: str
 ) -> None:
     await _post(dashboard_client, "a" * 32, utm_source=value)
-    assert (await WebAnalyticsCoreService(db).visits_by(SITE, 24))["campaign"] == []
+    assert (await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24)))[
+        "campaign"
+    ] == []
 
 
 @pytest.mark.parametrize("value", BLANKS, ids=BLANK_IDS)
@@ -188,8 +190,10 @@ async def test_referrer_of_nothing_visible(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, value: str
 ) -> None:
     await _dsn(dashboard_client, "s1", device_id="d1", screen="/", referrer_host=value)
-    found = (await WebAnalyticsCoreService(db).visits_by(SITE, 24))["referrer"]
-    assert found == [("Direct or unknown", 1)]
+    found = (await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24)))[
+        "referrer"
+    ]
+    assert counts(found) == [("Direct or unknown", 1)]
 
 
 @pytest.mark.parametrize("value", ["", *BLANKS], ids=["empty", *BLANK_IDS])
@@ -198,8 +202,8 @@ async def test_page_with_no_visible_name(
 ) -> None:
     await _dsn(dashboard_client, "s1", device_id="d1", screen=value)
     web = WebAnalyticsCoreService(db)
-    assert await web.pages(SITE, 24) == []
-    assert (await web.visits_by(SITE, 24))["entry"] == []
+    assert await web.pages(last_hours(SITE, 24)) == []
+    assert (await web.visits_by(last_hours(SITE, 24)))["entry"] == []
 
 
 @pytest.mark.parametrize("between", [None, ""], ids=["control", "empty"])
@@ -210,8 +214,10 @@ async def test_transitions_pass_over_a_view_with_no_page(
     if between is not None:
         await _dsn(dashboard_client, "s1", device_id="d1", screen=between)
     await _dsn(dashboard_client, "s1", device_id="d1", screen="/two")
-    assert (await WebAnalyticsCoreService(db).summary(SITE, 24)).views == 2
-    j = await AnalyticsCoreService(db).get_user_journey_analytics(SITE, 24, AppKind.WEB)
+    assert (await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))).views == 2
+    j = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
     assert j["transitions"] == [("/", "/two", 1)]
 
 
@@ -224,8 +230,10 @@ async def test_no_visit_makes_no_transition(
 ) -> None:
     await _dsn(dashboard_client, "s1", screen="/", **device)
     await _dsn(dashboard_client, "s1", screen="/two", **device)
-    s = await WebAnalyticsCoreService(db).summary(SITE, 24)
-    j = await AnalyticsCoreService(db).get_user_journey_analytics(SITE, 24, AppKind.WEB)
+    s = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
+    j = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
     assert len(j["transitions"]) == s.visits, (j["transitions"], s)
 
 
@@ -245,7 +253,7 @@ async def test_time_on_page_of_views_without_a_view_id(
             visible_ms="10000",
             **view,
         )
-    s = await WebAnalyticsCoreService(db).summary(SITE, 24)
+    s = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
     assert s.median_seconds == 10.0
 
 
@@ -264,8 +272,10 @@ async def test_time_on_no_page(
         **({} if screen is None else {"screen": screen}),
     )
     web = WebAnalyticsCoreService(db)
-    [page] = await web.pages(SITE, 24)
-    assert (await web.summary(SITE, 24)).median_seconds == page["median_seconds"]
+    [page] = await web.pages(last_hours(SITE, 24))
+    assert (await web.summary(last_hours(SITE, 24))).median_seconds == page[
+        "median_seconds"
+    ]
 
 
 @pytest.mark.parametrize("ids", ["d1", ""], ids=["control", "empty"])
@@ -273,7 +283,7 @@ async def test_empty_ids_make_no_visit(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, ids: str
 ) -> None:
     await _dsn(dashboard_client, ids, device_id=ids, screen="/")
-    s = await WebAnalyticsCoreService(db).summary(SITE, 24)
+    s = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
     assert (s.visitors, s.visits) == ((1, 1) if ids else (0, 0))
 
 
@@ -292,8 +302,12 @@ async def test_flow_of_long_stored_paths(
             f"jsonb_build_object('screen', '{path}')",
             ago=f"{10 - n} minutes",
         )
-    j = await AnalyticsCoreService(db).get_user_journey_analytics(SITE, 24, AppKind.WEB)
-    pages = {p["path"] for p in await WebAnalyticsCoreService(db).pages(SITE, 24)}
+    j = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
+    pages = {
+        p["path"] for p in await WebAnalyticsCoreService(db).pages(last_hours(SITE, 24))
+    }
     assert {name for name, _ in j["popular_screens"]} == pages
 
 
@@ -312,7 +326,7 @@ async def test_loads_of_views_without_a_view_id(
             load_ms="100",
             **view,
         )
-    rows = await WebAnalyticsCoreService(db).page_timings(SITE, 24)
+    rows = await WebAnalyticsCoreService(db).page_timings(last_hours(SITE, 24))
     assert [r["loads"] for r in rows] == [3, 3]
 
 
@@ -327,8 +341,10 @@ async def test_padded_label(
         screen="/",
         referrer_host=" " * pad + "a.example",
     )
-    found = (await WebAnalyticsCoreService(db).visits_by(SITE, 24))["referrer"]
-    assert found == [("a.example", 1)]
+    found = (await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24)))[
+        "referrer"
+    ]
+    assert counts(found) == [("a.example", 1)]
 
 
 async def test_most_viewed_page_agrees(
@@ -336,6 +352,8 @@ async def test_most_viewed_page_agrees(
 ) -> None:
     for path in ("/c", "/b", "/a"):
         await _post(dashboard_client, uuid4().hex, path=path)
-    j = await AnalyticsCoreService(db).get_user_journey_analytics(SITE, 24, AppKind.WEB)
-    pages = await WebAnalyticsCoreService(db).pages(SITE, 24)
+    j = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
+    pages = await WebAnalyticsCoreService(db).pages(last_hours(SITE, 24))
     assert [n for n, _ in j["popular_screens"]] == [p["path"] for p in pages]

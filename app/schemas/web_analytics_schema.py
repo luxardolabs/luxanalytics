@@ -1,6 +1,34 @@
 """What website analytics answers with (docs/web-analytics.md, "Reading the numbers")."""
 
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+
 from pydantic import BaseModel
+
+# The referrer of a visit that names none.
+NO_REFERRER = "Direct or unknown"
+
+
+@dataclass(frozen=True)
+class WebSelection:
+    """The visits a page is about: a website's, that began from `start` (None: ever) until `end`, and
+    match every one of `filters` ({dimension: value}, the dimensions of web_crud)."""
+
+    app_id: str
+    start: datetime | None
+    end: datetime
+    filters: Mapping[str, str] = field(default_factory=dict)
+
+    def before(self) -> WebSelection | None:
+        """The same, over the period of the same length just before."""
+        if self.start is None or self.end <= self.start:
+            return None
+        return replace(self, start=self.start - (self.end - self.start), end=self.start)
+
+
+def percentage(part: int, whole: int) -> float | None:
+    return round(part / whole * 100, 1) if whole else None
 
 
 class VisitSummary(BaseModel):
@@ -12,12 +40,77 @@ class VisitSummary(BaseModel):
     returning: int
     visits: int
     bounces: int
+    acted: int
     views_per_visit: float
     median_seconds: float | None
 
     @property
+    def new(self) -> int:
+        # Counted a moment apart: a visitor who returned in between is in the second only.
+        return max(self.visitors - self.returning, 0)
+
+    @property
     def bounce_rate(self) -> float | None:
-        return round(self.bounces / self.visits * 100, 1) if self.visits else None
+        return percentage(self.bounces, self.visits)
+
+    @property
+    def action_rate(self) -> float | None:
+        return percentage(self.acted, self.visits)
+
+
+class ValueVisits(BaseModel):
+    """The visits that share one value of a dimension: how many saw a single page, and how many did
+    something there (a link, a download, a form, a named action)."""
+
+    value: str
+    visits: int
+    bounces: int
+    acted: int
+
+    @property
+    def bounce_rate(self) -> float | None:
+        return percentage(self.bounces, self.visits)
+
+    @property
+    def action_rate(self) -> float | None:
+        return percentage(self.acted, self.visits)
+
+
+class WebsiteTotals(BaseModel):
+    """One line of the list of all websites."""
+
+    app_id: str
+    visitors: int = 0
+    visits: int = 0
+    bounces: int = 0
+    acted: int = 0
+
+    @property
+    def bounce_rate(self) -> float | None:
+        return percentage(self.bounces, self.visits)
+
+    @property
+    def action_rate(self) -> float | None:
+        return percentage(self.acted, self.visits)
+
+
+class TimelinePoint(BaseModel):
+    """The page views from `start` until `end`."""
+
+    start: datetime
+    end: datetime
+    views: int
+
+
+class VisitStep(BaseModel):
+    """A page a visit opened, or something done there, in the order of the browser's clock."""
+
+    at: datetime
+    # The page's path, or what was done.
+    text: str
+    is_page: bool
+    seconds: float | None = None
+    missing: bool = False
 
 
 class PageDwell(BaseModel):

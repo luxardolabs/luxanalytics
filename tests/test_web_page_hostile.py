@@ -19,7 +19,7 @@ from app.models.enum_model import AppKind
 from app.services.core.analytics_core_service import AnalyticsCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from app.services.views.dashboard_view_service import sankey_chart_config
-from tests.website_rows import derive
+from tests.website_rows import counts, derive, last_hours
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -50,7 +50,7 @@ async def test_returning_visitors_cost_does_not_multiply(
         db, 50_000, f"'d' || (n % {visitors})", "jsonb_build_object('screen', '/')"
     )
     await db.execute(text("SET LOCAL statement_timeout = '2s'"))
-    assert await web_crud.returning_visitors(db, SITE, 24) == 0
+    assert await web_crud.returning_visitors(db, last_hours(SITE, 24)) == 0
 
 
 @pytest.mark.parametrize("length", [100, 15_200])
@@ -76,7 +76,7 @@ async def test_visits_by_temp_files_stay_near_the_size_of_the_data(
         statements.append((sql, parameters))
 
     event.listen(connection.sync_connection, "before_cursor_execute", keep)
-    await web_crud.visits_by(db, SITE, 24)
+    await web_crud.visits_by(db, last_hours(SITE, 24))
     event.remove(connection.sync_connection, "before_cursor_execute", keep)
     [(sql, parameters)] = statements
     answer = await connection.exec_driver_sql(
@@ -163,7 +163,7 @@ async def test_returning_needs_two_visits(
 ) -> None:
     await _post(dashboard_client, "a" * 32, "b" * 32)
     await _post(dashboard_client, "a" * 32, "c" * 32, kept=False)
-    s = await WebAnalyticsCoreService(db).summary(SITE, 24)
+    s = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
     assert (s.visits, s.returning) == (1, 0)
 
 
@@ -171,7 +171,9 @@ async def test_blank_campaign(
     dashboard_client: AsyncClient, db: AsyncSession, site: App
 ) -> None:
     await _post(dashboard_client, "a" * 32, "b" * 32, utm_source=" ")
-    assert (await WebAnalyticsCoreService(db).visits_by(SITE, 24))["campaign"] == []
+    assert (await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24)))[
+        "campaign"
+    ] == []
 
 
 async def test_empty_referrer(
@@ -186,8 +188,8 @@ async def test_empty_referrer(
         utm_source="",
         utm_medium="",
     )
-    v = await WebAnalyticsCoreService(db).visits_by(SITE, 24)
-    assert (v["referrer"], v["campaign"]) == ([("Direct or unknown", 1)], [])
+    v = await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24))
+    assert (counts(v["referrer"]), v["campaign"]) == ([("Direct or unknown", 1)], [])
 
 
 async def test_timeline_adds_up(
@@ -195,9 +197,9 @@ async def test_timeline_adds_up(
 ) -> None:
     await _dsn(dashboard_client, "s1", "d1", screen="/")
     await _dsn(dashboard_client, "s1", "d1", note="no screen")
-    points = await AnalyticsCoreService(db).get_timeline_data(SITE, 24, views_only=True)
-    s = await WebAnalyticsCoreService(db).summary(SITE, 24)
-    assert sum(p["count"] for p in points) == s.views
+    points = await WebAnalyticsCoreService(db).timeline(last_hours(SITE, 24))
+    s = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
+    assert sum(p.views for p in points) == s.views
 
 
 async def test_journey_views_column(
@@ -214,7 +216,9 @@ async def test_journey_views_column(
         view_id="v1",
         visible_ms="3000",
     )
-    j = await AnalyticsCoreService(db).get_user_journey_analytics(SITE, 24, AppKind.WEB)
+    j = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
     assert j["dwell_times"][0]["visits"] == j["popular_screens"][0][1]
 
 
@@ -224,7 +228,9 @@ async def test_unkept_not_in_transitions(
     await _post(dashboard_client, "a" * 32, "b" * 32)
     await _post(dashboard_client, "d" * 32, "e" * 32, kept=False)
     await _post(dashboard_client, "d" * 32, "e" * 32, kept=False, path="/two")
-    j = await AnalyticsCoreService(db).get_user_journey_analytics(SITE, 24, AppKind.WEB)
+    j = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
     assert j["transitions"] == []
 
 

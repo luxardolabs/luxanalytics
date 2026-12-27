@@ -29,6 +29,7 @@ from app.services.core.event_core_service import EventCoreService
 from app.services.core.retention_core_service import RetentionCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from tests.test_visit_rows import NOW, SITE, _app, _rows, _sent
+from tests.website_rows import last_hours
 
 pytestmark = pytest.mark.db
 
@@ -123,7 +124,7 @@ async def test_a_visitor_with_an_earlier_visit_is_not_shown_as_new(
         ],
     )
     await visit_crud.rebuild(db, SITE)
-    summary = await WebAnalyticsCoreService(db).summary(SITE, 1)
+    summary = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 1))
     assert (summary.visitors, summary.returning) == (1, 1)
 
 
@@ -366,7 +367,7 @@ async def test_dirty_properties_rebuild(db: AsyncSession, dirty: str) -> None:
     await db.execute(text(f"UPDATE events SET properties = '{dirty}'::jsonb"))
     await visit_crud.rebuild(db, SITE)
     assert len(await _rows(db, Visit)) == 1
-    await web_crud.visits_by(db, SITE, 24)
+    await web_crud.visits_by(db, last_hours(SITE, 24))
 
 
 # ── deadlocks ──

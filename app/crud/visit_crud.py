@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
 from app.core.visible_text import DRAWN, DRAWN_TEXT
 from app.crud._event_predicates import (
+    ACTIONS,
     PATH_LENGTH,
     VIEWED,
     number_or_null,
@@ -51,7 +52,6 @@ LABEL_LENGTH = 200
 LONGEST_POST_WAIT_MS = 1000
 
 LEFT = "page_left"
-ACTIONS = ("link_clicked", "file_downloaded", "form_submitted", "action_performed")
 
 # What of the first page view a visit keeps, beside its page and device type.
 _ARRIVAL = (

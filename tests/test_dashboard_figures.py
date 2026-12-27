@@ -8,13 +8,10 @@ from httpx import AsyncClient
 from sqlalchemy import insert, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.timeline import bucket_start, next_bucket
 from app.crud.event_crud import DWELL_SCREENS_SHOWN, OPERATIONS_SHOWN
 from app.models.event_model import Event
-from app.services.core.analytics_core_service import (
-    AnalyticsCoreService,
-    bucket_start,
-    next_bucket,
-)
+from app.services.core.analytics_core_service import AnalyticsCoreService
 
 APP = "figures_app"
 

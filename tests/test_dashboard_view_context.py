@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
+from app.core.query_params import WebQuery
 from app.main import app
 from app.services.views.dashboard_view_service import DashboardViewService
 
@@ -129,7 +130,7 @@ async def test_journey_flows_strength_and_all_time_rate(db: AsyncSession) -> Non
         ],
     )
 
-    ctx = await _view(db).journey_context("test_app", 0)
+    ctx = await _view(db).journey_context("test_app", WebQuery(hours=0))
 
     flows = [
         (f["screen"], f["button"], f["count"], f["strength"]) for f in ctx["flow_rows"]

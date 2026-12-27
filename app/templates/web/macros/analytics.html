@@ -92,6 +92,62 @@ Usage:
 
 
 {# ============================================================================
+   COMPARED STAT - A figure, what it was in the period before, and the change
+   ============================================================================ #}
+{% macro compared_stat(tile) %}
+<div class="bg-surface-10 rounded-xl border border-surface-20 px-4 py-3">
+    <p class="text-xs font-medium text-fg-subtle">{{ tile.title }}</p>
+    <p class="text-2xl font-bold text-fg mt-1 tabular-nums">{{ tile.value }}</p>
+    {% if tile.before is not none %}
+    <p class="text-xs text-fg-subtle mt-1">
+        {% if tile.change %}<span class="font-medium {{ tile.change.class }}">{{ tile.change.text }}</span>,{% endif %}
+        was {{ tile.before }}
+    </p>
+    {% endif %}
+    {% if tile.note %}<p class="text-xs text-fg-subtle mt-1">{{ tile.note }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+
+{# ============================================================================
+   VISIT BREAKDOWN - Visits per value; a row filters the page by it, and again takes the filter away
+   ============================================================================ #}
+{% macro visit_breakdown(rows) %}
+{% if rows %}
+<table class="w-full table-fixed text-sm">
+    <thead>
+        <tr class="text-xs text-fg-subtle">
+            <th scope="col" class="font-medium text-left pb-2"><span class="sr-only">Value</span></th>
+            <th scope="col" class="font-medium text-right pb-2 w-16">Visits</th>
+            <th scope="col" class="font-medium text-right pb-2 w-16">Bounce</th>
+            <th scope="col" class="font-medium text-right pb-2 w-16" title="Visits that followed a link out, downloaded, sent a form or did something the site names">Acted</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in rows %}
+        <tr class="group">
+            <td class="py-0.5 pr-2">
+                <a href="{{ row.url }}" {% if row.active %}aria-current="true"{% endif %}
+                   title="{{ row.text }}{% if row.active %} (filtered, click to remove){% endif %}"
+                   class="relative block rounded px-2 py-1 truncate hover:text-brand-500 {% if row.active %}text-brand-500 font-medium{% else %}text-slate-300{% endif %}">
+                    <span class="absolute inset-y-0 left-0 w-[var(--bar-w)] rounded bg-brand-500/15 group-hover:bg-brand-500/25" style="--bar-w: {{ row.share }}%" aria-hidden="true"></span>
+                    <span class="relative">{{ row.text }}</span>
+                </a>
+            </td>
+            <td class="text-right tabular-nums text-fg">{{ row.visits | number_format }}</td>
+            <td class="text-right tabular-nums text-fg-subtle">{{ row.bounce_rate }}</td>
+            <td class="text-right tabular-nums text-fg-subtle">{{ row.action_rate }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+<p class="text-sm text-fg-subtle">No data</p>
+{% endif %}
+{% endmacro %}
+
+
+{# ============================================================================
    DETAIL SECTION - Titled section for slider panels
    ============================================================================ #}
 {% macro detail_section(title) %}
