@@ -25,3 +25,6 @@ METADATA_TO_COLUMN = {
 
 # On a website's event whose browser kept no visitor id: the id lasts one page, so it counts no one.
 VISITOR_NOT_KEPT = "visitor_not_kept"
+
+# A website's script error. The page did it, not the visitor: a tab left open can send one days later.
+SCRIPT_FAILED = "script_failed"

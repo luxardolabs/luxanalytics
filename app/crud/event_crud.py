@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.selectable import ScalarSelect, Subquery
 
+from app.core.constants import SCRIPT_FAILED
 from app.crud._event_predicates import Conditions, property_number, time_conditions
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
@@ -542,11 +543,14 @@ class EventCRUD:
         self, db: AsyncSession, session_id: str, app_id: str | None = None
     ) -> Row[int, datetime | None, datetime | None]:
         """(event count, first event's time, last event's time) over the WHOLE session, which the
-        capped event list cannot give."""
+        capped event list cannot give. A script error does not lengthen it."""
         query = select(
             func.count(Event.id),
             func.min(Event.timestamp),
-            func.max(Event.timestamp),
+            func.coalesce(
+                func.max(Event.timestamp).filter(Event.name != SCRIPT_FAILED),
+                func.max(Event.timestamp),
+            ),
         ).where(Event.session_id == session_id, *self.app_conditions(app_id))
         return (await db.execute(query)).one()
 

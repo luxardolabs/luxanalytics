@@ -476,17 +476,63 @@ def test_a_page_never_scrolled_was_seen_to_its_first_screen(
     assert _events(batches, "leave")[0]["scroll_pct"] < 20
 
 
+SCROLL_TO = """y => new Promise(seen => {
+    addEventListener('scroll', () => seen(), {once: true}); scrollTo(0, y) })"""
+
+
 def test_the_next_page_does_not_begin_at_the_last_ones_depth(anon_page: Page) -> None:
     page = anon_page
     batches = _open(page, f"{TALL}<script>grow()</script>")
-    to = "y => new Promise(seen => { addEventListener('scroll', () => seen(), {once: true}); scrollTo(0, y) })"
-    page.evaluate(to, 99999)
+    page.evaluate(SCROLL_TO, 99999)
     _done(page, "/second")
-    page.evaluate(to, 0)
+    page.evaluate(SCROLL_TO, 0)
     _done(page)
     depth = {e["path"]: e["scroll_pct"] for e in _events(batches, "leave")}
     assert depth["/first"] == 100
     assert depth["/second"] < 20
+
+
+def test_a_menu_that_stops_the_scrolling_does_not_change_the_depth(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    batches = _open(page, f"{TALL}<script>grow()</script>")
+    page.evaluate("document.body.style.position = 'fixed'")
+    _done(page)
+    assert _events(batches, "leave")[0]["scroll_pct"] < 20
+
+
+def test_the_last_pages_scrolling_is_not_the_next_ones(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(page, f"{TALL}<script>grow()</script>")
+    page.evaluate(SCROLL_TO, 5000)
+    _done(page, "/second")
+    # Still moving when the address changed; then the new page is drawn, from its top.
+    page.evaluate(SCROLL_TO, 7000)
+    page.evaluate(SCROLL_TO, 0)
+    _done(page, "/third")
+    page.mouse.wheel(0, 3000)
+    page.evaluate("new Promise(later => setTimeout(later, 300))")
+    page.evaluate(SCROLL_TO, 0)
+    _done(page)
+    depth = {e["path"]: e["scroll_pct"] for e in _events(batches, "leave")}
+    assert depth["/second"] < 20
+    assert depth["/third"] > 40
+
+
+def test_a_form_in_a_shadow_root_is_counted_once(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(
+        page,
+        _shadow(
+            '<form data-lx-action="News"><input aria-label="Email"><button>Join</button></form>'
+        )
+        + "<script>document.querySelector('my-card').shadowRoot.addEventListener('submit', e => e.preventDefault())</script>",
+    )
+    page.get_by_role("button", name="Join").click()
+    page.get_by_label("Email").press("Enter")
+    _done(page)
+    assert [e["label"] for e in _events(batches, "form")] == ["News", "News"]
 
 
 def _shadow(html: str) -> str:
@@ -519,6 +565,7 @@ def test_a_link_out_is_counted_however_it_is_written(
     ]
 
 
+NAMED_CONTROL = '<input id="box" type="checkbox" data-lx-action="Dark"><label for="box" id="x">Dark</label>'
 SWITCH = '<label data-lx-action="Dark"><input type="checkbox"><span id="x">Dark</span></label>'
 
 
@@ -529,9 +576,17 @@ SWITCH = '<label data-lx-action="Dark"><input type="checkbox"><span id="x">Dark<
         ('<button id="x" data-lx-action="Dark">Dark</button>', "middle", 0),
         (SWITCH, "left", 1),
         (SWITCH.replace('type="checkbox"', 'type="checkbox" disabled'), "left", 1),
+        (NAMED_CONTROL, "left", 1),
         (f'<div data-lx-action="Dark">{OUT}</div>', "middle", 1),
     ],
-    ids=["button", "middle on a button", "label", "disabled", "middle on a link"],
+    ids=[
+        "button",
+        "middle on a button",
+        "label",
+        "disabled",
+        "named control",
+        "middle on a link",
+    ],
 )
 def test_one_click_is_one_action(
     anon_page: Page, html: str, button: Literal["left", "middle"], times: int
@@ -554,6 +609,15 @@ def test_a_rage_click_is_a_fourth_fast_click(
     page.locator("#x").click(click_count=clicks)
     _done(page)
     assert len(_events(batches, "rage_click")) == times
+
+
+def test_one_burst_of_clicks_is_one_rage_click(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(page, '<button id="x">Dark</button>')
+    # The delay is waited on the press and again after it: 280 ms from click to click.
+    page.locator("#x").click(click_count=9, delay=140)
+    _done(page)
+    assert len(_events(batches, "rage_click")) == 1
 
 
 def test_no_rage_in_scripted_clicks_a_held_key_or_different_buttons(
@@ -608,9 +672,10 @@ def test_an_ignored_browser_is_not_counted_until_it_is_let_back_in(
     batches = _beacon_site(page)
     with page.expect_response(f"{SITE}/_lx/e"):
         page.goto(f"{SITE}/first")
-    page.evaluate("window.lxIgnore()")
-    sent = len(batches)
+    # As the guide has it, which works on a page without the tag too.
+    page.evaluate("localStorage.setItem('lx_ignore', '1')")
     page.goto(f"{SITE}/ignored")
+    sent = len(batches)
     page.evaluate("window.lxAction('Signed up')")
     page.evaluate("window.lxForget()")
     page.goto(f"{SITE}/still-ignored")

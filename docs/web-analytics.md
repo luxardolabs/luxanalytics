@@ -89,7 +89,7 @@ Call it once the page has loaded: the tag is `defer`, so the function does not e
 
 A name is stored as written, up to 100 characters: never put a person's details in one.
 
-**5. Leaving yourself out.** In each browser you use, open the site, then run `lxIgnore()` in the browser's console. Nothing that browser does on that host is counted. `lxIgnore(false)` counts it again from the next page.
+**5. Leaving yourself out.** In each browser you use, open the site and run `localStorage.setItem("lx_ignore", "1")` in the browser's console, on a page with the tag or without. Nothing that browser does on that host is counted from the next page on. `localStorage.removeItem("lx_ignore")` counts it again. A site can put the same behind a button of its own with `window.lxIgnore?.()` and `window.lxIgnore?.(false)`, where the tag is.
 
 ## Location
 
@@ -121,7 +121,7 @@ Every one also holds `screen` (the path), `view_id`, `host` (of the page) and `b
 - **Visitor:** the random id, stored as `device_id`. A browser that refuses storage has a new one on every page: its batches say `visitor_kept: false`, and its events carry `visitor_not_kept`. **Visit:** `session_id`, shared by the site's tabs and ended by 30 idle minutes.
 - **A page hidden more than once sends a `leave` each time.** `visible_ms` counts since the last one, so add them up; the timings are the latest known, so take the largest. A stretch over an hour is left out. A page first seen after it was painted, as in a background tab, has no `lcp_ms`. `view_id` ties them together.
 - **`scroll_pct`** is the deepest part of the page that was in view, so a page that fits the window is 100. Leaves of one `view_id` repeat it: take the last. A site that scrolls a panel inside a page of fixed height always reports 100.
-- **A `form`** is one the browser let the visitor send. The site may still refuse it. Closing a dialog is none.
+- **A `form`** is one the browser let the visitor send. The site may still refuse it, and a site that stops a form to check it and then sends it again counts it twice. Closing a dialog is none.
 - **A `rage_click`** is a fourth click on one element within a second, by a pointer and not by a script or a held key. A page load reports at most five.
 - **What a visitor does is sent within two seconds,** several events to a post, or at once when they leave the page.
 - **An `error`** is reported once per type and place, five at most in a page load. One the site handled is not. What was thrown is named only when it is an error whose name reads as a type; anything else is `Error`. It neither begins a visit nor keeps one alive.

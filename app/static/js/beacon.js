@@ -230,9 +230,10 @@
     // ── Views ──
 
     // The deepest point in view so far, and the page's height then: a page can grow as it is read.
+    // An open menu often pins the body to stop the scrolling: the body still has its full height.
     function measure() {
         view.deepest = Math.max(view.deepest, window.scrollY + window.innerHeight);
-        view.height = document.documentElement.scrollHeight;
+        view.height = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
     }
 
     function open(first) {
@@ -243,6 +244,9 @@
             session: sessionId(),
             visitor: visitorId(),
             first: first,
+            // After a move without a page load, the last page is still there and may still be
+            // scrolling: this one is measured once the visitor touches it, or when they leave.
+            settled: first,
             deepest: 0,
             height: 0,
             visibleSince: document.visibilityState === 'visible' ? performance.now() : null
@@ -331,22 +335,27 @@
     // two are one: the text's is counted, as a click on the control.
     var echoed = null;
 
-    // More than three clicks on one element within a second, made by a pointer.
+    // More than three clicks on one element within a second, made by a pointer. A burst counts once,
+    // and ends with a second's rest or a click elsewhere.
     var clicks = [];
+    var burst = false;
     function rage(element, label) {
         // Of a closed shadow root only the host is known, and it can hold many buttons.
         if (element.localName.includes('-')) return;
         var now = performance.now();
         clicks = clicks.filter(function(click) { return click.element === element && now - click.at < 1000; });
+        if (!clicks.length) burst = false;
         clicks.push({ element: element, at: now });
-        if (clicks.length === 4 && ++rages <= MOST_TROUBLES) did('rage_click', { element: element.localName, label: label });
+        if (burst || clicks.length < 4) return;
+        burst = true;
+        if (++rages <= MOST_TROUBLES) did('rage_click', { element: element.localName, label: label });
     }
 
     function clicked(event) {
         var element = event.composedPath()[0];
         // Button 1 opens a link in a new tab; the others open nothing.
         if (!(element instanceof Element) || event.button > 1) return;
-        var link = closest(event, function(node) { return node.localName === 'a' && node.href; });
+        var link = closest(event, function(node) { return (node.localName === 'a' || node.localName === 'area') && node.href; });
         if (event.button === 1 && !link) return;
         if (element === echoed) return;
         var text = closest(event, function(node) { return node.localName === 'label'; });
@@ -355,7 +364,7 @@
             echoed = control;
             setTimeout(function() { echoed = null; }, 0);
         }
-        var label = labelOf(closest(event, isNamed));
+        var label = labelOf(closest(event, isNamed) || (control && control.closest('[data-lx-action]')));
         if (event.button === 0 && event.isTrusted && event.detail > 0) rage(control || element, label);
         if (label) did('action', { label: label });
         var to = link && addressOf(link);
@@ -370,6 +379,23 @@
         // It closes a dialog, and sends nothing.
         if (method.toLowerCase() === 'dialog') return;
         did('form', { label: name(form.getAttribute('data-lx-action')) });
+    }
+
+    // The visitor touched the page. A form in a shadow root tells only that root it was sent, so each
+    // root is listened to from the first time it is used.
+    var roots = new WeakSet();
+    function touched(event) {
+        if (view) view.settled = true;
+        event.composedPath().forEach(function(node) {
+            if (!(node instanceof ShadowRoot) || roots.has(node)) return;
+            roots.add(node);
+            node.addEventListener('submit', safely(submitted), true);
+        });
+    }
+
+    // The site's own code never fails because of the counting.
+    function safely(each) {
+        return function(event) { try { each(event); } catch { /* this one is lost */ } };
     }
 
     // Code can throw anything, a person's record or a file included, and give an error any name: only
@@ -396,10 +422,6 @@
     }
 
     function watch() {
-        // The site's own code never fails because of the counting.
-        function safely(each) {
-            return function(event) { try { each(event); } catch { /* this one is lost */ } };
-        }
         // The site's own listeners come first: an error they dealt with is no trouble.
         function unhandled(each) {
             return safely(function(event) {
@@ -410,7 +432,10 @@
         document.addEventListener('click', safely(clicked), true);
         document.addEventListener('auxclick', safely(clicked), true);
         document.addEventListener('submit', safely(submitted), true);
-        window.addEventListener('scroll', safely(function() { if (view) measure(); }), { passive: true });
+        window.addEventListener('scroll', safely(function() { if (view && view.settled) measure(); }), { passive: true });
+        ['pointerdown', 'mousedown', 'touchmove', 'wheel', 'keydown'].forEach(function(type) {
+            document.addEventListener(type, safely(touched), { capture: true, passive: true });
+        });
         window.addEventListener('error', unhandled(function(event) {
             // The browser's notice that a layout took another frame, which nothing has to fix.
             if (/^ResizeObserver loop/.test(event.message)) return;

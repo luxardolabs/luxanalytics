@@ -7,7 +7,7 @@ from sqlalchemy import Date, Row, and_, cast, delete, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import VISITOR_NOT_KEPT
+from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
 from app.models.daily_total_model import DailyTotal
@@ -101,16 +101,17 @@ class RetentionCRUD:
             Event.received_at >= _day_start(day),
             Event.received_at < _day_start(day + timedelta(days=1)),
         )
+        by_someone = Event.name != SCRIPT_FAILED
         totals = (
             await db.execute(
                 select(
                     func.count(Event.id).label("events"),
-                    func.count(func.distinct(func.nullif(Event.device_id, ""))).label(
-                        "visitors"
-                    ),
-                    func.count(func.distinct(func.nullif(Event.session_id, ""))).label(
-                        "visits"
-                    ),
+                    func.count(func.distinct(func.nullif(Event.device_id, "")))
+                    .filter(by_someone)
+                    .label("visitors"),
+                    func.count(func.distinct(func.nullif(Event.session_id, "")))
+                    .filter(by_someone)
+                    .label("visits"),
                 ).where(on_the_day)
             )
         ).one()

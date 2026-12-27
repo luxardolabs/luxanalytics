@@ -1,20 +1,25 @@
 """What the beacon records beside page views, sent through the public ingest by someone hostile or by an
 unusual site: it stays what ADR-004 says, changes no figure and runs on no page."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.crud.event_crud import event_crud
+from app.crud.retention_crud import retention_crud
 from app.crud.web_crud import web_crud
 from app.models.app_model import App
+from app.models.daily_total_model import DailyTotal
+from app.models.device_model import Device
 from app.models.enum_model import AppKind
 from app.models.event_model import Event
+from app.services.core.erasure_core_service import ErasureCoreService
 from tests.test_dashboard_pages import PAGES
 
 pytestmark = pytest.mark.db
@@ -23,6 +28,7 @@ CHROME = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 )
+KINDS = ("link", "download", "form", "action", "rage_click", "error")
 XSS = "\"'><img src=x onerror=alert(1)></script>"
 
 
@@ -113,7 +119,7 @@ async def test_the_actions_change_no_figure_of_the_web_page(
         ]
 
     before = await figures()
-    for kind in ("link", "download", "form", "action", "rage_click", "error"):
+    for kind in KINDS:
         assert await _post(client, kind, label="x", path="/other") == 204
     assert await figures() == before
 
@@ -122,7 +128,7 @@ async def test_no_page_runs_markup_from_the_new_fields(
     dashboard_client: AsyncClient, db: AsyncSession, site: App
 ) -> None:
     client = dashboard_client
-    for kind in ("link", "download", "form", "action", "rage_click", "error"):
+    for kind in KINDS:
         fields = dict.fromkeys(("label", "file", "element"), XSS)
         assert await _post(client, kind, **fields) == 204
     ids = (await db.execute(select(Event.id))).scalars().all()
@@ -140,3 +146,48 @@ async def test_no_page_runs_markup_from_the_new_fields(
         assert "<img src=x" not in body, path
         seen += "img src=x" in body
     assert seen >= 3
+
+
+async def _late(client: AsyncClient, db: AsyncSession, kind: str) -> datetime:
+    """A visit of yesterday, and `kind` from its tab, left open, today."""
+    now = datetime.now(UTC)
+    before = now - timedelta(days=1)
+    assert await _post(client, "view", timestamp=before.isoformat()) == 204
+    await db.execute(update(Event).values(received_at=before))
+    assert await _post(client, kind, label="x") == 204
+    return now
+
+
+@pytest.mark.parametrize(("kind", "people"), [("action", 1), ("error", 0)])
+async def test_an_error_alone_makes_no_visit_in_a_days_totals(
+    client: AsyncClient, db: AsyncSession, site: App, kind: str, people: int
+) -> None:
+    now = await _late(client, db, kind)
+    await retention_crud.store_totals(db, "www", now.date())
+    [total] = (await db.execute(select(DailyTotal))).scalars()
+    assert (total.visitors, total.visits) == (people, people)
+
+
+async def test_a_late_error_does_not_lengthen_the_visit(
+    client: AsyncClient, db: AsyncSession, site: App
+) -> None:
+    await _late(client, db, "error")
+    _, first, last = await event_crud.get_session_span(db, "b" * 32, "www")
+    assert first is not None
+    assert last is not None
+    assert last - first < timedelta(minutes=30)
+
+
+async def test_totals_and_erasure_hold_every_new_event(
+    client: AsyncClient, db: AsyncSession, site: App
+) -> None:
+    for kind in ("view", "leave", *KINDS):
+        assert await _post(client, kind, label="x") == 204
+    await retention_crud.store_totals(db, "www", datetime.now(UTC).date())
+    [total] = (await db.execute(select(DailyTotal))).scalars()
+    assert (total.events, total.visitors, total.visits) == (8, 1, 1)
+    erased = await ErasureCoreService(db).erase("a" * 32, "www")
+    assert (erased.events, erased.devices) == (8, 1)
+    for model in (Event, Device):
+        left = await db.execute(select(func.count()).select_from(model))
+        assert left.scalar_one() == 0

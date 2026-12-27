@@ -4,7 +4,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import VISITOR_NOT_KEPT
+from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
 from app.core.geoip import Location, locate
 from app.core.telemetry import create_service_span
 from app.core.user_agent import Browser, browser_from
@@ -22,7 +22,7 @@ _EVENT_NAMES = {
     "form": "form_submitted",
     "action": "action_performed",
     "rage_click": "rage_clicked",
-    "error": "script_failed",
+    "error": SCRIPT_FAILED,
 }
 _NOT_PROPERTIES = {"id", "type", "timestamp", "path"}
 
