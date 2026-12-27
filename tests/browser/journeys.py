@@ -362,7 +362,8 @@ def _open(page: Page, body: str) -> list[dict[str, Any]]:
         page,
         html=f"""<!doctype html><html lang="en"><head><title>private title</title>
 {BEACON_TAG}<script>
-document.addEventListener('click', e => {{ if (e.composedPath().some(n => n.localName === 'a')) e.preventDefault() }});
+for (const name of ['click', 'auxclick'])
+  document.addEventListener(name, e => {{ if (e.composedPath().some(n => n.localName === 'a')) e.preventDefault() }});
 document.addEventListener('submit', e => e.preventDefault());
 </script></head><body>{body}</body></html>""",
     )
