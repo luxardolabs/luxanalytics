@@ -1,4 +1,4 @@
-"""WebFilterViewService: the range and filters of a website's pages, and the links that change them."""
+"""WebPageAddress: the range and filters of a website's pages, and the links that change them."""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -36,7 +36,7 @@ _VIEWS = (
 _NO_PILL = -1
 
 
-class WebFilterViewService:
+class WebPageAddress:
     def __init__(self, request: Request, app_id: str | None, query: WebQuery) -> None:
         self._request = request
         self._app_id = app_id
@@ -78,7 +78,7 @@ class WebFilterViewService:
 
     def days_url(self, route: str, first: datetime, last: datetime) -> str:
         """The page for the days `first` is in to `last` is in."""
-        days = {"from": f"{first:%Y-%m-%d}", "to": f"{last:%Y-%m-%d}"}
+        days = {"from": first.date().isoformat(), "to": last.date().isoformat()}
         return self.url(route, **{"hours": None, **days})
 
     def _range(self) -> dict[str, str]:
@@ -94,7 +94,7 @@ class WebFilterViewService:
     def page_context(self, area: str) -> Context:
         """What the page `dashboard.<area>.page` shares with the others about a website: its time
         pills, its dates and its filters."""
-        with create_service_span("WebFilterViewService", "page_context"):
+        with create_service_span("WebPageAddress", "page_context"):
             page = f"dashboard.{area}.page"
             days = self._query.days
             first, last = days or (None, None)

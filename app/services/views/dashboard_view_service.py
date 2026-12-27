@@ -30,7 +30,7 @@ from app.core.visible_text import blank
 from app.models.enum_model import AppKind
 from app.schemas.event_schema import EventInDB
 from app.services.core.analytics_core_service import AnalyticsCoreService
-from app.services.views.web_filter_view_service import WebFilterViewService
+from app.services.views.web_filter_view_service import WebPageAddress
 from app.web.template_filters import friendly_name
 
 # The cookie the nav app selector sets (POST /set-app-context).
@@ -873,7 +873,7 @@ class DashboardViewService:
             if not app_id:
                 return self._page("journey", app_id, hours, {"requires_app": True})
             website = (
-                WebFilterViewService(self._request, app_id, query)
+                WebPageAddress(self._request, app_id, query)
                 if kind is AppKind.WEB
                 else None
             )

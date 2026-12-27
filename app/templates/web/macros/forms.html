@@ -95,6 +95,15 @@
 
 
 {# Textarea field #}
+{# A day, in a row of controls: its label beside it. #}
+{% macro date_input(label, name, value="", min=none, max=none) %}
+<label for="day-{{ name }}">{{ label }}</label>
+<input type="date" id="day-{{ name }}" name="{{ name }}" value="{{ value }}"
+       {% if min %}min="{{ min }}"{% endif %} {% if max %}max="{{ max }}"{% endif %}
+       class="px-2 py-1.5 border border-surface-20 rounded-lg bg-surface-10 text-fg [color-scheme:dark] focus:ring-2 focus:ring-brand-500">
+{% endmacro %}
+
+
 {% macro textarea(name, label=none, value="", placeholder="", rows=3, required=false, help=none, class="") %}
 {% if label %}
 <label for="{{ name }}" class="block text-sm font-medium text-slate-300 mb-1">

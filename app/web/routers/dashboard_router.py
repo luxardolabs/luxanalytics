@@ -1,8 +1,6 @@
 """Dashboard pages + HTMX partials. HTTP only: each route renders the context its view method builds."""
 
-from typing import Annotated
-
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,13 +16,9 @@ from app.services.views.dashboard_view_service import (
 from app.services.views.web_view_service import WebViewService
 from app.web.app_kind import selected_app_kind
 from app.web.templates import templates
+from app.web.web_query import web_query
 
 router = APIRouter(dependencies=[Depends(require_auth), Depends(selected_app_kind)])
-
-
-def web_query(query: Annotated[WebQuery, Query()]) -> WebQuery:
-    """A model reads the whole query only where it is the one query parameter, so not in a route."""
-    return query
 
 
 @router.get(
@@ -375,7 +369,7 @@ async def web_visit_panel(
     app_id: str | None = Depends(selected_app_id),
 ) -> Response:
     """One visit, as a slider panel."""
-    view = WebViewService(db, request, app_id, WebQuery())
+    view = WebViewService(db, request, app_id)
     context = await view.visit_context(session_id)
     return templates.TemplateResponse(
         request, "partials/dashboard/web_visit_panel.html", context

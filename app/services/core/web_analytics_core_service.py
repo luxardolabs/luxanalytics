@@ -11,7 +11,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.telemetry import create_service_span
 from app.core.timeline import filled_timeline, next_bucket, timeline_bucket
 from app.crud.web_crud import MISSING, TIMINGS, web_crud
-from app.models.visit_model import Visit
 from app.schemas.web_analytics_schema import (
     PageDwell,
     TimelinePoint,
@@ -21,6 +20,7 @@ from app.schemas.web_analytics_schema import (
     WebSelection,
     WebsiteJourney,
     WebsiteTotals,
+    WebsiteVisit,
 )
 
 # How many the Journey page lists: pages visits begin and end on, and its most viewed ones.
@@ -153,17 +153,22 @@ class WebAnalyticsCoreService:
 
     async def visits(
         self, selection: WebSelection, *, skip: int, limit: int
-    ) -> tuple[list[Visit], int]:
+    ) -> tuple[list[WebsiteVisit], int]:
         with create_service_span(
             "WebAnalyticsCoreService", "visits", app_id=selection.app_id
         ):
-            return await web_crud.visits(self.db, selection, skip=skip, limit=limit)
+            visits, total = await web_crud.visits(
+                self.db, selection, skip=skip, limit=limit
+            )
+            return [WebsiteVisit.model_validate(visit) for visit in visits], total
 
     async def visit(
         self, app_id: str, session_id: str
-    ) -> tuple[Visit, list[VisitStep]] | None:
+    ) -> tuple[WebsiteVisit, list[VisitStep]] | None:
         """A visit, and the pages and actions of it in order."""
-        with create_service_span("WebAnalyticsCoreService", "visit", app_id=app_id):
+        with create_service_span(
+            "WebAnalyticsCoreService", "visit", app_id=app_id, session_id=session_id
+        ):
             visit = await web_crud.visit(self.db, app_id, session_id)
             if visit is None:
                 return None
@@ -185,7 +190,8 @@ class WebAnalyticsCoreService:
                     self.db, app_id, session_id
                 )
             ]
-            return visit, sorted(steps, key=lambda step: (step.at, not step.is_page))
+            steps.sort(key=lambda step: (step.at, not step.is_page))
+            return WebsiteVisit.model_validate(visit), steps
 
     async def websites(
         self, app_ids: Collection[str], start: datetime | None, end: datetime

@@ -1,6 +1,7 @@
 """WebViewService: the Web page, one website's visits, and the visits behind its figures
 (docs/web-analytics.md)."""
 
+from collections.abc import Callable
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -12,18 +13,18 @@ from app.core.pagination import fetch_page
 from app.core.query_params import WebQuery
 from app.core.telemetry import create_service_span
 from app.models.enum_model import AppKind
-from app.models.visit_model import Visit
 from app.schemas.web_analytics_schema import (
     NO_REFERRER,
     TimelinePoint,
     ValueVisits,
     VisitSummary,
     WebSelection,
+    WebsiteVisit,
 )
 from app.services.core.app_core_service import AppCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from app.services.views.dashboard_view_service import panel_url, timeline_chart_config
-from app.services.views.web_filter_view_service import WebFilterViewService
+from app.services.views.web_filter_view_service import WebPageAddress
 
 Context = dict[str, Any]
 
@@ -110,16 +111,16 @@ def _tiles(now: VisitSummary, was: VisitSummary | None) -> list[Context]:
 
     def tile(
         title: str,
-        read: str,
+        read: Callable[[VisitSummary], float | None],
         note: str | None = None,
         *,
         kind: str = "count",
         good: int = 1,
     ) -> Context:
-        value = getattr(now, read)
-        before = getattr(was, read) if was else None
+        value = read(now)
+        before = read(was) if was else None
 
-        def text(figure: float | None) -> str:
+        def shown(figure: float | None) -> str:
             if figure is None:
                 return "—"
             if kind == "percent":
@@ -130,40 +131,54 @@ def _tiles(now: VisitSummary, was: VisitSummary | None) -> list[Context]:
 
         return {
             "title": title,
-            "value": text(value),
+            "value": shown(value),
             "note": note,
-            "before": text(before) if was else None,
+            "before": shown(before) if was else None,
             "change": _change(value, before, points=kind == "percent", good=good),
         }
 
     return [
-        tile("Visitors", "visitors"),
-        tile("Visits", "visits"),
-        tile("Page views", "views"),
-        tile("Did something", "action_rate", "Visits with an action", kind="percent"),
+        tile("Visitors", lambda s: s.visitors),
+        tile("Visits", lambda s: s.visits),
+        tile("Page views", lambda s: s.views),
+        tile(
+            "Did something",
+            lambda s: s.action_rate,
+            "Visits with an action",
+            kind="percent",
+        ),
         tile(
             "Bounce rate",
-            "bounce_rate",
+            lambda s: s.bounce_rate,
             "Visits of one page view",
             kind="percent",
             good=-1,
         ),
-        tile("New visitors", "new", "One visit so far"),
-        tile("Returning visitors", "returning", "More than one visit"),
-        tile("Pages per visit", "views_per_visit"),
-        tile("Time on page", "median_seconds", "Median, while visible", kind="seconds"),
+        tile("New visitors", lambda s: s.new, "One visit so far"),
+        tile("Returning visitors", lambda s: s.returning, "More than one visit"),
+        tile("Pages per visit", lambda s: s.views_per_visit),
+        tile(
+            "Time on page",
+            lambda s: s.median_seconds,
+            "Median, while visible",
+            kind="seconds",
+        ),
     ]
 
 
 class WebViewService:
     def __init__(
-        self, db: AsyncSession, request: Request, app_id: str | None, query: WebQuery
+        self,
+        db: AsyncSession,
+        request: Request,
+        app_id: str | None,
+        query: WebQuery | None = None,
     ) -> None:
         self._web = WebAnalyticsCoreService(db)
         self._apps = AppCoreService(db)
         self._request = request
         self._app_id = app_id
-        self._address = WebFilterViewService(request, app_id, query)
+        self._address = WebPageAddress(request, app_id, query or WebQuery())
 
     async def web_context(self, kind: AppKind | None) -> Context:
         """A website's visits; every website's totals for All Apps; any other selection is asked to
@@ -268,29 +283,30 @@ class WebViewService:
 
     async def _websites(self) -> list[Context]:
         """Every website with its visits in the range, the most visited first."""
-        names = {
-            app.app_id: app.name or app.app_id
-            for app in await self._apps.get_all_apps(include_inactive=True)
-            if app.kind is AppKind.WEB
-        }
-        start, end = self._address.window
-        totals = await self._web.websites(names, start, end)
-        before = await self._web.websites_before(names, start, end)
-        rows = [
-            {
-                "name": names[app_id],
-                "url": self._address.url(_PAGE, app_id=app_id),
-                "visitors": site.visitors,
-                "visits": site.visits,
-                "change": _change(site.visits, before[app_id].visits)
-                if app_id in before
-                else None,
-                "bounce_rate": _percent(site.bounce_rate),
-                "action_rate": _percent(site.action_rate),
+        with create_service_span("WebViewService", "_websites"):
+            names = {
+                app.app_id: app.name or app.app_id
+                for app in await self._apps.get_all_apps(include_inactive=True)
+                if app.kind is AppKind.WEB
             }
-            for app_id, site in totals.items()
-        ]
-        return sorted(rows, key=lambda row: (-row["visits"], row["name"]))
+            start, end = self._address.window
+            totals = await self._web.websites(names, start, end)
+            before = await self._web.websites_before(names, start, end)
+            rows = [
+                {
+                    "name": names[app_id],
+                    "url": self._address.url(_PAGE, app_id=app_id),
+                    "visitors": site.visitors,
+                    "visits": site.visits,
+                    "change": _change(site.visits, before[app_id].visits)
+                    if app_id in before
+                    else None,
+                    "bounce_rate": _percent(site.bounce_rate),
+                    "action_rate": _percent(site.action_rate),
+                }
+                for app_id, site in totals.items()
+            ]
+            return sorted(rows, key=lambda row: (-row["visits"], row["name"]))
 
     def _link(self, name: str, value: str) -> Context:
         return {
@@ -332,7 +348,7 @@ class WebViewService:
             ],
         }
 
-    def _visit(self, visit: Visit) -> Context:
+    def _visit(self, visit: WebsiteVisit) -> Context:
         campaign = " / ".join(
             tag
             for tag in (visit.utm_source, visit.utm_medium, visit.utm_campaign)

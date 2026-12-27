@@ -447,7 +447,8 @@ class WebCRUD:
             )
             .group_by(Visit.app_id)
         )
-        return [*result.all()]
+        rows: Sequence[Row[Any]] = result.all()
+        return list(rows)
 
     async def pages(
         self, db: AsyncSession, selection: WebSelection
