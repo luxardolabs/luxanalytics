@@ -15,7 +15,8 @@ from app.services.core.app_core_service import AppCoreService
 logger = logging.getLogger(__name__)
 
 
-def _host(origin: str | None) -> str | None:
+def origin_host(origin: str | None) -> str | None:
+    """The host an Origin header names; None when it names none."""
     try:
         return urlsplit(origin or "").hostname
     except ValueError:
@@ -37,7 +38,7 @@ async def verify_site(
     )
     if app is None or app.kind != AppKind.WEB:
         raise HTTPException(status_code=404, detail="Invalid project")
-    if _host(origin) not in app.allowed_hosts:
+    if origin_host(origin) not in app.allowed_hosts:
         logger.warning(
             "Web batch refused: its Origin is not one of the site's hosts",
             extra={"app_id": app.app_id},

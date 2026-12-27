@@ -4,7 +4,7 @@
 - **Build status:** Built
 - **Date:** 2026-12-26
 - **Deciders:** Luxardo Labs
-- **Related:** [ADR-003](003-a-website-serves-its-own-beacon.md), [event-format.md](../event-format.md), [web-analytics.md](../web-analytics.md)
+- **Related:** [ADR-003](003-a-website-serves-its-own-beacon.md), [ADR-004](004-a-website-records-what-visitors-do.md) (what a website records beside page views), [event-format.md](../event-format.md), [web-analytics.md](../web-analytics.md)
 
 ## Context
 

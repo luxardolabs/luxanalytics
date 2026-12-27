@@ -171,6 +171,7 @@ async def test_the_same_batches_at_once_are_stored_once(real_commits: None) -> N
             stored = await WebIngestCoreService(session).ingest(
                 "www",
                 WebEventBatch.model_validate({**body, "events": events}),
+                "www.example.com",
                 CHROME,
                 f"198.51.100.{turn}",
             )

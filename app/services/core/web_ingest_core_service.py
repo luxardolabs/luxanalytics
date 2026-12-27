@@ -14,12 +14,25 @@ from app.services.core.event_core_service import EventCoreService
 logger = logging.getLogger(__name__)
 
 # A page view carries the name and key a mobile screen view does, so journeys read both.
-_EVENT_NAMES = {"view": "screen_viewed", "leave": "page_left"}
+_EVENT_NAMES = {
+    "view": "screen_viewed",
+    "leave": "page_left",
+    "link": "link_clicked",
+    "download": "file_downloaded",
+    "form": "form_submitted",
+    "action": "action_performed",
+    "rage_click": "rage_clicked",
+    "error": "script_failed",
+}
 _NOT_PROPERTIES = {"id", "type", "timestamp", "path"}
 
 
 def _metadata(
-    batch: WebEventBatch, event: WebEvent, browser: Browser, location: Location
+    batch: WebEventBatch,
+    event: WebEvent,
+    host: str,
+    browser: Browser,
+    location: Location,
 ) -> dict[str, str]:
     """The event's metadata as the ingest takes it: string to string, a value not known left out."""
     values = {
@@ -33,7 +46,9 @@ def _metadata(
         "screen_resolution": batch.screen_resolution,
         "locale": batch.locale,
         "timezone": batch.timezone,
+        "host": host,
         "screen": event.path,
+        "beacon_version": batch.beacon_version,
         "browser": browser.name,
         "browser_version": browser.version,
         "os": browser.os,
@@ -48,9 +63,14 @@ class WebIngestCoreService:
         self._events = EventCoreService(db)
 
     async def ingest(
-        self, app_id: str, batch: WebEventBatch, user_agent: str, client_ip: str
+        self,
+        app_id: str,
+        batch: WebEventBatch,
+        host: str,
+        user_agent: str,
+        client_ip: str,
     ) -> int:
-        """Store the batch and return how many events were new. A crawler's or a script's batch is
+        """Store the batch, sent by a page on `host`, and return how many events were new. A crawler's or a script's batch is
         dropped, which its sender is not told. The address is read for the location and the ingest
         limits, and is not stored."""
         with create_service_span("WebIngestCoreService", "ingest", app_id=app_id):
@@ -68,7 +88,7 @@ class WebIngestCoreService:
                     "name": _EVENT_NAMES[event.type],
                     "timestamp": event.timestamp,
                     "session_id": batch.session_id,
-                    "metadata": _metadata(batch, event, browser, location),
+                    "metadata": _metadata(batch, event, host, browser, location),
                 }
                 for event in batch.events
             ]

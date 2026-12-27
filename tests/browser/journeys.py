@@ -160,10 +160,12 @@ SITE_PAGE = """<!doctype html><html lang="en"><head><title>private title</title>
 <button onclick="history.pushState({}, '', '/second')">Next</button></body></html>"""
 
 
-def _beacon_site(page: Page, tags: int = 1) -> list[dict[str, Any]]:
+def _beacon_site(
+    page: Page, tags: int = 1, html: str = SITE_PAGE, status: int = 200
+) -> list[dict[str, Any]]:
     """Serve SITE to the page's browser, the tag `tags` times over; returns the batches it posts."""
     script = page.request.get("/static/js/beacon.js").text()
-    html = SITE_PAGE.replace(BEACON_TAG, BEACON_TAG * tags)
+    html = html.replace(BEACON_TAG, BEACON_TAG * tags)
     batches: list[dict[str, Any]] = []
 
     def answer(route: Route) -> None:
@@ -175,6 +177,7 @@ def _beacon_site(page: Page, tags: int = 1) -> list[dict[str, Any]]:
             route.fulfill(body=script, content_type="text/javascript")
         else:
             route.fulfill(
+                status=status,
                 body=html,
                 content_type="text/html",
                 headers={
@@ -286,3 +289,100 @@ def test_consent_withdrawn_in_one_tab_ends_the_counting_in_the_others(
         ("view", "/agreed")
     ]
     assert after[0]["visitor_id"] != batches[0]["visitor_id"]
+
+
+ACTIONS_PAGE = """<!doctype html><html lang="en"><head><title>private title</title>
+<script defer src="/_lx/b.js"></script></head><body>
+<a href="https://apps.example/app/s3cret?id=s3cret" data-lx-action="App Store">s3cret text</a>
+<a href="/files/guide.pdf?token=s3cret">Guide</a>
+<a href="/plain">Plain</a>
+<button id="stuck">Stuck</button>
+<button id="fails" onclick="setTimeout(() => { throw new TypeError('s3cret') })">Fails</button>
+<form data-lx-action="Newsletter"><input name="email" aria-label="Email"><button>Join</button></form>
+<script>document.body.style.height = "4000px";
+document.addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault() });
+document.addEventListener('submit', e => e.preventDefault());</script></body></html>"""
+
+
+def test_the_beacon_reports_what_a_visitor_did_and_nothing_they_wrote(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    batches = _beacon_site(page, html=ACTIONS_PAGE, status=404)
+
+    def sent(kind: str) -> list[dict[str, Any]]:
+        return [e for b in batches for e in b["events"] if e["type"] == kind]
+
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/first")
+    page.get_by_role("link", name="s3cret text").click()
+    page.get_by_role("link", name="Guide").click()
+    page.get_by_role("link", name="Plain").click()
+    page.get_by_label("Email").fill("s3cret@example.com")
+    page.get_by_role("button", name="Join").click()
+    page.get_by_role("button", name="Stuck").click(click_count=5)
+    page.evaluate("window.lxAction('Signed up')")
+    page.evaluate(
+        """new Promise(seen => {
+            addEventListener('scroll', () => seen(), {once: true});
+            scrollTo(0, document.body.scrollHeight);
+        })"""
+    )
+    with page.expect_response(lambda r: '"leave"' in (r.request.post_data or "")):
+        page.evaluate("history.pushState({}, '', '/second')")
+
+    view_id = sent("view")[0]["view_id"]
+    assert [(e["label"], e["view_id"]) for e in sent("action")] == [
+        ("App Store", view_id),
+        ("Signed up", view_id),
+    ]
+    assert [(e["link_host"], e["label"]) for e in sent("link")] == [
+        ("apps.example", "App Store")
+    ]
+    assert [e["file"] for e in sent("download")] == ["/files/guide.pdf"]
+    assert [e["label"] for e in sent("form")] == ["Newsletter"]
+    assert [e["element"] for e in sent("rage_click")] == ["button"]
+    assert sent("leave")[0]["scroll_pct"] == 100
+    # The status is the browser's to report, and not every browser does.
+    assert sent("view")[0].get("status") in (404, None)
+    assert {b["beacon_version"] for b in batches} == {1}
+    assert "s3cret" not in json.dumps(batches)
+
+
+def test_a_script_error_is_reported_by_type_and_place(anon_page: Page) -> None:
+    page = anon_page
+    batches = _beacon_site(page, html=ACTIONS_PAGE)
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/first")
+    with page.expect_response(lambda r: '"error"' in (r.request.post_data or "")):
+        page.evaluate(
+            """window.dispatchEvent(new ErrorEvent('error', {error: new TypeError('s3cret'),
+            message: 's3cret', filename: location.origin + '/app.js?v=s3cret', lineno: 7}))"""
+        )
+    [event] = batches[-1]["events"]
+    assert (event["error_type"], event["file"], event["line"]) == (
+        "TypeError",
+        "/app.js",
+        7,
+    )
+    assert "s3cret" not in json.dumps(batches)
+
+
+def test_an_ignored_browser_is_not_counted_until_it_is_let_back_in(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    batches = _beacon_site(page)
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/first")
+    page.evaluate("window.lxIgnore()")
+    sent = len(batches)
+    page.goto(f"{SITE}/ignored")
+    page.evaluate("window.lxAction('Signed up')")
+    page.evaluate("window.lxForget()")
+    page.goto(f"{SITE}/still-ignored")
+    page.evaluate("localStorage.removeItem('lx_withdrawn')")
+    page.evaluate("window.lxIgnore(false)")
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/counted")
+    assert [e["path"] for b in batches[sent:] for e in b["events"]] == ["/counted"]

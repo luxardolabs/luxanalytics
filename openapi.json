@@ -824,7 +824,7 @@
         "type": "object"
       },
       "WebEvent": {
-        "description": "One page opened (`view`) or left (`leave`). A page hidden more than once sends a `leave` each\ntime, with the time visible since the last one; `view_id` ties them to their page view.",
+        "description": "What happened on one page; `view_id` ties it to the page view it happened in. A page hidden\nmore than once sends a `leave` each time, with the time visible since the last one.",
         "properties": {
           "cls": {
             "anyOf": [
@@ -837,6 +837,57 @@
             ],
             "default": null,
             "title": "Cls"
+          },
+          "element": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Element"
+          },
+          "error_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error Type"
+          },
+          "fcp_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fcp Ms"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "File"
           },
           "id": {
             "pattern": "^[A-Za-z0-9_-]{8,64}$",
@@ -855,6 +906,19 @@
             "default": null,
             "title": "Inp Ms"
           },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          },
           "lcp_ms": {
             "anyOf": [
               {
@@ -866,6 +930,32 @@
             ],
             "default": null,
             "title": "Lcp Ms"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "maximum": 10000000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Line"
+          },
+          "link_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Link Host"
           },
           "load_ms": {
             "anyOf": [
@@ -897,6 +987,30 @@
             "default": null,
             "title": "Referrer Host"
           },
+          "scroll_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scroll Pct"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
           "timestamp": {
             "description": "ISO8601 timestamp string",
             "maxLength": 40,
@@ -918,7 +1032,13 @@
           "type": {
             "enum": [
               "view",
-              "leave"
+              "leave",
+              "link",
+              "download",
+              "form",
+              "action",
+              "rage_click",
+              "error"
             ],
             "title": "Type",
             "type": "string"
@@ -1019,6 +1139,20 @@
       "WebEventBatch": {
         "description": "No user id: anyone can post here, and a user's profile gathers every app's events by it.",
         "properties": {
+          "beacon_version": {
+            "anyOf": [
+              {
+                "maximum": 10000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Beacon Version"
+          },
           "events": {
             "items": {
               "$ref": "#/components/schemas/WebEvent"
@@ -1962,7 +2096,7 @@
     },
     "/api/v2/web/{project_id}/events": {
       "post": {
-        "description": "Store a website visitor's page views. Called by the beacon through the site's own domain; the\n`Origin` host must be one of the site's. The answer has no body: the page does not read it.",
+        "description": "Store a website visitor's page views and what they did there. Called by the beacon through the site's own domain; the\n`Origin` host must be one of the site's. The answer has no body: the page does not read it.",
         "operationId": "api_v2_web_create_events_api_v2_web__project_id__events_post",
         "parameters": [
           {

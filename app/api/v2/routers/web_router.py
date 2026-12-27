@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.client_ip import client_ip_from_request
-from app.core.site_auth import verify_site
+from app.core.site_auth import origin_host, verify_site
 from app.db.database import get_db
 from app.schemas.web_event_schema import (
     WEB_BODY_MAX_BYTES,
@@ -30,9 +30,10 @@ async def create_web_events(
     request: Request,
     app_id: str = Depends(verify_site),
     user_agent: Annotated[str, Header()] = "",
+    origin: Annotated[str | None, Header()] = None,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> None:
-    """Store a website visitor's page views. Called by the beacon through the site's own domain; the
+    """Store a website visitor's page views and what they did there. Called by the beacon through the site's own domain; the
     `Origin` host must be one of the site's. The answer has no body: the page does not read it."""
     body = await request.body()
     if len(body) > WEB_BODY_MAX_BYTES:
@@ -45,6 +46,7 @@ async def create_web_events(
         await WebIngestCoreService(db).ingest(
             app_id,
             WebEventBatch.model_validate(payload),
+            origin_host(origin) or "",
             user_agent,
             client_ip_from_request(request),
         )

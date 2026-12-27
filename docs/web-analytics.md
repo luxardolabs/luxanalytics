@@ -68,6 +68,21 @@ A browser keeps storage per host. A site that answers on more than one (`example
 
 When the visitor agrees again, remove the mark before adding the tag: `localStorage.removeItem("lx_withdrawn")`.
 
+**4. Naming what matters (optional).** Links to other sites, downloads and forms sent are recorded by themselves. To tell one from another, name it on the element, or call the function from the site's own code:
+
+```html
+<a href="https://apps.apple.com/app/id123" data-lx-action="App Store">Get the app</a>
+<form data-lx-action="Newsletter">…</form>
+```
+
+```js
+window.lxAction?.("Signed up");
+```
+
+A name is stored as written, up to 100 characters: never put a person's details in one.
+
+**5. Leaving yourself out.** In each browser you use, open the site, then run `lxIgnore()` in the browser's console. Nothing that browser does on that host is counted. `lxIgnore(false)` counts it again from the next page.
+
 ## Location
 
 Country, region and city come from a local file in MaxMind format. Without one, visits are stored with no location.
@@ -82,15 +97,27 @@ The visitor's address is looked up in memory. LuxAnalytics neither stores nor lo
 
 `POST /api/v2/web/{project_id}/events` takes one visitor's batch of 1 to 20 events and answers 204 with no body. The schema is in [openapi.json](../openapi.json) (`WebEventBatch`).
 
-| Sent as | Stored as       | Holds                                                                                                  |
-| ------- | --------------- | ------------------------------------------------------------------------------------------------------ |
-| `view`  | `screen_viewed` | `screen` (the path), `view_id`; on the page a visit lands on, `referrer_host` and `utm_*`              |
-| `leave` | `page_left`     | `screen`, `view_id`, `visible_ms`, and for a page load `ttfb_ms`, `load_ms`, `lcp_ms`, `inp_ms`, `cls` |
+| Sent as      | Stored as          | Holds                                                                                                     |
+| ------------ | ------------------ | --------------------------------------------------------------------------------------------------------- |
+| `view`       | `screen_viewed`    | `status` (HTTP, where the browser reports it); on a page load, `referrer_host` and `utm_*`                |
+| `leave`      | `page_left`        | `visible_ms`, `scroll_pct`, and for a page load `ttfb_ms`, `load_ms`, `fcp_ms`, `lcp_ms`, `inp_ms`, `cls` |
+| `link`       | `link_clicked`     | `link_host`, `label`                                                                                      |
+| `download`   | `file_downloaded`  | `file` (the path), `label`                                                                                |
+| `form`       | `form_submitted`   | `label`                                                                                                   |
+| `action`     | `action_performed` | `label`                                                                                                   |
+| `rage_click` | `rage_clicked`     | `element` (such as `button`), `label`                                                                     |
+| `error`      | `script_failed`    | `error_type`, `file` (the script's path, or another site's host), `line`                                  |
+
+Every one also holds `screen` (the path), `view_id`, `host` (of the page) and `beacon_version` (rises when a definition changes).
 
 - **Visitor:** the random id, stored as `device_id`. A browser that refuses storage has a new one on every page: its batches say `visitor_kept: false`, and its events carry `visitor_not_kept`. **Visit:** `session_id`, shared by the site's tabs and ended by 30 idle minutes.
 - **A page hidden more than once sends a `leave` each time.** `visible_ms` counts since the last one, so add them up; the timings are the latest known, so take the largest. A stretch over an hour is left out. A page first seen after it was painted, as in a background tab, has no `lcp_ms`. `view_id` ties them together.
+- **`scroll_pct`** is the deepest part of the page that was in view, so a page that fits the window is 100. Leaves of one `view_id` repeat it: take the largest.
+- **A `form`** is one the browser let the visitor send. The site may still refuse it.
+- **A `rage_click`** is a fourth click on one element within a second. A page load reports at most five of them, and five errors.
+- **An `error`** before the script has loaded, or in a browser extension, is not reported.
 - **From the request:** browser, operating system and device type, read from the user agent, and the location. `platform` is `web`.
-- **Never recorded:** a user id, the address, query strings (but `utm_*`), fragments, page titles, the referrer beyond its host.
+- **Never recorded:** a user id, the address, query strings (but `utm_*`), fragments, page titles, the referrer beyond its host, a link's address or text, a form's fields, an error's message ([ADR-004](adrs/004-a-website-records-what-visitors-do.md)).
 
 | Status | Meaning                                                                       |
 | ------ | ----------------------------------------------------------------------------- |

@@ -3,7 +3,13 @@
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, StringConstraints
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 # A page posts one or two events at a time; this leaves room for a queue, not for a flood.
 MAX_WEB_EVENTS = 20
@@ -49,6 +55,17 @@ def _milliseconds(value: object) -> int | None:
     return None if measured is None else round(measured)
 
 
+def _percentage(value: object) -> int | None:
+    measured = _measured(value, 100)
+    return None if measured is None else round(measured)
+
+
+def _status(value: object) -> int | None:
+    """An HTTP status, or nothing: a browser that does not report one says 0."""
+    measured = _measured(value, 599)
+    return None if measured is None or measured < 100 else round(measured)
+
+
 def _shift(value: object) -> float | None:
     measured = _measured(value, LARGEST_SHIFT)
     return None if measured is None else round(measured, 4)
@@ -66,17 +83,26 @@ LayoutShift = Annotated[float | None, BeforeValidator(_shift)]
 Label = Annotated[
     str, BeforeValidator(_whole_characters), StringConstraints(max_length=200)
 ]
+Percentage = Annotated[int | None, BeforeValidator(_percentage)]
+HttpStatus = Annotated[int | None, BeforeValidator(_status)]
+FilePath = Annotated[
+    str, BeforeValidator(_path_only), StringConstraints(max_length=500)
+]
 
 
 class WebEvent(BaseModel):
-    """One page opened (`view`) or left (`leave`). A page hidden more than once sends a `leave` each
-    time, with the time visible since the last one; `view_id` ties them to their page view."""
+    """What happened on one page; `view_id` ties it to the page view it happened in. A page hidden
+    more than once sends a `leave` each time, with the time visible since the last one."""
 
     id: Identifier
-    type: Literal["view", "leave"]
+    type: Literal[
+        "view", "leave", "link", "download", "form", "action", "rage_click", "error"
+    ]
     view_id: Identifier
     timestamp: str = Field(max_length=40, description="ISO8601 timestamp string")
     path: PagePath
+    # Of the page load, where the browser reports it: a missing page is a 404.
+    status: HttpStatus = None
 
     referrer_host: HostName = None
     utm_source: Label | None = None
@@ -86,11 +112,31 @@ class WebEvent(BaseModel):
     utm_content: Label | None = None
 
     visible_ms: Milliseconds = None
+    scroll_pct: Percentage = None
     load_ms: Milliseconds = None
     ttfb_ms: Milliseconds = None
+    fcp_ms: Milliseconds = None
     lcp_ms: Milliseconds = None
     inp_ms: Milliseconds = None
     cls: LayoutShift = None
+
+    # The name the site gave an action, link, download or form.
+    label: Label | None = None
+    # A `link`: the host of the other site, never the address.
+    link_host: HostName = None
+    # A `download`: the file on this site. An `error`: the script it was in, or its host.
+    file: FilePath | None = None
+    # A `rage_click`: the kind of element, such as `button`.
+    element: Label | None = None
+    # An `error`: its type and place, never its message.
+    error_type: Label | None = None
+    line: int | None = Field(None, ge=0, le=10_000_000)
+
+    @model_validator(mode="after")
+    def _an_action_is_named(self) -> WebEvent:
+        if self.type == "action" and not self.label:
+            raise ValueError("an action needs a label")
+        return self
 
 
 class WebEventBatch(BaseModel):
@@ -100,6 +146,8 @@ class WebEventBatch(BaseModel):
     # Whether the browser kept the id. When it did not, every page it opens has another.
     visitor_kept: bool = False
     session_id: Identifier
+    # Which definitions the script measured by; it rises when one changes.
+    beacon_version: int | None = Field(None, ge=1, le=10_000)
     screen_resolution: str | None = Field(None, max_length=20)
     locale: str | None = Field(None, max_length=35)
     timezone: str | None = Field(None, max_length=64)

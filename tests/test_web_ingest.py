@@ -107,6 +107,7 @@ async def test_a_page_view_is_stored_as_a_screen_view(
     assert (event.device_type, event.os_version) == ("Mobile", "iOS 18.1")
     assert event.properties == {
         "platform": "web",
+        "host": "www.example.com",
         "screen": "/about",
         "view_id": VIEW,
         "browser": "Mobile Safari",
@@ -135,6 +136,98 @@ async def test_leaving_a_page_stores_its_timings(
         "lcp_ms": "612",
         "cls": "0.0123",
     }
+
+
+@pytest.mark.parametrize(
+    ("sent", "name", "stored"),
+    [
+        (
+            {"type": "link", "link_host": "Apps.Apple.com", "label": "App Store"},
+            "link_clicked",
+            {"link_host": "apps.apple.com", "label": "App Store"},
+        ),
+        (
+            {"type": "download", "file": "/files/guide.pdf?token=s3cret"},
+            "file_downloaded",
+            {"file": "/files/guide.pdf"},
+        ),
+        (
+            {"type": "form", "label": "Newsletter"},
+            "form_submitted",
+            {"label": "Newsletter"},
+        ),
+        (
+            {"type": "action", "label": "Signed up"},
+            "action_performed",
+            {"label": "Signed up"},
+        ),
+        (
+            {"type": "rage_click", "element": "button"},
+            "rage_clicked",
+            {"element": "button"},
+        ),
+        (
+            {"type": "error", "error_type": "TypeError", "file": "/app.js", "line": 12},
+            "script_failed",
+            {"error_type": "TypeError", "file": "/app.js", "line": "12"},
+        ),
+        ({"status": 404}, "screen_viewed", {"status": "404"}),
+        (
+            {"type": "leave", "scroll_pct": 87.4, "fcp_ms": 301.2},
+            "page_left",
+            {"scroll_pct": "87", "fcp_ms": "301"},
+        ),
+    ],
+)
+async def test_what_happened_on_a_page_is_stored(
+    client: AsyncClient,
+    db: AsyncSession,
+    site: App,
+    sent: dict[str, Any],
+    name: str,
+    stored: dict[str, str],
+) -> None:
+    response = await _post(client, _event(**sent), beacon_version=1)
+    assert response.status_code == 204
+    [event] = await _stored(db)
+    assert event.name == name
+    assert event.properties is not None
+    expected = {"host": "www.example.com", "beacon_version": "1", "view_id": VIEW}
+    assert (expected | stored).items() <= event.properties.items()
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        {"type": "link", "link_host": "https://bank.example/private?s3cret"},
+        {"type": "error", "message": "s3cret"},
+        {"type": "form", "email": "s3cret"},
+        {"status": 0},
+        {"type": "leave", "scroll_pct": 900},
+    ],
+)
+async def test_what_should_not_be_kept_is_left_out_and_the_event_stored(
+    client: AsyncClient, db: AsyncSession, site: App, sent: dict[str, Any]
+) -> None:
+    assert (await _post(client, _event(**sent))).status_code == 204
+    [event] = await _stored(db)
+    assert event.properties is not None
+    assert set(event.properties) == {
+        "platform",
+        "host",
+        "screen",
+        "view_id",
+        "browser",
+        "browser_version",
+        "os",
+    }
+
+
+async def test_an_action_without_a_name_is_refused(
+    client: AsyncClient, db: AsyncSession, site: App
+) -> None:
+    assert (await _post(client, _event(type="action"))).status_code == 422
+    assert await _stored(db) == []
 
 
 async def test_a_timing_that_is_no_timing_is_left_out_and_the_event_kept(
