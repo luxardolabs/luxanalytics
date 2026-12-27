@@ -1,6 +1,7 @@
 """What the web beacon (app/static/js/beacon.js) posts: one visitor's page views and departures."""
 
 import re
+from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -20,10 +21,37 @@ HOST = re.compile(
 )
 # A host a link leads to: a browser also opens one with an underscore, which no site is served from.
 _LINKED_HOST = re.compile(r"[a-z0-9_]([a-z0-9_.-]{0,251}[a-z0-9_])?")
-_TYPE_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,99}")
 # An hour: past it a timing is a suspended tab or a wrong clock, not a page.
 LONGEST_TIMING_MS = 3_600_000
 LARGEST_SHIFT = 1000
+
+
+class ScriptErrorType(StrEnum):
+    """What a script error can be: the errors JavaScript defines, and the browser's own that a page
+    meets in ordinary use (a request, storage, media or a permission that failed)."""
+
+    ERROR = "Error"
+    AGGREGATE = "AggregateError"
+    EVAL = "EvalError"
+    RANGE = "RangeError"
+    REFERENCE = "ReferenceError"
+    SYNTAX = "SyntaxError"
+    TYPE = "TypeError"
+    URI = "URIError"
+    ABORT = "AbortError"
+    DATA_CLONE = "DataCloneError"
+    HIERARCHY_REQUEST = "HierarchyRequestError"
+    INVALID_ACCESS = "InvalidAccessError"
+    INVALID_CHARACTER = "InvalidCharacterError"
+    INVALID_STATE = "InvalidStateError"
+    NETWORK = "NetworkError"
+    NOT_ALLOWED = "NotAllowedError"
+    NOT_FOUND = "NotFoundError"
+    NOT_READABLE = "NotReadableError"
+    NOT_SUPPORTED = "NotSupportedError"
+    QUOTA_EXCEEDED = "QuotaExceededError"
+    SECURITY = "SecurityError"
+    TIMEOUT = "TimeoutError"
 
 
 def _path_only(value: object) -> object:
@@ -44,11 +72,11 @@ def _linked_host_or_none(value: object) -> str | None:
     return None
 
 
-def _type_name_or_none(value: object) -> str | None:
-    """An error's type, or nothing: a page can throw anything, and what is thrown can hold a name."""
-    if isinstance(value, str) and _TYPE_NAME.fullmatch(value):
-        return value
-    return None
+def _script_error_type(value: object) -> object:
+    """A type the browser defines; any other is an `Error`. A page can throw anything and call it
+    anything, a person's name included."""
+    known = isinstance(value, str) and value in ScriptErrorType
+    return value if known else ScriptErrorType.ERROR
 
 
 def _whole_characters(value: object) -> object:
@@ -95,7 +123,7 @@ PagePath = Annotated[
 ]
 HostName = Annotated[str | None, BeforeValidator(_host_or_none)]
 LinkedHost = Annotated[str | None, BeforeValidator(_linked_host_or_none)]
-TypeName = Annotated[str | None, BeforeValidator(_type_name_or_none)]
+ErrorType = Annotated[ScriptErrorType | None, BeforeValidator(_script_error_type)]
 Milliseconds = Annotated[int | None, BeforeValidator(_milliseconds)]
 LayoutShift = Annotated[float | None, BeforeValidator(_shift)]
 Label = Annotated[
@@ -147,7 +175,7 @@ class WebEvent(BaseModel):
     # A `rage_click`: the kind of element, such as `button`.
     element: Label | None = None
     # An `error`: its type and place, never its message.
-    error_type: TypeName = None
+    error_type: ErrorType = None
     line: int | None = Field(None, ge=0, le=10_000_000)
 
     @model_validator(mode="after")

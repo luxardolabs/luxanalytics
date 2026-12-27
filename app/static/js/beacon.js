@@ -427,7 +427,7 @@
     }
 
     // Code can throw anything, a person's record or a file included, and give an error any name: only
-    // what reads as a type is sent.
+    // what reads as a type is sent, and the server keeps only the types browsers define.
     function typeOf(error) {
         var real = error instanceof Error || error instanceof DOMException;
         return real && /^[A-Za-z_$][\w$]{0,99}$/.test(error.name) ? error.name : 'Error';

@@ -29,7 +29,7 @@ The leading web analytics and digital experience monitoring tools (Plausible, Go
 
 **Still never sent, for everyone and with no setting:** a link's address or text, a form's fields, anything typed, an error's message, a search term, and all that [ADR-002](002-what-is-collected-and-what-never-is.md) names. The other tools collect some of these. An address, a message or a search can hold a name or a private link, and an operator could not then say what is kept.
 
-**An error is something the page did, not the visitor.** It neither begins a visit nor keeps one alive. Code can throw anything, a person's record included, so its type is kept only when it reads as one.
+**An error is something the page did, not the visitor.** It neither begins a visit nor keeps one alive. Code can throw anything, a person's record included, so its type is kept only when it is one that browsers define.
 
 **A site's own people can leave themselves out.** `lxIgnore()` marks one browser, and nothing it does is counted. The mark is separate from a visitor's withdrawal, so a new consent does not remove it.
 

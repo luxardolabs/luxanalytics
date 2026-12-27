@@ -723,6 +723,35 @@
         "title": "RedisHealth",
         "type": "object"
       },
+      "ScriptErrorType": {
+        "description": "What a script error can be: the errors JavaScript defines, and the browser's own that a page\nmeets in ordinary use (a request, storage, media or a permission that failed).",
+        "enum": [
+          "Error",
+          "AggregateError",
+          "EvalError",
+          "RangeError",
+          "ReferenceError",
+          "SyntaxError",
+          "TypeError",
+          "URIError",
+          "AbortError",
+          "DataCloneError",
+          "HierarchyRequestError",
+          "InvalidAccessError",
+          "InvalidCharacterError",
+          "InvalidStateError",
+          "NetworkError",
+          "NotAllowedError",
+          "NotFoundError",
+          "NotReadableError",
+          "NotSupportedError",
+          "QuotaExceededError",
+          "SecurityError",
+          "TimeoutError"
+        ],
+        "title": "ScriptErrorType",
+        "type": "string"
+      },
       "StatsOverviewResponse": {
         "description": "The last `hours` of events: total, distinct users, and the most frequent event names.",
         "properties": {
@@ -854,14 +883,13 @@
           "error_type": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/ScriptErrorType"
               },
               {
                 "type": "null"
               }
             ],
-            "default": null,
-            "title": "Error Type"
+            "default": null
           },
           "fcp_ms": {
             "anyOf": [

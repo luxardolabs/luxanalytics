@@ -78,12 +78,6 @@ path = "app/schemas/event_schema.py"
 field = "device_type"
 evidence = "EventInDB.device_type mirrors events.device_type: UIDevice.current.model, an open Apple set"
 
-[[allowlist.enum_dto_freetext]]
-added = "2026-12-26"
-path = "app/schemas/web_event_schema.py"
-field = "error_type"
-evidence = "WebEvent.error_type is the JavaScript Error.name a visitor's page threw: browsers, libraries and each site define their own classes, an open set; the schema holds it to an identifier's shape"
-
 # Who pushes (repo.agent_push_declared): the agent, when its work lands. Agents have pushed this repo
 # since onboarding (origin/main 9dc3f97 and every release before it).
 [agents]

@@ -87,15 +87,15 @@ async def test_a_link_to_any_host_a_browser_opens_keeps_its_host(
     ("sent", "kept"),
     [
         ("TypeError", "TypeError"),
-        ("Jane Doe", None),
-        ("jane@example.com", None),
-        ("report.pdf", None),
-        ("x" * 101, None),
-        (7, None),
+        ("QuotaExceededError", "QuotaExceededError"),
+        ("JaneDoe", "Error"),
+        ("jane@example.com", "Error"),
+        (7, "Error"),
+        (None, "Error"),
     ],
 )
-async def test_an_error_type_that_is_no_type_is_left_out(
-    client: AsyncClient, db: AsyncSession, site: App, sent: object, kept: str | None
+async def test_an_error_is_stored_as_a_type_browsers_define(
+    client: AsyncClient, db: AsyncSession, site: App, sent: object, kept: str
 ) -> None:
     assert await _post(client, "error", error_type=sent) == 204
     [event] = (await db.execute(select(Event))).scalars()
