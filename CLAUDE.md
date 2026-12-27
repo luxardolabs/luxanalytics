@@ -196,6 +196,7 @@ make smoke-browser    # Chromium over every page of the deployed dev stack, sign
 make css-watch        # Live stylesheet rebuilds (Node in a throwaway container; app.css gitignored)
 make stack-status     # Health check + container status
 make backup           # Backup local database
+make geoip            # Fetch the month's visitor location file into the dev stack, restart its app (docs/web-analytics.md)
 ```
 
 ### Fleet guards (luxarch · luxlint · luxaudit)
@@ -238,6 +239,7 @@ make prod-health      # FAIL unless every prod container is running and healthy,
 make prod-ps          # Container status on prod
 make prod-logs        # Follow production logs
 make prod-restart     # Restart app container only
+make prod-geoip       # Fetch the month's visitor location file onto the node, restart the app
 make prod-stop        # Stop all production containers
 make prod-shell       # Bash into prod app container
 make prod-shell-db    # psql into prod database
@@ -285,7 +287,7 @@ make prod-release
 - **Every unsafe-method request passes `SameOriginMiddleware`** (`app/core/same_origin.py`, emitted): a cross-site POST is a 403 (login CSRF, §5). Requests without browser headers (the iOS SDK) pass
 - **`ALLOWED_HOSTS` is required** (`app/core/trusted_host.py`, emitted): set per `.env.<env>`, no ports, never `*`; the in-container healthcheck (`scripts/healthcheck.py` on `/health/ready`) needs no entry
 - **Every request-supplied redirect target** goes through `safe_redirect_target` (`app/core/safe_redirect.py`, emitted), §6
-- **API ingest**: HMAC-SHA256 (primary) and DSN/Basic auth (Sentry-style); there is no API-key mode. A website's beacon has no credential: `verify_site` (`app/core/site_auth.py`) checks the project and the `Origin` host
+- **API ingest**: HMAC-SHA256 (primary) and DSN/Basic auth (Sentry-style); there is no API-key mode. A website's beacon has no credential: `verify_site` (`app/core/site_auth.py`) checks the project and the `Origin` host. A site's own server may add the website's key, and only then is its `X-Visitor-Address` believed, by the location and every limit (ADR-006, `app/core/site_sender.py`)
 - API auth is unaffected by dashboard auth
 
 ## Key Technical Notes

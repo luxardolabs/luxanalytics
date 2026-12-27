@@ -2,11 +2,99 @@
 
 LuxAnalytics counts the visits to your own websites: pages, visitors, where they came from, their browser, how they move through the site, and how long pages take to load and are looked at.
 
-A website is an app of type **Website** (Apps, New App). It names the hosts its pages are served from, and events from any other host are refused. Its panel shows the script tag and the events endpoint used below.
+A website is an app of type **Website** (Apps, New App). It names the hosts its pages are served from, and events from any other host are refused. Its panel shows the script tag, the DSN and the events endpoint used below.
 
-## Setting up a site
+The site serves the beacon from its own domain, so a `connect-src 'self'` content policy needs no change and no cross-origin request is made. Its own app can do that, or the proxy in front of it.
 
-The site serves the beacon from its own domain, so a `connect-src 'self'` content policy needs no change and no cross-origin request is made.
+## Setting up a site from its own app
+
+The site's app serves the script and passes the visits on, so nothing in front of it changes. It needs one setting, the website's **DSN** from its panel. It is a secret: it stays on the server, never in a page or a log.
+
+**1. Two routes.** `/_lx/b.js` answers with the script, and `/_lx/e` passes a visitor's post on. For a FastAPI app, with `httpx`:
+
+```python
+"""LuxAnalytics: this site's script and visits, through its own domain."""
+
+import asyncio
+import base64
+import os
+import time
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Request, Response
+
+DSN = urlsplit(os.environ.get("LUXANALYTICS_DSN", ""))
+SERVER = f"{DSN.scheme}://{DSN.netloc.rpartition('@')[2]}"
+KEY = base64.b64encode(f"{DSN.username or ''}:".encode())
+MAX_BODY = 64 * 1024
+SECONDS = 2
+
+router = APIRouter()
+client = httpx.AsyncClient()
+script = {"body": b"", "until": 0.0}
+
+
+def visitor_address(request: Request) -> str:
+    """Use the client address this app already trusts, never a header as it arrived."""
+    return request.client.host if request.client else ""
+
+
+@router.get("/_lx/b.js", include_in_schema=False)
+async def beacon() -> Response:
+    if DSN.username and script["until"] < time.monotonic():
+        try:
+            async with asyncio.timeout(SECONDS):
+                answer = await client.get(f"{SERVER}/static/js/beacon.js")
+            answer.raise_for_status()
+            script.update(body=answer.content, until=time.monotonic() + 3600)
+        except (httpx.HTTPError, TimeoutError):
+            # Keep the last one, and ask again in a minute.
+            script["until"] = time.monotonic() + 60
+    age = 3600 if script["body"] else 60
+    return Response(
+        script["body"],
+        media_type="text/javascript",
+        headers={"Cache-Control": f"public, max-age={age}"},
+    )
+
+
+@router.post("/_lx/e", include_in_schema=False)
+async def visits(request: Request) -> Response:
+    # Put this app's own rate limit on this route: 120 a minute for each visitor is plenty.
+    body = b""
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_BODY:
+            return Response(status_code=413)
+    if DSN.username:
+        # Only these: not the cookies, the browser's Authorization or the Referer.
+        headers = {
+            "Authorization": b"Basic " + KEY,
+            "Content-Type": b"application/json",
+            "Origin": request.headers.get("origin", "").encode("latin-1"),
+            "User-Agent": request.headers.get("user-agent", "").encode("latin-1"),
+            "X-Visitor-Address": visitor_address(request).encode("latin-1"),
+        }
+        try:
+            async with asyncio.timeout(SECONDS):
+                await client.post(f"{SERVER}{DSN.path}", content=body, headers=headers)
+        except (httpx.HTTPError, TimeoutError):
+            pass  # The visit goes uncounted, and the page does not notice.
+    return Response(status_code=204)
+```
+
+- **`visitor_address` is the one function to change.** Behind a proxy, `request.client` is the proxy: return the address the app's own trusted-proxy code finds. A post without a valid address is refused, and counted nowhere.
+- **The answer is 413** for a post over 64 KB, 429 over the site's own limit, and 204 for anything else, whatever LuxAnalytics said.
+- **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors.
+- **Leave both routes out** of anything that counts the site's visits on its server, and out of a cross-site request check that asks for a token: the beacon has none.
+- **Development is a website of its own,** with its own hosts and DSN, so its visits are never among the real ones.
+
+**2. Which pages.** Let the server decide, once per page: the DSN is set, the page may be counted, and the visitor agreed. Print the tag only then, and mark a page that may be counted, so that the code behind "accept" knows it too. Steps 2 to 5 below are the same for every site.
+
+To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a host missing from the website's list, or a refused DSN, which LuxAnalytics logs.
+
+## Setting up a site from its proxy
 
 **1. The proxy.** Two locations in the site's nginx server block. `PROJECT_ID` is the website's, and `analytics.example.com` the LuxAnalytics host (one of its `ALLOWED_HOSTS`).
 
@@ -95,15 +183,16 @@ A name is stored as written, up to 100 characters: never put a person's details 
 
 Country, region and city come from a local file in MaxMind format. Without one, visits are stored with no location.
 
-1. Download and unpack [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) (MMDB), updated monthly and free under CC BY 4.0, which asks for a credit link to DB-IP where the data is shown.
-1. Mount it read-only into the app container and set `GEOIP_DB_PATH` to its path there.
-1. Restart the app. The file is read into memory once per start, so allow the app its size in memory, and restart again after each update.
+1. Set `GEOIP_DB_PATH=/geoip/city.mmdb` in the env file and deploy.
+1. `make geoip` (`make prod-geoip` in production) downloads [DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite) into the `luxanalytics_geoip` volume and restarts the app. Run it again each month: DB-IP publishes a new file early in it. A download that fails leaves the file in place as it was.
+
+The file is free under CC BY 4.0, which asks for a credit link to DB-IP where the data is shown; the Web page has it. It is read into memory once per start, so allow the app its size in memory. Any other MaxMind-format city file works the same: put it in the volume.
 
 The visitor's address is looked up in memory. LuxAnalytics neither stores nor logs it (its rate limits count a keyed hash of it for a minute); the web server in front of it may keep an access log of its own.
 
 ## What is recorded
 
-`POST /api/v2/web/{project_id}/events` takes one visitor's batch of 1 to 20 events and answers 204 with no body. The schema is in [openapi.json](../openapi.json) (`WebEventBatch`).
+`POST /api/v2/web/{project_id}/events` takes one visitor's batch of 1 to 20 events and answers 204 with no body. A site's server also sends the website's key as the Basic user name, with an empty password, and the visitor's address in `X-Visitor-Address` ([ADR-006](adrs/006-a-sites-server-may-speak-for-its-visitors.md)). The schema is in [openapi.json](../openapi.json) (`WebEventBatch`).
 
 | Sent as      | Stored as          | Holds                                                                                                     |
 | ------------ | ------------------ | --------------------------------------------------------------------------------------------------------- |
@@ -134,7 +223,8 @@ Every one also holds `screen` (the path), `view_id`, `host` (of the page) and `b
 | 204    | Accepted. Also the answer to a crawler or a script, whose events are dropped.                                     |
 | 403    | The `Origin` is not one of the website's hosts.                                                                   |
 | 404    | No active website has this project id.                                                                            |
-| 400    | The body is not JSON.                                                                                             |
+| 400    | The body is not JSON, or the key came without one valid `X-Visitor-Address`.                                      |
+| 401    | An `Authorization` header was sent, and its key is not this website's.                                            |
 | 413    | The body is over 64 KB.                                                                                           |
 | 422    | A field is missing or malformed. Nothing of the batch is stored.                                                  |
 | 429    | Over an ingest limit ([event-format.md](event-format.md)).                                                        |

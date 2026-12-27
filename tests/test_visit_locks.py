@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.v2.routers.events_router import create_events_by_project_id
 from app.api.v2.routers.web_router import create_web_events
 from app.core.config import settings
+from app.core.site_auth import SitePost
 from app.crud import erasure_crud as erasure_module
 from app.crud.visit_crud import visit_crud
 from app.models.app_model import App
@@ -130,7 +131,11 @@ async def _refusal(route: Callable[[AsyncSession], Awaitable[object]]) -> object
 async def _refused_beacon() -> object:
     return await _refusal(
         lambda db: create_web_events(
-            _request(_view()), SITE, CHROME, "https://www.example.com", db
+            _request(_view()),
+            SitePost(SITE, "198.51.100.1"),
+            CHROME,
+            "https://www.example.com",
+            db,
         )
     )
 

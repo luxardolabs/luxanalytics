@@ -158,7 +158,7 @@ export TLS_CERTS_DIR
         migrate-create clean dev-stack-guard stack-status health ps backup restore work quick seed-sdk-app css-watch check-env \
         publish-sha release gh-release dev-deploy dev-pin test-build \
         buildx-setup version \
-        prod-sync prod-deploy prod-ps prod-health prod-restart prod-stop prod-logs prod-shell prod-shell-db \
+        prod-sync prod-deploy prod-ps prod-health prod-restart prod-geoip prod-stop prod-logs prod-shell prod-shell-db \
         prod-nginx prod-backup prod-restore prod-version prod-migrate-down prod-release release-public land-check
 
 # THE fleet gate — byte-identical composition across every app repo. Make stops at the FIRST
@@ -7088,6 +7088,16 @@ down:
 restart:
 	$(DEV_COMPOSE) restart
 
+# The visitors' places (docs/web-analytics.md, "Location"). The app mounts the volume read-only, so a
+# throwaway container of the image it runs writes the file; the app reads it when it starts. Not
+# `compose run`: that would take the running app's fixed address.
+GEOIP_FETCH := python -m app.scripts.fetch_geoip /geoip/city.mmdb
+
+geoip: dev-stack-guard ## Fetch the month's DB-IP city file into the dev stack and restart its app
+	@image=$$($(DEV_DOCKER) inspect luxanalytics_app --format '{{.Config.Image}}') \
+	  && $(DEV_DOCKER) run --rm --user 0 -v luxanalytics_geoip:/geoip "$$image" $(GEOIP_FETCH)
+	$(DEV_COMPOSE) restart luxanalytics_app
+
 logs:
 	$(DEV_COMPOSE) logs -f
 
@@ -7719,6 +7729,10 @@ prod-restart:
 	@echo "Restarting LuxAnalytics on production..."
 	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) restart luxanalytics_app'"
 	@echo "✅ Restarted"
+
+prod-geoip: ## Fetch the month's DB-IP city file onto the prod node and restart its app
+	@$(NODE_SSH) 'docker run --rm --user 0 -v luxanalytics_geoip:/geoip \$$(docker inspect luxanalytics_app --format \"{{.Config.Image}}\") $(GEOIP_FETCH)'"
+	@$(MAKE) prod-restart
 
 prod-stop:
 	@echo "Stopping LuxAnalytics on production..."

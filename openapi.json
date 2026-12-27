@@ -2317,7 +2317,7 @@
     },
     "/api/v2/web/{project_id}/events": {
       "post": {
-        "description": "Store a website visitor's page views and what they did there. Called by the beacon through the site's own domain; the\n`Origin` host must be one of the site's. The answer has no body: the page does not read it.",
+        "description": "Store a website visitor's page views and what they did there. Called by the beacon through the site's own domain; the\n`Origin` host must be one of the site's. The site's own server may send it with the website's DSN (its key as the Basic\nuser name) and the visitor's address in `X-Visitor-Address`, which is then believed. The answer has no body: the page does not read it.",
         "operationId": "api_v2_web_create_events_api_v2_web__project_id__events_post",
         "parameters": [
           {
@@ -2353,6 +2353,22 @@
                 }
               ],
               "title": "Origin"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
             }
           }
         ],

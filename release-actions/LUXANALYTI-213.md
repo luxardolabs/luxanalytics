@@ -1,0 +1,1 @@
+Website visitors' country and city need a file: set `GEOIP_DB_PATH=/geoip/city.mmdb` in the env file before the deploy, then run `make prod-geoip` after it, and again each month. Without it, visits are stored without a location. A website's own app can now send its visits with the website's DSN (`docs/web-analytics.md`, "Setting up a site from its own app"); the DSN is a secret.

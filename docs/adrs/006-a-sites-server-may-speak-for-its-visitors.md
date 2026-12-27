@@ -1,0 +1,36 @@
+# ADR-006: A site's own server may name its visitor's address, with the website's key
+
+- **Status:** Accepted
+- **Build status:** Built
+- **Date:** 2026-12-27
+- **Deciders:** Luxardo Labs
+- **Related:** [ADR-002](002-what-is-collected-and-what-never-is.md), [ADR-003](003-a-website-serves-its-own-beacon.md), [web-analytics.md](../web-analytics.md)
+
+## Context
+
+A website passes the beacon's posts on from its own domain (ADR-003). Where its app does that, every visitor's posts come from one address, the app's. Counted by that address, all of them share one place and one rate limit, and a busy site stops its own visits.
+
+The address a proxy forwards is believed only from the proxies in `TRUSTED_PROXIES`, each named by its fixed address. An app in a container has none, and a range would let anything inside it choose its own address.
+
+## Decision
+
+- **The website's key says who is speaking.** The site's server sends it as the Basic user name, and the visitor's address in `X-Visitor-Address`. Beside the right key that address is used for the location and for every limit the post meets.
+- **A wrong key is refused** (401), and so is a right one without exactly one valid address (400). Counting the post by the server's address would look as if it worked.
+- **The request limit runs before the database is asked,** so it believes a key only for 60 seconds after the endpoint accepted it, and only on the website endpoint. Any other post is counted by the address it came from. Each process remembers for itself.
+- **The key replaces no other check.** The `Origin` must still be one of the website's hosts, and the limits per visitor and per website still hold.
+- **Nothing more is kept.** The address is not stored or logged, as ADR-002 promises.
+- **Without a key nothing changes:** a site may use its proxy instead.
+
+What an operator configures: which of the two a site uses. The website's panel shows its DSN, which is its key and its endpoint in one line.
+
+## Consequences
+
+- A site is set up in its own app, with one secret setting, and no proxy in front of it changes.
+- A website's DSN is a secret, unlike its project id. Whoever holds it can name any address, and so go around the limits per address for that one website; the limit per website still bounds them.
+- After a restart, or a quiet minute, a site's first post is counted by its server's address.
+
+## Alternatives considered
+
+- **Trust the address ranges of the container network.** Rejected: any container in them could name any address.
+- **Trust `X-Forwarded-For` beside the key.** Rejected: proxies in between add to it, so the endpoint could not tell the visitor from a hop.
+- **Raise the request limit for a server that has a key.** Rejected: every visitor would still share one place, and one of them could use up the rest's.

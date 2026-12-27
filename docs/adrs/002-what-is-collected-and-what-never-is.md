@@ -22,7 +22,7 @@ Counting returning visitors needs an id that lasts. That holds for a phone and a
 - no advertising id;
 - a website's query strings (but `utm_*` tags), fragments, page titles and full referrers are never sent, and are cut on the server if they arrive;
 - a website visitor's id belongs to one site: it cannot follow a person from one site to another;
-- a website sends no user id: its endpoint has no credential, so anyone could write into a named user's profile.
+- a website sends no user id: a page can keep no credential, so anyone could write into a named user's profile.
 
 These have no setting because a promise that depends on a flag is not one an operator's visitors can rely on.
 
