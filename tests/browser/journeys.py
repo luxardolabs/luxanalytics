@@ -11,6 +11,7 @@ lands, a form posts, a script runs). --playbook browser-smoke.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import TYPE_CHECKING
 
@@ -326,7 +327,7 @@ def test_consent_withdrawn_in_one_tab_ends_the_counting_in_the_others(
 @pytest.fixture
 def unwatched_page(browser: Browser) -> Iterator[Page]:
     """For a page that fails on purpose: the runner fails its own pages for any error on them."""
-    context = browser.new_context()
+    context = browser.new_context(base_url=os.environ["SMOKE_URL"].strip())
     yield context.new_page()
     context.close()
 
