@@ -296,6 +296,7 @@ make prod-release
 - **Raw SQL queries** in `event_crud.py` use `CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id` pattern to handle NULL app_id filtering in PostgreSQL
 - **A website's `visits` and `page_views`** (ADR-005) are made from its events by one SQL derivation (`visit_crud.merge`), in the ingest's transaction; the Web and Journey pages read them, never `events`. Every column must come out the same whatever order the events arrive in (`tests/test_visit_rows.py`). A new column needs a migration, then `python -m app.scripts.rebuild_visits`. A test that writes events straight to the table calls `tests/website_rows.py`
 - **Journey page** requires app selection — cross-app Sankey flows are meaningless
+- **A query that joins a website's rows** goes through `web_crud`'s `_read`, or calls `never_row_by_row` (`app/crud/_planning.py`) first: with statistics that do not know the website, any join but a hash takes minutes
 - **A website's pages take one `WebSelection`** (website, start, end, filters) from their address (`WebQuery`): a new filter is a field there, a dimension of `web_crud`'s `FILTERS` and a tag in `app/web/web_page_address.py`. A filter picks whole visits
 - **Web page** requires a website, and lists them all under All Apps. A page route that renders the nav depends on `selected_app_kind` (or `cookie_app_kind`), or its nav shows every page; what the figures mean is in `docs/web-analytics.md`
 - **Device queries** filter on `Device.last_seen` for time range

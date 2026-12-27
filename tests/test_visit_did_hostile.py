@@ -1,4 +1,4 @@
-"""Round 2 against a website's filtered pages: `visits.did`, the breakdowns' CTE and the chart's buckets."""
+"""A website's filtered pages under hostile data: `visits.did`, the breakdowns and the chart's buckets."""
 
 import asyncio
 import fcntl

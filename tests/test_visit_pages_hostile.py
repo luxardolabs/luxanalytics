@@ -1,4 +1,4 @@
-"""Round 3 against a website's filtered pages."""
+"""A website's pages under hostile data: long paths, the period before, single visits, every website."""
 
 import html
 import json

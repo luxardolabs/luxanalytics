@@ -1251,6 +1251,200 @@
         ],
         "title": "WebEventBatch",
         "type": "object"
+      },
+      "WebQuery": {
+        "description": "Which visits a website's page is about, as its address says: the last `hours`, or the days\n`from` to `to` (UTC, both whole) when either is given, and a filter per dimension of web_crud.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "browser": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser"
+          },
+          "campaign": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "device_type": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Type"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry"
+          },
+          "exit": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "hours": {
+            "default": 24,
+            "maximum": 87600.0,
+            "minimum": 0.0,
+            "title": "Hours",
+            "type": "integer"
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
+          },
+          "os": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Os"
+          },
+          "referrer": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referrer"
+          },
+          "saw": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saw"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "title": "WebQuery",
+        "type": "object"
       }
     }
   },
@@ -3870,18 +4064,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "hours",
-            "required": false,
-            "schema": {
-              "default": 24,
-              "maximum": 87600,
-              "minimum": 0,
-              "title": "Hours",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
             "name": "app_id",
             "required": false,
             "schema": {
@@ -3895,6 +4077,14 @@
                 }
               ],
               "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
             }
           }
         ],
@@ -3942,18 +4132,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "hours",
-            "required": false,
-            "schema": {
-              "default": 24,
-              "maximum": 87600,
-              "minimum": 0,
-              "title": "Hours",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
             "name": "app_id",
             "required": false,
             "schema": {
@@ -3967,6 +4145,14 @@
                 }
               ],
               "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
             }
           }
         ],
@@ -4661,18 +4847,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "hours",
-            "required": false,
-            "schema": {
-              "default": 24,
-              "maximum": 87600,
-              "minimum": 0,
-              "title": "Hours",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
             "name": "app_id",
             "required": false,
             "schema": {
@@ -4686,6 +4860,14 @@
                 }
               ],
               "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
             }
           }
         ],
@@ -4733,14 +4915,81 @@
         "parameters": [
           {
             "in": "query",
-            "name": "hours",
+            "name": "app_id",
             "required": false,
             "schema": {
-              "default": 24,
-              "maximum": 87600,
-              "minimum": 0,
-              "title": "Hours",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Dashboard.Web.Content",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/web/visit/{session_id}": {
+      "get": {
+        "description": "One visit, as a slider panel.",
+        "operationId": "dashboard_web_visits_detail_panel_dashboard_web_visit__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[^\\x00]*$",
+              "title": "Session Id",
+              "type": "string"
             }
           },
           {
@@ -4793,7 +5042,168 @@
             "description": "Server error"
           }
         },
-        "summary": "Dashboard.Web.Content",
+        "summary": "Dashboard.Web Visits.Detail Panel",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/web/visits": {
+      "get": {
+        "description": "The visits behind a website's figures.",
+        "operationId": "dashboard_web_visits_page_dashboard_web_visits_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Dashboard.Web Visits.Page",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/web/visits/content": {
+      "get": {
+        "operationId": "dashboard_web_visits_content_dashboard_web_visits_content_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Dashboard.Web Visits.Content",
         "tags": [
           "dashboard"
         ]
