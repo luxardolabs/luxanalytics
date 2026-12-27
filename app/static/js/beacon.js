@@ -33,9 +33,11 @@
 
     // Leaves this browser out of the counting, or with false counts it again from the next page.
     window.lxIgnore = function(ignore) {
-        if (ignore === false) return localStorage.removeItem(IGNORE_KEY);
-        localStorage.setItem(IGNORE_KEY, '1');
-        document.dispatchEvent(new Event('lx:forget'));
+        if (ignore !== false) document.dispatchEvent(new Event('lx:forget'));
+        try {
+            if (ignore === false) localStorage.removeItem(IGNORE_KEY);
+            else localStorage.setItem(IGNORE_KEY, '1');
+        } catch { /* no storage: only this page is left out */ }
     };
 
     // What the site itself names: window.lxAction('Signed up'). Does nothing where nobody is counted.
@@ -57,6 +59,11 @@
     var view = null;
     // Used when the browser refuses storage: the ids then last as long as the page.
     var memory = {};
+    // Events waiting to go out in one post, all of one visitor's visit.
+    var queue = [];
+    var MOST_QUEUED = 10;
+    var QUEUE_MS = 2000;
+    var due = null;
     // The visitor id this page found or made, once it is known to be in storage.
     var stored = null;
 
@@ -76,6 +83,7 @@
     function stop() {
         stopped = true;
         memory = {};
+        queue = [];
         window.lxCounting = false;
     }
 
@@ -112,7 +120,27 @@
         return id;
     }
 
+    // What a visitor does goes out together, a moment later: one post for each click would use up
+    // the requests one address may make, and cost it page views. A page view or a departure takes
+    // what waits with it at once.
     function send(session, event) {
+        if (queue.length && queue[0].session !== session) flush();
+        queue.push({ session: session, visitor: visitorId(), event: event });
+        if (event.type === 'view' || event.type === 'leave' || queue.length >= MOST_QUEUED) flush();
+        else if (!due) due = setTimeout(flush, QUEUE_MS);
+    }
+
+    function flush() {
+        clearTimeout(due);
+        due = null;
+        var waiting = queue;
+        queue = [];
+        // Withdrawn since, or withdrawn and agreed again: what waited was the old visitor's.
+        if (!waiting.length || forgotten() || visitorId() !== waiting[0].visitor) return;
+        post(waiting[0].session, waiting.map(function(each) { return each.event; }));
+    }
+
+    function post(session, events) {
         var body = JSON.stringify({
             visitor_id: visitorId(),
             // False when the browser refuses storage: the next page is then a new visitor.
@@ -122,7 +150,7 @@
             screen_resolution: screen.width + 'x' + screen.height,
             locale: navigator.language,
             timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            events: [event]
+            events: events
         });
         var blob = new Blob([body], { type: 'application/json' });
         navigator.sendBeacon(ENDPOINT, blob);
@@ -201,11 +229,10 @@
 
     // ── Views ──
 
-    // The deepest part of the page that has been in view, in percent of its height.
-    function reached() {
-        var root = document.documentElement;
-        var height = Math.max(root.scrollHeight, 1);
-        return Math.min(100, Math.round((window.scrollY + window.innerHeight) / height * 100));
+    // The deepest point in view so far, and the page's height then: a page can grow as it is read.
+    function measure() {
+        view.deepest = Math.max(view.deepest, window.scrollY + window.innerHeight);
+        view.height = document.documentElement.scrollHeight;
     }
 
     function open(first) {
@@ -216,9 +243,10 @@
             session: sessionId(),
             visitor: visitorId(),
             first: first,
+            deepest: 0,
+            height: 0,
             visibleSince: document.visibilityState === 'visible' ? performance.now() : null
         };
-        view.scrolled = reached();
         var event = newEvent('view');
         if (first) {
             var load = performance.getEntriesByType('navigation')[0];
@@ -236,12 +264,14 @@
     }
 
     // The time visible since the last call; a page never shown since then has nothing to say.
-    function leave() {
+    // `moved`: the address has changed, so what is on the page may already be the next one's.
+    function leave(moved) {
         if (!view || view.visibleSince === null || forgotten()) return;
         var event = newEvent('leave');
         event.visible_ms = performance.now() - view.visibleSince;
         view.visibleSince = null;
-        event.scroll_pct = view.scrolled;
+        if (!moved || !view.height) measure();
+        event.scroll_pct = Math.min(100, Math.round(view.deepest / Math.max(view.height, 1) * 100));
         // Withdrawn and agreed again since: this view was the old visitor's, and stays unlinked.
         if (visitorId() !== view.visitor) return;
         if (view.first) Object.assign(event, pageTiming());
@@ -251,7 +281,7 @@
 
     function navigated() {
         if (stopped || !view || location.pathname.slice(0, LONGEST_PATH) === view.path) return;
-        leave();
+        leave(true);
         open(false);
     }
 
@@ -259,65 +289,110 @@
 
     // The file types Plausible and Google Analytics count as downloads.
     var FILES = /\.(pdf|xlsx?|docx?|txt|rtf|csv|exe|key|pps|pptx?|7z|pkg|dmg|rar|gz|zip|avi|mov|mp4|mpe?g|wmv|midi?|mp3|wav|wma)$/i;
-    // A page stuck in a loop reports its trouble a few times, not for ever.
+    // A page in trouble says so a few times, not for ever.
     var MOST_TROUBLES = 5;
-    var troubles = {};
+    var rages = 0;
+    var errors = [];
 
-    function did(type, fields) {
+    // `passive`: the page did it, not the visitor, so it neither keeps a visit alive nor begins one.
+    function did(type, fields, passive) {
         if (!view || forgotten()) return;
         if (visitorId() !== view.visitor) return;
         // Something done after 30 idle minutes is a new visit, which begins with a view.
-        if (sessionId() !== view.session) open(false);
+        if (!passive && sessionId() !== view.session) {
+            leave();
+            open(false);
+        }
         send(view.session, Object.assign(newEvent(type), fields));
-    }
-
-    function trouble(type, fields) {
-        troubles[type] = (troubles[type] || 0) + 1;
-        if (troubles[type] <= MOST_TROUBLES) did(type, fields);
     }
 
     function name(value) {
         return Array.from(String(value || '').trim()).slice(0, 100).join('') || undefined;
     }
 
-    function named(element) {
-        return element && name(element.getAttribute('data-lx-action'));
+    // The innermost element of the event that `is` true of, open shadow roots included.
+    function closest(event, is) {
+        return event.composedPath().find(function(node) { return node instanceof Element && is(node); });
     }
 
-    // More than three clicks on one element within a second.
+    function isNamed(element) { return element.hasAttribute('data-lx-action'); }
+
+    // A form's name is for when it is sent, not for what is clicked inside it.
+    function labelOf(element) {
+        return element && element.localName !== 'form' ? name(element.getAttribute('data-lx-action')) : undefined;
+    }
+
+    // Where a link leads. An SVG link holds its address in an object, relative to the page.
+    function addressOf(link) {
+        try { return new URL(typeof link.href === 'string' ? link.href : link.href.baseVal, document.baseURI); } catch { return null; }
+    }
+
+    // A click on a label's text is followed at once by the browser's own click on its control. The
+    // two are one: the text's is counted, as a click on the control.
+    var echoed = null;
+
+    // More than three clicks on one element within a second, made by a pointer.
     var clicks = [];
-    function rage(element) {
+    function rage(element, label) {
+        // Of a closed shadow root only the host is known, and it can hold many buttons.
+        if (element.localName.includes('-')) return;
         var now = performance.now();
         clicks = clicks.filter(function(click) { return click.element === element && now - click.at < 1000; });
         clicks.push({ element: element, at: now });
-        if (clicks.length === 4) trouble('rage_click', { element: element.localName, label: named(element.closest('[data-lx-action]')) });
+        if (clicks.length === 4 && ++rages <= MOST_TROUBLES) did('rage_click', { element: element.localName, label: label });
     }
 
     function clicked(event) {
-        var element = event.target;
+        var element = event.composedPath()[0];
         // Button 1 opens a link in a new tab; the others open nothing.
         if (!(element instanceof Element) || event.button > 1) return;
-        if (event.button === 0) rage(element);
-        var action = element.closest('[data-lx-action]');
-        var label = named(action);
-        // A form's own name is for when it is sent, not for every click inside it.
-        if (label && action.localName !== 'form') did('action', { label: label });
-        var link = element.closest('a[href]');
-        if (!link || !/^https?:$/.test(link.protocol || '')) return;
-        if (link.hostname !== location.hostname) did('link', { link_host: link.hostname, label: label });
-        else if (link.hasAttribute('download') || FILES.test(link.pathname)) did('download', { file: link.pathname.slice(0, 500), label: label });
+        var link = closest(event, function(node) { return node.localName === 'a' && node.href; });
+        if (event.button === 1 && !link) return;
+        if (element === echoed) return;
+        var text = closest(event, function(node) { return node.localName === 'label'; });
+        var control = text && text.control;
+        if (control && control !== element && !control.disabled) {
+            echoed = control;
+            setTimeout(function() { echoed = null; }, 0);
+        }
+        var label = labelOf(closest(event, isNamed));
+        if (event.button === 0 && event.isTrusted && event.detail > 0) rage(control || element, label);
+        if (label) did('action', { label: label });
+        var to = link && addressOf(link);
+        if (!to || !/^https?:$/.test(to.protocol)) return;
+        if (to.hostname !== location.hostname) did('link', { link_host: to.hostname, label: label });
+        else if (link.hasAttribute('download') || FILES.test(to.pathname)) did('download', { file: to.pathname.slice(0, 500), label: label });
+    }
+
+    function submitted(event) {
+        var form = event.target;
+        var method = (event.submitter && event.submitter.getAttribute('formmethod')) || form.getAttribute('method') || '';
+        // It closes a dialog, and sends nothing.
+        if (method.toLowerCase() === 'dialog') return;
+        did('form', { label: name(form.getAttribute('data-lx-action')) });
+    }
+
+    // Code can throw anything, a person's record or a file included, and give an error any name: only
+    // what reads as a type is sent.
+    function typeOf(error) {
+        var real = error instanceof Error || error instanceof DOMException;
+        return real && /^[A-Za-z_$][\w$]{0,99}$/.test(error.name) ? error.name : 'Error';
     }
 
     // The place of an error: the script's path on this site, or the host of another's.
     function failed(error, address, line) {
         var from;
-        try {
-            var url = new URL(address);
+        if (address) {
+            var url = new URL(address, location.href);
             // A browser extension's error is not the site's.
             if (!/^https?:$/.test(url.protocol)) return;
             from = url.hostname === location.hostname ? url.pathname.slice(0, 500) : url.hostname;
-        } catch { /* a rejected promise names no script */ }
-        trouble('error', { error_type: name(error && error.name) || 'Error', file: from, line: line || undefined });
+        }
+        var fields = { error_type: typeOf(error), file: from, line: line || undefined };
+        var key = JSON.stringify(fields);
+        if (errors.includes(key) || errors.length >= MOST_TROUBLES) return;
+        errors.push(key);
+        did('error', fields, true);
     }
 
     function watch() {
@@ -325,13 +400,23 @@
         function safely(each) {
             return function(event) { try { each(event); } catch { /* this one is lost */ } };
         }
+        // The site's own listeners come first: an error they dealt with is no trouble.
+        function unhandled(each) {
+            return safely(function(event) {
+                setTimeout(safely(function() { if (!event.defaultPrevented) each(event); }), 0);
+            });
+        }
         window.lxAction = safely(function(label) { if (name(label)) did('action', { label: name(label) }); });
         document.addEventListener('click', safely(clicked), true);
         document.addEventListener('auxclick', safely(clicked), true);
-        document.addEventListener('submit', safely(function(event) { did('form', { label: named(event.target) }); }), true);
-        window.addEventListener('scroll', safely(function() { if (view) view.scrolled = Math.max(view.scrolled, reached()); }), { passive: true });
-        window.addEventListener('error', safely(function(event) { failed(event.error, event.filename, event.lineno); }));
-        window.addEventListener('unhandledrejection', safely(function(event) { failed(event.reason); }));
+        document.addEventListener('submit', safely(submitted), true);
+        window.addEventListener('scroll', safely(function() { if (view) measure(); }), { passive: true });
+        window.addEventListener('error', unhandled(function(event) {
+            // The browser's notice that a layout took another frame, which nothing has to fix.
+            if (/^ResizeObserver loop/.test(event.message)) return;
+            failed(event.error, event.filename, event.lineno);
+        }));
+        window.addEventListener('unhandledrejection', unhandled(function(event) { failed(event.reason); }));
     }
 
     // Between the browser putting this page away whole and showing it again.
@@ -343,7 +428,10 @@
         watch();
 
         document.addEventListener('visibilitychange', function() {
-            if (document.visibilityState === 'hidden') return leave();
+            if (document.visibilityState === 'hidden') {
+                leave();
+                return flush();
+            }
             // Restored by the Back button: pageshow, which follows, counts the view.
             if (putAway || forgotten()) return;
             // Back after 30 idle minutes is a new visit, which begins with a view.
@@ -353,6 +441,7 @@
         window.addEventListener('pagehide', function(event) {
             putAway = event.persisted;
             leave();
+            flush();
         });
         // The Back button restored this page whole: no script ran again, so count the view here.
         window.addEventListener('pageshow', function(event) {

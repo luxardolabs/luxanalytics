@@ -18,6 +18,9 @@ WEB_BODY_MAX_BYTES = 64 * 1024
 HOST = re.compile(
     r"(?=.{1,253}\Z)[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
 )
+# A host a link leads to: a browser also opens one with an underscore, which no site is served from.
+_LINKED_HOST = re.compile(r"[a-z0-9_]([a-z0-9_.-]{0,251}[a-z0-9_])?")
+_TYPE_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]{0,99}")
 # An hour: past it a timing is a suspended tab or a wrong clock, not a page.
 LONGEST_TIMING_MS = 3_600_000
 LARGEST_SHIFT = 1000
@@ -32,6 +35,19 @@ def _host_or_none(value: object) -> str | None:
     """A host name, or nothing: a full referrer can hold a search or a private path."""
     if isinstance(value, str) and HOST.fullmatch(value.lower()):
         return value.lower()
+    return None
+
+
+def _linked_host_or_none(value: object) -> str | None:
+    if isinstance(value, str) and _LINKED_HOST.fullmatch(value.lower()):
+        return value.lower()
+    return None
+
+
+def _type_name_or_none(value: object) -> str | None:
+    """An error's type, or nothing: a page can throw anything, and what is thrown can hold a name."""
+    if isinstance(value, str) and _TYPE_NAME.fullmatch(value):
+        return value
     return None
 
 
@@ -78,6 +94,8 @@ PagePath = Annotated[
     StringConstraints(min_length=1, max_length=2000, pattern=r"^/"),
 ]
 HostName = Annotated[str | None, BeforeValidator(_host_or_none)]
+LinkedHost = Annotated[str | None, BeforeValidator(_linked_host_or_none)]
+TypeName = Annotated[str | None, BeforeValidator(_type_name_or_none)]
 Milliseconds = Annotated[int | None, BeforeValidator(_milliseconds)]
 LayoutShift = Annotated[float | None, BeforeValidator(_shift)]
 Label = Annotated[
@@ -123,13 +141,13 @@ class WebEvent(BaseModel):
     # The name the site gave an action, link, download or form.
     label: Label | None = None
     # A `link`: the host of the other site, never the address.
-    link_host: HostName = None
+    link_host: LinkedHost = None
     # A `download`: the file on this site. An `error`: the script it was in, or its host.
     file: FilePath | None = None
     # A `rage_click`: the kind of element, such as `button`.
     element: Label | None = None
     # An `error`: its type and place, never its message.
-    error_type: Label | None = None
+    error_type: TypeName = None
     line: int | None = Field(None, ge=0, le=10_000_000)
 
     @model_validator(mode="after")

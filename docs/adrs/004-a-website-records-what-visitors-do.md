@@ -16,18 +16,20 @@ The leading web analytics and digital experience monitoring tools (Plausible, Go
 
 **The beacon also records:**
 
-| What             | Kept                                                  | Definition follows                     |
-| ---------------- | ----------------------------------------------------- | -------------------------------------- |
-| Link to a site   | The other site's host                                 | Plausible, GA4: a link to another host |
-| Download         | The file's path on this site                          | Plausible and GA4's file types         |
-| Form sent        | The name the site gave it                             | GA4: a form submitted                  |
-| Action           | The name the site gave it                             | Plausible's custom event               |
-| Rage click       | The kind of element                                   | Datadog: over three clicks in a second |
-| Script error     | Its type, and the script and line it was in           | Datadog, without the message and stack |
-| Page view, extra | HTTP status, the site's host, how far it was scrolled | Plausible: 404 pages, scroll depth     |
-| First paint      | Milliseconds                                          | First Contentful Paint                 |
+| What             | Kept                                                  | Definition follows                                   |
+| ---------------- | ----------------------------------------------------- | ---------------------------------------------------- |
+| Link to a site   | The other site's host                                 | Plausible, GA4: a link to another host               |
+| Download         | The file's path on this site                          | Plausible and GA4's file types                       |
+| Form sent        | The name the site gave it                             | GA4: a form submitted                                |
+| Action           | The name the site gave it                             | Plausible's custom event                             |
+| Rage click       | The kind of element                                   | Datadog: over three clicks in a second, by a pointer |
+| Script error     | Its type, and the script and line it was in           | Datadog, without the message and stack               |
+| Page view, extra | HTTP status, the site's host, how far it was scrolled | Plausible: 404 pages, scroll depth                   |
+| First paint      | Milliseconds                                          | First Contentful Paint                               |
 
 **Still never sent, for everyone and with no setting:** a link's address or text, a form's fields, anything typed, an error's message, a search term, and all that [ADR-002](002-what-is-collected-and-what-never-is.md) names. The other tools collect some of these. An address, a message or a search can hold a name or a private link, and an operator could not then say what is kept.
+
+**An error is something the page did, not the visitor.** It neither begins a visit nor keeps one alive. Code can throw anything, a person's record included, so its type is kept only when it reads as one.
 
 **A site's own people can leave themselves out.** `lxIgnore()` marks one browser, and nothing it does is counted. The mark is separate from a visitor's withdrawal, so a new consent does not remove it.
 

@@ -14,10 +14,11 @@ import json
 import re
 from typing import TYPE_CHECKING
 
+import pytest
 from playwright.sync_api import expect
 
 if TYPE_CHECKING:
-    from typing import Any
+    from typing import Any, Literal
 
     from playwright.sync_api import Page, Route
 
@@ -297,11 +298,37 @@ ACTIONS_PAGE = """<!doctype html><html lang="en"><head><title>private title</tit
 <a href="/files/guide.pdf?token=s3cret">Guide</a>
 <a href="/plain">Plain</a>
 <button id="stuck">Stuck</button>
-<button id="fails" onclick="setTimeout(() => { throw new TypeError('s3cret') })">Fails</button>
 <form data-lx-action="Newsletter"><input name="email" aria-label="Email"><button>Join</button></form>
 <script>document.body.style.height = "4000px";
 document.addEventListener('click', e => { if (e.target.closest('a')) e.preventDefault() });
 document.addEventListener('submit', e => e.preventDefault());</script></body></html>"""
+
+
+def _events(batches: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    return [e for b in batches for e in b["events"] if e["type"] == kind]
+
+
+def _done(page: Page, path: str = "/done") -> None:
+    """Move on from the page: its `leave` takes along what waits to be sent."""
+    # What a page reports a moment later, such as an error nobody handled, is queued by then.
+    page.evaluate("new Promise(later => setTimeout(later, 50))")
+    with page.expect_response(lambda r: '"leave"' in (r.request.post_data or "")):
+        page.evaluate("path => history.pushState({}, '', path)", path)
+
+
+def _open(page: Page, body: str) -> list[dict[str, Any]]:
+    """Open a page of SITE with this body, whose links and forms lead nowhere."""
+    batches = _beacon_site(
+        page,
+        html=f"""<!doctype html><html lang="en"><head><title>private title</title>
+{BEACON_TAG}<script>
+document.addEventListener('click', e => {{ if (e.composedPath().some(n => n.localName === 'a')) e.preventDefault() }});
+document.addEventListener('submit', e => e.preventDefault());
+</script></head><body>{body}</body></html>""",
+    )
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/first")
+    return batches
 
 
 def test_the_beacon_reports_what_a_visitor_did_and_nothing_they_wrote(
@@ -309,10 +336,6 @@ def test_the_beacon_reports_what_a_visitor_did_and_nothing_they_wrote(
 ) -> None:
     page = anon_page
     batches = _beacon_site(page, html=ACTIONS_PAGE, status=404)
-
-    def sent(kind: str) -> list[dict[str, Any]]:
-        return [e for b in batches for e in b["events"] if e["type"] == kind]
-
     with page.expect_response(f"{SITE}/_lx/e"):
         page.goto(f"{SITE}/first")
     page.get_by_role("link", name="s3cret text").click()
@@ -328,44 +351,254 @@ def test_the_beacon_reports_what_a_visitor_did_and_nothing_they_wrote(
             scrollTo(0, document.body.scrollHeight);
         })"""
     )
-    with page.expect_response(lambda r: '"leave"' in (r.request.post_data or "")):
-        page.evaluate("history.pushState({}, '', '/second')")
+    _done(page)
 
-    view_id = sent("view")[0]["view_id"]
-    assert [(e["label"], e["view_id"]) for e in sent("action")] == [
-        ("App Store", view_id),
-        ("Signed up", view_id),
+    view = _events(batches, "view")[0]
+    assert [(e["label"], e["view_id"]) for e in _events(batches, "action")] == [
+        ("App Store", view["view_id"]),
+        ("Signed up", view["view_id"]),
     ]
-    assert [(e["link_host"], e["label"]) for e in sent("link")] == [
+    assert [(e["link_host"], e["label"]) for e in _events(batches, "link")] == [
         ("apps.example", "App Store")
     ]
-    assert [e["file"] for e in sent("download")] == ["/files/guide.pdf"]
-    assert [e["label"] for e in sent("form")] == ["Newsletter"]
-    assert [e["element"] for e in sent("rage_click")] == ["button"]
-    assert sent("leave")[0]["scroll_pct"] == 100
+    assert [e["file"] for e in _events(batches, "download")] == ["/files/guide.pdf"]
+    assert [e["label"] for e in _events(batches, "form")] == ["Newsletter"]
+    assert [e["element"] for e in _events(batches, "rage_click")] == ["button"]
+    assert _events(batches, "leave")[0]["scroll_pct"] == 100
     # The status is the browser's to report, and not every browser does.
-    assert sent("view")[0].get("status") in (404, None)
+    assert view.get("status") in (404, None)
     assert {b["beacon_version"] for b in batches} == {1}
     assert "s3cret" not in json.dumps(batches)
 
 
-def test_a_script_error_is_reported_by_type_and_place(anon_page: Page) -> None:
+def test_many_clicks_leave_in_few_posts(anon_page: Page) -> None:
     page = anon_page
-    batches = _beacon_site(page, html=ACTIONS_PAGE)
-    with page.expect_response(f"{SITE}/_lx/e"):
-        page.goto(f"{SITE}/first")
-    with page.expect_response(lambda r: '"error"' in (r.request.post_data or "")):
-        page.evaluate(
-            """window.dispatchEvent(new ErrorEvent('error', {error: new TypeError('s3cret'),
-            message: 's3cret', filename: location.origin + '/app.js?v=s3cret', lineno: 7}))"""
-        )
-    [event] = batches[-1]["events"]
-    assert (event["error_type"], event["file"], event["line"]) == (
-        "TypeError",
-        "/app.js",
-        7,
+    batches = _open(page, '<button data-lx-action="Next">Next</button>')
+    page.get_by_role("button").click(click_count=30)
+    _done(page)
+    assert len(_events(batches, "action")) == 30
+    assert len(batches) <= 7
+    assert max(len(b["events"]) for b in batches) <= 20
+
+
+@pytest.mark.parametrize(
+    ("thrown", "error_type"),
+    [
+        ("new TypeError('Jane Doe')", "TypeError"),
+        ("new File(['x'], 'Jane Doe.pdf')", "Error"),
+        ("{id: 7, name: 'Jane', email: 'jane@example.com'}", "Error"),
+        ("Object.assign(new Error('x'), {name: 'Jane Doe'})", "Error"),
+        ("'Jane Doe'", "Error"),
+    ],
+)
+def test_an_error_is_reported_by_type_whatever_was_thrown(
+    anon_page: Page, thrown: str, error_type: str
+) -> None:
+    page = anon_page
+    batches = _open(page, "")
+    page.evaluate(f"() => {{ Promise.reject({thrown}) }}")
+    _done(page)
+    assert [e["error_type"] for e in _events(batches, "error")] == [error_type]
+    assert "Jane" not in json.dumps(batches)
+
+
+def test_a_script_error_says_where_and_is_reported_once(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(page, "")
+    page.evaluate(
+        """() => {
+            const at = (file, line, message, error) => dispatchEvent(new ErrorEvent('error',
+                {error, message, filename: location.origin + file, lineno: line}));
+            for (let i = 0; i < 9; i++) at('/first', 0, 'ResizeObserver loop completed', null);
+            for (let i = 0; i < 9; i++) at('/app.js?v=s3cret', 7, 's3cret', new TypeError('s3cret'));
+            at('/b.js', 1, '', new RangeError('s3cret'));
+        }"""
     )
+    _done(page)
+    assert [
+        (e["error_type"], e["file"], e["line"]) for e in _events(batches, "error")
+    ] == [("TypeError", "/app.js", 7), ("RangeError", "/b.js", 1)]
     assert "s3cret" not in json.dumps(batches)
+
+
+def test_an_error_the_site_dealt_with_is_no_trouble(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(
+        page,
+        "<script>addEventListener('unhandledrejection', e => e.preventDefault())</script>",
+    )
+    page.evaluate("() => { Promise.reject(new TypeError('x')) }")
+    _done(page)
+    assert _events(batches, "error") == []
+
+
+# As if the last thing done on the site was 31 minutes ago.
+IDLE = """() => { const [id] = localStorage.lx_session.split('.');
+localStorage.lx_session = id + '.' + (Date.now() - 31 * 60000) }"""
+
+
+def test_an_error_in_an_idle_tab_makes_no_visit(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(page, "")
+    page.evaluate(IDLE)
+    with page.expect_response(lambda r: '"error"' in (r.request.post_data or "")):
+        page.evaluate("() => { Promise.reject(new TypeError('x')) }")
+    assert len(_events(batches, "view")) == 1
+    assert len({b["session_id"] for b in batches}) == 1
+
+
+def test_something_done_after_an_idle_half_hour_begins_a_visit_and_keeps_the_last(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    batches = _open(page, '<button data-lx-action="Play">Play</button>')
+    page.evaluate(IDLE)
+    page.get_by_role("button").click()
+    _done(page)
+    before, after = dict.fromkeys(b["session_id"] for b in batches)
+    seen = [(b["session_id"], e["type"]) for b in batches for e in b["events"]]
+    assert sorted(seen[:4]) == sorted(
+        [(before, "view"), (before, "leave"), (after, "view"), (after, "action")]
+    )
+
+
+TALL = """<div id="tall"></div><script>
+const grow = () => { document.getElementById('tall').style.height = '8000px' };</script>"""
+
+
+@pytest.mark.parametrize("grows", ["grow()", "setTimeout(grow, 20)"])
+def test_a_page_never_scrolled_was_seen_to_its_first_screen(
+    anon_page: Page, grows: str
+) -> None:
+    page = anon_page
+    batches = _open(page, f"{TALL}<script>{grows}</script>")
+    _done(page)
+    assert _events(batches, "leave")[0]["scroll_pct"] < 20
+
+
+def test_the_next_page_does_not_begin_at_the_last_ones_depth(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(page, f"{TALL}<script>grow()</script>")
+    to = "y => new Promise(seen => { addEventListener('scroll', () => seen(), {once: true}); scrollTo(0, y) })"
+    page.evaluate(to, 99999)
+    _done(page, "/second")
+    page.evaluate(to, 0)
+    _done(page)
+    depth = {e["path"]: e["scroll_pct"] for e in _events(batches, "leave")}
+    assert depth["/first"] == 100
+    assert depth["/second"] < 20
+
+
+def _shadow(html: str) -> str:
+    return f"""<my-card></my-card><script>document.querySelector('my-card')
+        .attachShadow({{mode: 'open'}}).innerHTML = `{html}`</script>"""
+
+
+OUT = '<a href="https://out.example/"><b id="x">out</b></a>'
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        OUT,
+        _shadow(OUT),
+        '<svg width="50" height="50"><a href="https://out.example/"><rect id="x" width="50" height="50"/></a></svg>',
+        f'<form data-lx-action="Newsletter">{OUT}</form>',
+    ],
+    ids=["html", "shadow", "svg", "in a named form"],
+)
+def test_a_link_out_is_counted_however_it_is_written(
+    anon_page: Page, html: str
+) -> None:
+    page = anon_page
+    batches = _open(page, html)
+    page.locator("#x").click()
+    _done(page)
+    assert [(e["link_host"], e.get("label")) for e in _events(batches, "link")] == [
+        ("out.example", None)
+    ]
+
+
+SWITCH = '<label data-lx-action="Dark"><input type="checkbox"><span id="x">Dark</span></label>'
+
+
+@pytest.mark.parametrize(
+    ("html", "button", "times"),
+    [
+        ('<button id="x" data-lx-action="Dark">Dark</button>', "left", 1),
+        ('<button id="x" data-lx-action="Dark">Dark</button>', "middle", 0),
+        (SWITCH, "left", 1),
+        (SWITCH.replace('type="checkbox"', 'type="checkbox" disabled'), "left", 1),
+        (f'<div data-lx-action="Dark">{OUT}</div>', "middle", 1),
+    ],
+    ids=["button", "middle on a button", "label", "disabled", "middle on a link"],
+)
+def test_one_click_is_one_action(
+    anon_page: Page, html: str, button: Literal["left", "middle"], times: int
+) -> None:
+    page = anon_page
+    batches = _open(page, html)
+    # Forced: Playwright waits for a disabled control's label to be enabled.
+    page.locator("#x").click(button=button, force=True)
+    _done(page)
+    assert len(_events(batches, "action")) == times
+
+
+@pytest.mark.parametrize("html", ['<button id="x">Dark</button>', SWITCH])
+@pytest.mark.parametrize(("clicks", "times"), [(3, 0), (5, 1)])
+def test_a_rage_click_is_a_fourth_fast_click(
+    anon_page: Page, html: str, clicks: int, times: int
+) -> None:
+    page = anon_page
+    batches = _open(page, html)
+    page.locator("#x").click(click_count=clicks)
+    _done(page)
+    assert len(_events(batches, "rage_click")) == times
+
+
+def test_no_rage_in_scripted_clicks_a_held_key_or_different_buttons(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    batches = _open(page, _shadow("".join(f"<button>{n}</button>" for n in range(4))))
+    page.get_by_role("button", name="0").evaluate(
+        "button => { for (let i = 0; i < 9; i++) button.click() }"
+    )
+    for n in range(4):
+        page.get_by_role("button", name=str(n)).click()
+    page.get_by_role("button", name="0").focus()
+    for _ in range(9):
+        page.keyboard.down("Enter")
+    page.keyboard.up("Enter")
+    _done(page)
+    assert _events(batches, "rage_click") == []
+
+
+def test_closing_a_dialog_is_no_form_sent(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(
+        page,
+        "<dialog open><form method='dialog'><button>Close</button></form></dialog>",
+    )
+    page.get_by_role("button").click()
+    _done(page)
+    assert _events(batches, "form") == []
+
+
+def test_leaving_a_browser_out_never_fails_the_site(anon_page: Page) -> None:
+    page = anon_page
+    page.context.add_init_script(
+        "Object.defineProperty(window, 'localStorage', {get: () => { throw new Error('refused'); }})"
+    )
+    batches = _open(page, '<button data-lx-action="Play">Play</button>')
+    sent = len(batches)
+    page.evaluate("window.lxIgnore()")
+    page.get_by_role("button").click()
+    page.evaluate("window.lxIgnore(false)")
+    page.evaluate("dispatchEvent(new Event('pagehide'))")
+    # What the page had posted would be answered before this.
+    page.evaluate("fetch('/after')")
+    assert batches[sent:] == []
 
 
 def test_an_ignored_browser_is_not_counted_until_it_is_let_back_in(

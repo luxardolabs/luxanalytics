@@ -854,7 +854,6 @@
           "error_type": {
             "anyOf": [
               {
-                "maxLength": 200,
                 "type": "string"
               },
               {
