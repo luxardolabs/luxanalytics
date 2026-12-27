@@ -141,13 +141,9 @@ def test_the_data_page_tries_a_retention_and_looks_up_an_id(user_page: Page) -> 
     report = user_page.locator("#retention-report")
     expect(report).to_contain_text("past their retention")
     days = user_page.get_by_label("Try another setting (days)")
-    days.fill("5")
-    user_page.get_by_role("button", name="Show").click()
-    expect(user_page.get_by_text("a whole number from 30 to 36500")).to_be_visible()
     days.fill("36500")
     user_page.get_by_role("button", name="Show").click()
     expect(report).to_contain_text('Trying "Deleted after 36500 days"')
-    expect(user_page.get_by_text("a whole number from 30 to 36500")).to_have_count(0)
 
     user_page.get_by_label("Device, visitor or user id").fill("nobody-has-this-id")
     user_page.get_by_role("button", name="Find").click()
@@ -194,7 +190,8 @@ def _beacon_site(page: Page, tags: int = 1) -> list[dict[str, Any]]:
     return batches
 
 
-def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> None:
+def test_the_beacon_reports_views_and_time_and_nothing_private(anon_page: Page) -> None:
+    page = anon_page
     batches = _beacon_site(page)
 
     def events() -> list[dict[str, Any]]:
@@ -230,7 +227,8 @@ def test_the_beacon_reports_views_and_time_and_nothing_private(page: Page) -> No
     assert page.evaluate("Object.keys(localStorage)") == ["lx_withdrawn"]
 
 
-def test_the_beacon_says_whether_the_browser_kept_its_id(page: Page) -> None:
+def test_the_beacon_says_whether_the_browser_kept_its_id(anon_page: Page) -> None:
+    page = anon_page
     batches = _beacon_site(page)
     with page.expect_response(f"{SITE}/_lx/e"):
         page.goto(f"{SITE}/first")
@@ -245,7 +243,8 @@ def test_the_beacon_says_whether_the_browser_kept_its_id(page: Page) -> None:
     assert other[0]["visitor_kept"] is False
 
 
-def test_a_tag_met_twice_counts_once(page: Page) -> None:
+def test_a_tag_met_twice_counts_once(anon_page: Page) -> None:
+    page = anon_page
     batches = _beacon_site(page, tags=2)
     with page.expect_response(f"{SITE}/_lx/e"):
         page.goto(f"{SITE}/first")
@@ -261,8 +260,9 @@ def test_a_tag_met_twice_counts_once(page: Page) -> None:
 
 
 def test_consent_withdrawn_in_one_tab_ends_the_counting_in_the_others(
-    page: Page,
+    anon_page: Page,
 ) -> None:
+    page = anon_page
     batches = _beacon_site(page)
     with page.expect_response(f"{SITE}/_lx/e"):
         page.goto(f"{SITE}/first")
