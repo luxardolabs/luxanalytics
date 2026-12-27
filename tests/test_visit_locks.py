@@ -1,15 +1,12 @@
 """A website's lock: waiting posts, work done at once, and rows beside a rebuild (docs/adrs/005)."""
 
 import asyncio
-import fcntl
 import json
 import logging
 import random
-import tempfile
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -44,6 +41,7 @@ from tests.test_visit_rows import (
     _rows,
     _sent,
 )
+from tests.website_rows import many_connections
 
 pytestmark = pytest.mark.db
 OLD = NOW - timedelta(days=40)
@@ -56,13 +54,8 @@ CHROME = (
 
 @pytest_asyncio.fixture
 async def alone(real_commits: None) -> AsyncIterator[None]:
-    """One such test at a time: the workers share a server of 100 connections, and one pool takes 60."""
-    with (Path(tempfile.gettempdir()) / "visit-locks").open("w") as held:
-        await asyncio.to_thread(fcntl.flock, held, fcntl.LOCK_EX)
+    async with many_connections():
         yield
-        from app.db.database import async_engine
-
-        await async_engine.dispose()
 
 
 def _apps() -> list[App]:

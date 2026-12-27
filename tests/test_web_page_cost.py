@@ -19,7 +19,7 @@ from app.crud.web_crud import web_crud
 from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
-from tests.website_rows import derive, heavy_turn, last_hours
+from tests.website_rows import derive, heavy_turn, last_hours, store
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -294,21 +294,9 @@ async def test_campaign_of_nothing_drawn(
 
 
 @pytest.mark.parametrize("pad", [1, 500])
-async def test_page_shown_with_no_name(
-    dashboard_client: AsyncClient, db: AsyncSession, site: App, pad: int
-) -> None:
+async def test_page_shown_with_no_name(db: AsyncSession, site: App, pad: int) -> None:
     """Padded past the cut, a path that has a name is listed as nothing."""
-    r = await dashboard_client.post(
-        "/api/v2/events/7000000000000001",
-        json={
-            "name": "screen_viewed",
-            "timestamp": datetime.now(UTC).isoformat(),
-            "session_id": "s1",
-            "metadata": {"device_id": "d1", "screen": " " * pad + "/a"},
-        },
-        auth=("website_public_id_123456789", ""),
-    )
-    assert r.status_code < 300, r.text
+    await store(db, "s1", device_id="d1", screen=" " * pad + "/a")
     assert all(
         not blank(page["path"])
         for page in await WebAnalyticsCoreService(db).pages(last_hours(SITE, 24))

@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.models.event_model import Event
+from tests.website_rows import many_connections
 
 pytestmark = pytest.mark.db
 
@@ -178,13 +179,14 @@ async def test_the_same_batches_at_once_are_stored_once(real_commits: None) -> N
             await session.commit()
             return stored
 
-    stored = await asyncio.gather(
-        *(deliver(body, turn) for turn in range(10) for body in bodies)
-    )
-    async with AsyncSessionLocal() as session:
-        events = await session.scalar(select(func.count()).select_from(Event))
-        devices = await session.scalar(select(func.count()).select_from(Device))
-    assert (sum(stored), events, devices) == (20, 20, 1)
+    async with many_connections():
+        stored = await asyncio.gather(
+            *(deliver(body, turn) for turn in range(10) for body in bodies)
+        )
+        async with AsyncSessionLocal() as session:
+            events = await session.scalar(select(func.count()).select_from(Event))
+            devices = await session.scalar(select(func.count()).select_from(Device))
+        assert (sum(stored), events, devices) == (20, 20, 1)
 
 
 # ── migration 014 on a database in use ──

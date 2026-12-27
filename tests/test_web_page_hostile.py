@@ -19,7 +19,7 @@ from app.models.enum_model import AppKind
 from app.services.core.analytics_core_service import AnalyticsCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from app.services.views.dashboard_view_service import sankey_chart_config
-from tests.website_rows import counts, derive, last_hours
+from tests.website_rows import counts, derive, last_hours, store
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -135,24 +135,14 @@ async def _post(
     assert r.status_code == 204, r.text
 
 
-async def _dsn(
-    client: AsyncClient,
+async def _odd(
+    db: AsyncSession,
     session: str,
     device: str,
     name: str = "screen_viewed",
     **metadata: str,
 ) -> None:
-    r = await client.post(
-        "/api/v2/events/7000000000000001",
-        json={
-            "name": name,
-            "timestamp": datetime.now(UTC).isoformat(),
-            "session_id": session,
-            "metadata": {"device_id": device, **metadata},
-        },
-        auth=("website_public_id_123456789", ""),
-    )
-    assert r.status_code < 300, r.text
+    await store(db, session, name, device_id=device, **metadata)
 
 
 # ── figures ──
@@ -179,8 +169,8 @@ async def test_blank_campaign(
 async def test_empty_referrer(
     dashboard_client: AsyncClient, db: AsyncSession, site: App
 ) -> None:
-    await _dsn(
-        dashboard_client,
+    await _odd(
+        db,
         "s1",
         "d1",
         screen="/",
@@ -195,8 +185,8 @@ async def test_empty_referrer(
 async def test_timeline_adds_up(
     dashboard_client: AsyncClient, db: AsyncSession, site: App
 ) -> None:
-    await _dsn(dashboard_client, "s1", "d1", screen="/")
-    await _dsn(dashboard_client, "s1", "d1", note="no screen")
+    await _odd(db, "s1", "d1", screen="/")
+    await _odd(db, "s1", "d1", note="no screen")
     points = await WebAnalyticsCoreService(db).timeline(last_hours(SITE, 24))
     s = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
     assert sum(p.views for p in points) == s.views
@@ -206,9 +196,9 @@ async def test_journey_views_column(
     dashboard_client: AsyncClient, db: AsyncSession, site: App
 ) -> None:
     for n in range(5):
-        await _dsn(dashboard_client, f"s{n}", f"d{n}", screen="/", view_id=f"v{n}")
-    await _dsn(
-        dashboard_client,
+        await _odd(db, f"s{n}", f"d{n}", screen="/", view_id=f"v{n}")
+    await _odd(
+        db,
         "s1",
         "d1",
         name="page_left",
@@ -260,17 +250,15 @@ async def test_control_hostile_values(
         "999999999999.999999",
     )
     for n in range(3):
-        await _dsn(
-            dashboard_client,
+        await _odd(
+            db,
             "s",
             "d",
             screen=f"{NASTY}{n}",
             **dict.fromkeys(keys, NASTY),
         )
-        await _dsn(
-            dashboard_client, "s", "d", name="page_left", screen=f"{NASTY}{n}", **huge
-        )
-        await _dsn(dashboard_client, "", "", screen="", **dict.fromkeys(huge, "1e999"))
+        await _odd(db, "s", "d", name="page_left", screen=f"{NASTY}{n}", **huge)
+        await _odd(db, "", "", screen="", **dict.fromkeys(huge, "1e999"))
     # legacy rows: properties that are no object, nulls everywhere
     for value in (
         "null",

@@ -11,7 +11,6 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from httpx import AsyncClient
 from sqlalchemy import func, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -352,14 +351,11 @@ WIDE = "\U00010348" * 255
     ],
 )
 async def test_no_event_fails_its_post(
-    dashboard_client: AsyncClient,
     db: AsyncSession,
     top: dict[str, Any],
     said: dict[str, str],
 ) -> None:
-    app = _app()
-    app.public_id, app.project_id = "website_public_id_123456789", "7000000000000001"
-    db.add(app)
+    db.add(_app())
     await db.flush()
     events = []
     for name in ("screen_viewed", "page_left", "page_left", "link_clicked"):
@@ -367,12 +363,7 @@ async def test_no_event_fails_its_post(
         event["metadata"].update(said)
         event.pop("user_id")
         events.append(event)
-    answer = await dashboard_client.post(
-        "/api/v2/events/7000000000000001",
-        json={"events": events},
-        auth=("website_public_id_123456789", ""),
-    )
-    assert answer.status_code < 300, answer.text
+    await _ingest(db, *events)
     before = [await _rows(db, table) for table in (PageView, Visit)]
     await visit_crud.rebuild(db, SITE)
     assert [await _rows(db, table) for table in (PageView, Visit)] == before

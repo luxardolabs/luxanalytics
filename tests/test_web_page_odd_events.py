@@ -18,7 +18,7 @@ from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.services.core.analytics_core_service import AnalyticsCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
-from tests.website_rows import counts, derive, last_hours
+from tests.website_rows import counts, derive, last_hours, store
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -155,22 +155,6 @@ async def _post(client: AsyncClient, visit: str, **fields: Any) -> None:
     assert r.status_code == 204, r.text
 
 
-async def _dsn(
-    client: AsyncClient, session: str, name: str = "screen_viewed", **metadata: str
-) -> None:
-    r = await client.post(
-        "/api/v2/events/7000000000000001",
-        json={
-            "name": name,
-            "timestamp": datetime.now(UTC).isoformat(),
-            "session_id": session,
-            "metadata": metadata,
-        },
-        auth=("website_public_id_123456789", ""),
-    )
-    assert r.status_code < 300, r.text
-
-
 BLANKS = [" ", "\t", "\n", "\u00a0", "\u3000", "\u200b", "\u3164"]
 BLANK_IDS = ["space", "tab", "newline", "nbsp", "ideographic", "zwsp", "hangul"]
 
@@ -189,7 +173,7 @@ async def test_campaign_of_nothing_visible(
 async def test_referrer_of_nothing_visible(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, value: str
 ) -> None:
-    await _dsn(dashboard_client, "s1", device_id="d1", screen="/", referrer_host=value)
+    await store(db, "s1", device_id="d1", screen="/", referrer_host=value)
     found = (await WebAnalyticsCoreService(db).visits_by(last_hours(SITE, 24)))[
         "referrer"
     ]
@@ -200,7 +184,7 @@ async def test_referrer_of_nothing_visible(
 async def test_page_with_no_visible_name(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, value: str
 ) -> None:
-    await _dsn(dashboard_client, "s1", device_id="d1", screen=value)
+    await store(db, "s1", device_id="d1", screen=value)
     web = WebAnalyticsCoreService(db)
     assert await web.pages(last_hours(SITE, 24)) == []
     assert (await web.visits_by(last_hours(SITE, 24)))["entry"] == []
@@ -210,10 +194,10 @@ async def test_page_with_no_visible_name(
 async def test_transitions_pass_over_a_view_with_no_page(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, between: str | None
 ) -> None:
-    await _dsn(dashboard_client, "s1", device_id="d1", screen="/")
+    await store(db, "s1", device_id="d1", screen="/")
     if between is not None:
-        await _dsn(dashboard_client, "s1", device_id="d1", screen=between)
-    await _dsn(dashboard_client, "s1", device_id="d1", screen="/two")
+        await store(db, "s1", device_id="d1", screen=between)
+    await store(db, "s1", device_id="d1", screen="/two")
     assert (await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))).views == 2
     j = await AnalyticsCoreService(db).get_user_journey_analytics(
         SITE, 24, last_hours(SITE, 24)
@@ -228,8 +212,8 @@ async def test_no_visit_makes_no_transition(
     site: App,
     device: dict[str, str],
 ) -> None:
-    await _dsn(dashboard_client, "s1", screen="/", **device)
-    await _dsn(dashboard_client, "s1", screen="/two", **device)
+    await store(db, "s1", screen="/", **device)
+    await store(db, "s1", screen="/two", **device)
     s = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
     j = await AnalyticsCoreService(db).get_user_journey_analytics(
         SITE, 24, last_hours(SITE, 24)
@@ -243,9 +227,9 @@ async def test_time_on_page_of_views_without_a_view_id(
 ) -> None:
     for n in range(3):
         view = {"view_id": f"v{n}"} if ids else {}
-        await _dsn(dashboard_client, f"s{n}", device_id=f"d{n}", screen="/", **view)
-        await _dsn(
-            dashboard_client,
+        await store(db, f"s{n}", device_id=f"d{n}", screen="/", **view)
+        await store(
+            db,
             f"s{n}",
             "page_left",
             device_id=f"d{n}",
@@ -261,9 +245,9 @@ async def test_time_on_page_of_views_without_a_view_id(
 async def test_time_on_no_page(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, screen: str | None
 ) -> None:
-    await _dsn(dashboard_client, "s1", device_id="d1", screen="/", view_id="v1")
-    await _dsn(
-        dashboard_client,
+    await store(db, "s1", device_id="d1", screen="/", view_id="v1")
+    await store(
+        db,
         "s1",
         "page_left",
         device_id="d1",
@@ -282,7 +266,7 @@ async def test_time_on_no_page(
 async def test_empty_ids_make_no_visit(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, ids: str
 ) -> None:
-    await _dsn(dashboard_client, ids, device_id=ids, screen="/")
+    await store(db, ids, device_id=ids, screen="/")
     s = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24))
     assert (s.visitors, s.visits) == ((1, 1) if ids else (0, 0))
 
@@ -317,8 +301,8 @@ async def test_loads_of_views_without_a_view_id(
 ) -> None:
     for n in range(3):
         view = {"view_id": f"v{n}"} if ids else {}
-        await _dsn(
-            dashboard_client,
+        await store(
+            db,
             f"s{n}",
             "page_left",
             device_id=f"d{n}",
@@ -334,8 +318,8 @@ async def test_loads_of_views_without_a_view_id(
 async def test_padded_label(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, pad: int
 ) -> None:
-    await _dsn(
-        dashboard_client,
+    await store(
+        db,
         "s1",
         device_id="d1",
         screen="/",

@@ -37,7 +37,9 @@ async def test_a_website_keeps_its_hosts_and_its_panel_shows_the_setup(
     panel = (await dashboard_client.get("/apps/site/detail")).text
     assert '&lt;script defer src="/_lx/b.js"&gt;&lt;/script&gt;' in panel
     assert f"/api/v2/web/{app.project_id}/events" in panel
-    assert "DSN" not in panel
+    dsn = f"{app.public_id}@test/api/v2/web/{app.project_id}/events"
+    assert dsn in panel
+    assert "iOS" not in panel
 
 
 async def test_an_app_is_a_mobile_app_unless_it_says_otherwise(
