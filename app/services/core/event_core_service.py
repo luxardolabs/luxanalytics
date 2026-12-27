@@ -173,6 +173,21 @@ class EventCoreService:
             conditions = event_crud.time_conditions(hours=hours, app_id=app_id)
             return await event_crud.count(self.db, conditions)
 
+    async def _shares_a_website(self, app_id: str) -> bool:
+        """Whether the events are a website's, whose lock is then held with the other posts. An HMAC
+        key sends before any app holds its id: the lock waits for one being registered, whose visits
+        are made without the events of this request, and keeps the next one waiting for them."""
+        with create_service_span(
+            "EventCoreService", "_shares_a_website", app_id=app_id
+        ):
+            kind = await app_crud.kind_of(self.db, app_id)
+            if kind == AppKind.MOBILE:
+                return False
+            await visit_crud.share(self.db, app_id)
+            if kind is None:
+                kind = await app_crud.kind_of(self.db, app_id)
+            return kind == AppKind.WEB
+
     async def create_events(
         self, app_id: str, events: list[EventCreate]
     ) -> list[Event]:
@@ -180,6 +195,7 @@ class EventCoreService:
         events newly stored: one whose client id this app already sent, or that repeats earlier
         in the same batch, is acknowledged and skipped (LUXANALYTI-68)."""
         with create_service_span("EventCoreService", "create_events", app_id=app_id):
+            is_website = await self._shares_a_website(app_id)
             received_at = datetime.now(UTC)
             insert_data = []
             # Each device's rows from this batch, with their event times (merged below).
@@ -273,7 +289,7 @@ class EventCoreService:
                 if stored:
                     await device_crud.upsert(self.db, _latest_device_row(stored))
 
-            if inserted and await app_crud.kind_of(self.db, app_id) == AppKind.WEB:
+            if inserted and is_website:
                 await visit_crud.merge(
                     self.db, app_id, [uuid.UUID(event_id) for event_id in inserted]
                 )

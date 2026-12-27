@@ -61,6 +61,11 @@ class AppCoreService:
                 await self.rebuild_visits(created.app_id)
             return AppRow.model_validate(created)
 
+    async def website_ids(self) -> list[str]:
+        """Every website's app_id, deleted ones too."""
+        with create_service_span("AppCoreService", "website_ids"):
+            return await app_crud.website_ids(self.db)
+
     async def rebuild_visits(self, app_id: str) -> None:
         with create_service_span("AppCoreService", "rebuild_visits", app_id=app_id):
             await visit_crud.rebuild(self.db, app_id)

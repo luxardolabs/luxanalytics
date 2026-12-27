@@ -51,6 +51,17 @@ class AppCRUD:
         )
         return result.scalar_one_or_none()
 
+    async def website_ids(self, db: AsyncSession) -> list[str]:
+        """The app_id of every website, deleted ones too: one can be restored."""
+        result = await db.execute(
+            select(App.app_id)
+            .where(App.kind == AppKind.WEB)
+            .distinct()
+            .order_by(App.app_id)
+            .execution_options(**{INCLUDE_DELETED: True})
+        )
+        return list(result.scalars().all())
+
     async def exists_by_app_id(self, db: AsyncSession, app_id: str) -> bool:
         """Whether a row holds this app_id, deleted or not: a deleted app keeps its app_id for good
         (owner ruling: its events stay its own), though the database's key covers live rows only."""

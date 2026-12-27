@@ -25,7 +25,6 @@ from sqlalchemy import (
     func,
     null,
     select,
-    text,
     true,
     tuple_,
 )
@@ -35,7 +34,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
 from app.core.visible_text import DRAWN, DRAWN_TEXT
-from app.crud._event_predicates import PATH_LENGTH, VIEWED, number_or_null
+from app.crud._event_predicates import (
+    PATH_LENGTH,
+    VIEWED,
+    number_or_null,
+    page_view_key,
+)
+from app.crud._website_lock import hold_websites, share_website
 from app.models.base_model import Base
 from app.models.event_model import Event
 from app.models.page_view_model import PageView
@@ -84,8 +89,8 @@ def _label(value: SQLColumnExpression[Any]) -> ColumnElement[str | None]:
 
 
 def _sent(some: bool) -> Subquery:
-    """The events of the website `site`, or `some` of them, those of `added`, as columns. A page with nothing visible in its
-    path is no page: `path` is NULL."""
+    """The events of the website `site`, or `some` of them, those of `added`, as columns. A page with
+    nothing visible in its path is no page: `path` is NULL."""
     # Read once per event: each `->>` would unpack all of an event's properties again.
     keys = ("screen", "view_id", VISITOR_NOT_KEPT, "status", "visible_ms")
     said = (
@@ -101,9 +106,12 @@ def _sent(some: bool) -> Subquery:
         .render_derived(with_types=True)
     )
     path = func.left(said.c.screen, PATH_LENGTH)
-    chosen = [Event.app_id == bindparam("site"), Event.name != SCRIPT_FAILED]
-    if some:
-        chosen.append(Event.id.in_(bindparam("added", expanding=True)))
+    # By id alone, or a planner with old statistics reads all of the site's events for one post's.
+    chosen = (
+        Event.id.in_(bindparam("added", expanding=True))
+        if some
+        else Event.app_id == bindparam("site")
+    )
     return (
         select(
             Event.id,
@@ -114,7 +122,7 @@ def _sent(some: bool) -> Subquery:
             func.nullif(Event.device_id, "").label("visitor_id"),
             said.c[VISITOR_NOT_KEPT].is_(None).label("kept"),
             case((path.regexp_match(DRAWN), path), else_=null()).label("path"),
-            func.nullif(said.c.view_id, "").label("view_id"),
+            said.c.view_id,
             case(
                 (
                     said.c.status.regexp_match("^[1-5][0-9]{2}$"),
@@ -136,7 +144,7 @@ def _sent(some: bool) -> Subquery:
         )
         .select_from(Event)
         .join(said, true())
-        .where(*chosen)
+        .where(chosen, Event.name != SCRIPT_FAILED)
         # Kept apart, or the planner sorts the values as sent and cuts them afterwards.
         .offset(0)
         .subquery("sent")
@@ -145,16 +153,8 @@ def _sent(some: bool) -> Subquery:
 
 def _page_views(some: bool) -> Select[Any]:
     sent = _sent(some)
-    # The visitor and the visit are in it, so no one adds to another's page view by repeating its id.
-    # Each part is hashed first: a sender chooses them, and could move a character from one to the next.
-    parts = (sent.c.session_id, sent.c.visitor_id, sent.c.path)
-    key = func.coalesce(
-        func.md5(
-            func.md5(sent.c.view_id, type_=Text).concat(
-                func.concat(*(func.md5(func.coalesce(part, "")) for part in parts))
-            )
-        ),
-        cast(sent.c.id, Text),
+    key = page_view_key(
+        sent.c.view_id, sent.c.session_id, sent.c.visitor_id, sent.c.path, sent.c.id
     )
     viewed = sent.c.name == VIEWED
     rows = (
@@ -318,11 +318,15 @@ def _merge_visits(some: bool) -> Insert:
 
 
 class VisitCRUD:
+    async def share(self, db: AsyncSession, app_id: str) -> None:
+        """Before a post stores its first row, when it is a website's or no app's yet."""
+        await share_website(db, app_id)
+
     async def merge(
         self, db: AsyncSession, app_id: str, event_ids: Collection[UUID] | None
     ) -> None:
-        """Add the events, each stored once and merged once, to the website's rows; None is all of
-        its events."""
+        """Add the website's events, each stored once and merged once, to its rows; None is all of
+        them."""
         values: dict[str, Any] = {"site": app_id}
         if event_ids is not None:
             values["added"] = list(event_ids)
@@ -330,9 +334,8 @@ class VisitCRUD:
             await db.execute(merge(event_ids is not None), values)
 
     async def rebuild(self, db: AsyncSession, app_id: str) -> None:
-        """Write the website's rows again from its events. The lock waits for every ingest that has
-        merged, and holds back the rest: their events, not yet committed, are not read here."""
-        await db.execute(text("LOCK TABLE page_views, visits IN EXCLUSIVE MODE"))
+        """Write the website's rows again from its events. Its posts wait, and are merged after it."""
+        await hold_websites(db, [app_id])
         await db.execute(delete(PageView).where(PageView.app_id == app_id))
         await db.execute(delete(Visit).where(Visit.app_id == app_id))
         await self.merge(db, app_id, None)

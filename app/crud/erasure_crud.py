@@ -14,6 +14,8 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
+from app.crud._event_predicates import PATH_LENGTH, page_view_key
+from app.crud._website_lock import hold_websites
 from app.models.device_model import Device
 from app.models.event_model import Event
 from app.models.page_view_model import PageView
@@ -92,6 +94,8 @@ class ErasureCRUD:
         every event carries it, and each website visit it had a part in. Returns (events, devices) deleted. The devices go first, while their
         events still say whose they are, and in SQL: a client chooses how many a user id is on."""
         about = _about(person, app_id)
+        apps = select(Event.app_id).where(*about).distinct()
+        await hold_websites(db, [app_id] if app_id else (await db.scalars(apps)).all())
         own = [Device.device_id == person]
         if app_id:
             own.append(Device.app_id == app_id)
@@ -119,6 +123,27 @@ class ErasureCRUD:
             .where(*about, Event.session_id.isnot(None))
             .distinct()
             .cte("visited")
+        )
+        # An event of no visit has a part in a page view alone.
+        seen = (
+            select(
+                Event.app_id,
+                page_view_key(
+                    Event.properties["view_id"].astext,
+                    Event.session_id,
+                    Event.device_id,
+                    func.left(Event.properties["screen"].astext, PATH_LENGTH),
+                    Event.id,
+                ).label("view_key"),
+            )
+            .where(*about)
+            .distinct()
+            .cte("seen")
+        )
+        await db.execute(
+            delete(PageView).where(
+                PageView.app_id == seen.c.app_id, PageView.view_key == seen.c.view_key
+            )
         )
         for table in (PageView, Visit):
             theirs = [table.visitor_id == person]

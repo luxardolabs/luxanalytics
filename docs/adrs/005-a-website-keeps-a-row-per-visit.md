@@ -16,13 +16,13 @@ Measured with made-up data on one machine, 150,000 page views and as many depart
 
 **1. Two tables beside `events`, for websites only.** `visits` holds one row per visit: how it arrived, its first and last page, and how much was done. `page_views` holds one row per view of a page: its time visible and its timings. Both have typed columns.
 
-**2. The events stay the source.** The rows hold nothing the events do not say, and can be written again from them at any time with `python -m app.scripts.rebuild_visits`. A new question can be answered for the past as far back as events are kept.
+**2. The events stay the source.** The rows hold nothing the events do not say, and can be written again from them at any time with `python -m app.scripts.rebuild_visits`. A new question can be answered for the past as far back as events are kept. One visit can differ: where retention deletes events, a visit that crossed the last midnight deleted went with its beginning, and a rebuild makes it again from what is left, until the next daily pass.
 
-**3. They are written in the same transaction as the events.** A dashboard never shows an event without its visit. Every column is a sum, a smallest, a largest, or what the first or last event says, so late events, repeated ones and two posts at once give the same row.
+**3. They are written in the same transaction as the events.** A dashboard never shows an event without its visit. Every column is a sum, a smallest, a largest, or what the first or last event says, so late events, repeated ones and two posts at once give the same row. A website's posts wait while its own rows are rebuilt, purged or erased; no other app's do.
 
 **4. A visit or a page view belongs to the time it began,** by the server's clock. It is in one period only, so two periods can be compared.
 
-**5. They go when the events go.** The retention of ADR-001 deletes them with the day they began, and erasing a person deletes their visits. If a visit's events carry more than one person's id, erasing one of them deletes the whole visit.
+**5. They go when the events go.** The retention of ADR-001 deletes them with the day they began, and erasing a person deletes their visits and page views. If a visit's events carry more than one person's id, erasing one of them deletes the whole visit.
 
 **6. Nobody can add to another visitor's page view by repeating its id.** The row's key holds the visitor and the visit too.
 

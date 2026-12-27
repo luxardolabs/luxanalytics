@@ -1,26 +1,27 @@
-"""Write every website's visits and page views again from its events (docs/adrs/005).
+"""Write every website's visits and page views again from its events, deleted websites' too
+(docs/adrs/005).
 
     python -m app.scripts.rebuild_visits
 
-Safe to run at any time and again: each website is one transaction, during which its beacon's posts wait.
+Safe to run at any time and again: each website is one transaction, during which its own posts wait. Where
+retention deletes events, a visit that crossed the last midnight deleted comes back as what is left of it,
+until the next daily pass.
 """
 
 import asyncio
 import sys
 
 from app.db.database import get_db_context
-from app.models.enum_model import AppKind
 from app.services.core.app_core_service import AppCoreService
 
 
 async def main() -> int:
     async with get_db_context() as db:
-        apps = await AppCoreService(db).get_all_apps(include_inactive=True)
-    for app in apps:
-        if app.kind == AppKind.WEB:
-            async with get_db_context() as db:
-                await AppCoreService(db).rebuild_visits(app.app_id)
-            sys.stdout.write(f"{app.app_id}: rebuilt\n")
+        websites = await AppCoreService(db).website_ids()
+    for app_id in websites:
+        async with get_db_context() as db:
+            await AppCoreService(db).rebuild_visits(app_id)
+        sys.stdout.write(f"{app_id}: rebuilt\n")
     return 0
 
 

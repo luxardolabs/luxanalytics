@@ -125,16 +125,26 @@ class WebCRUD:
     ) -> int:
         """The range's visitors who made more than one visit, in the range or before it, as far
         back as events are kept."""
-        # One pass over every visit held, with no join: a lookup of each visitor's other visits
-        # costs the square of what one visitor sends.
+        # Two sets of visitors, each made once: a lookup of each visitor's other visits costs the
+        # square of what one visitor sends.
+        here = (
+            select(PageView.visitor_id)
+            .where(*_viewed(app_id, hours), _KEPT)
+            .distinct()
+            .subquery("here")
+        )
         returned = (
             select(Visit.visitor_id)
             .where(*_visited(app_id, hours=0))
             .group_by(Visit.visitor_id)
-            .having(and_(func.count() > 1, func.bool_or(_in_range(Visit, hours))))
+            .having(func.count() > 1)
             .subquery("returned")
         )
-        result = await db.execute(select(func.count()).select_from(returned))
+        result = await db.execute(
+            select(func.count())
+            .select_from(here)
+            .join(returned, here.c.visitor_id == returned.c.visitor_id)
+        )
         return result.scalar_one()
 
     async def visit_counts(

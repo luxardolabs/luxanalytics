@@ -1,8 +1,18 @@
 """Query predicates over the events table, for every CRUD that reads it."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import ColumnElement, Float, case, cast, null
+from sqlalchemy import (
+    ColumnElement,
+    Float,
+    SQLColumnExpression,
+    Text,
+    case,
+    cast,
+    func,
+    null,
+)
 
 from app.models.event_model import Event
 
@@ -37,6 +47,27 @@ def number_or_null(raw: ColumnElement[str]) -> ColumnElement[float]:
     return case(
         (raw.regexp_match(r"^[0-9]{1,12}(\.[0-9]{1,30})?$"), cast(raw, Float)),
         else_=null(),
+    )
+
+
+def page_view_key(
+    view_id: ColumnElement[str],
+    session_id: SQLColumnExpression[Any],
+    visitor_id: SQLColumnExpression[Any],
+    path: SQLColumnExpression[Any],
+    event_id: SQLColumnExpression[Any],
+) -> ColumnElement[str]:
+    """`page_views.view_key` of an event. The visitor and the visit are in it, so no one adds to
+    another's page view by repeating its id. Each part is hashed first: a sender chooses them, and could
+    move a character from one to the next."""
+    parts = (session_id, visitor_id, path)
+    return func.coalesce(
+        func.md5(
+            func.md5(func.nullif(view_id, ""), type_=Text).concat(
+                func.concat(*(func.md5(func.coalesce(part, "")) for part in parts))
+            )
+        ),
+        cast(event_id, Text),
     )
 
 

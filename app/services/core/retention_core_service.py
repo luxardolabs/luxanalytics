@@ -100,6 +100,7 @@ class RetentionCoreService:
             days = await self._in_force(app_id)
             if days is None or day >= _first_kept(days, now):
                 return 0
+            await retention_crud.hold_app(self.db, app_id)
             await retention_crud.store_totals(self.db, app_id, day)
             return await retention_crud.delete_day(self.db, app_id, day)
 
