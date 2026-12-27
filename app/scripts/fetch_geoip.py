@@ -35,7 +35,7 @@ def fetch(month: str, target: Path) -> int:
     part = target.with_suffix(".part")
     server = HTTPSConnection(HOST, timeout=TIMEOUT_SECONDS)
     try:
-        with create_client_span("geoip.download"):
+        with create_client_span("geoip", "download"):
             server.request("GET", FILE.format(month=month))
             answer = server.getresponse()
             if answer.status != HTTPStatus.OK:
