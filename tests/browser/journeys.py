@@ -611,6 +611,116 @@ def test_a_rage_click_is_a_fourth_fast_click(
     assert len(_events(batches, "rage_click")) == times
 
 
+AGREE = '<input id="box" type="checkbox" data-lx-action="Agreed">'
+TERMS = f'<label>{AGREE} <span id="x">I accept the</span> <a href="https://out.example/">terms</a> <button type="button">More</button></label>'
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        "{}",
+        "<form data-lx-action='News'>{}</form>",
+        "<section data-lx-action='Panel'>{}</section>",
+    ],
+)
+@pytest.mark.parametrize("clicked", ["#x", "#box"])
+def test_a_labels_click_is_its_controls(
+    anon_page: Page, around: str, clicked: str
+) -> None:
+    page = anon_page
+    batches = _open(page, around.format(TERMS))
+    page.locator(clicked).click()
+    _done(page)
+    assert page.locator("#box").is_checked()
+    assert [e["label"] for e in _events(batches, "action")] == ["Agreed"]
+
+
+@pytest.mark.parametrize("role", ["link", "button"])
+def test_a_link_or_button_in_a_label_is_not_its_control(
+    anon_page: Page, role: Literal["link", "button"]
+) -> None:
+    page = anon_page
+    batches = _open(page, TERMS)
+    page.get_by_role(role).click(click_count=5)
+    _done(page)
+    assert not page.locator("#box").is_checked()
+    assert _events(batches, "action") == []
+    assert all("label" not in e for e in _events(batches, "link"))
+    assert [e["element"] for e in _events(batches, "rage_click")] == [
+        "a" if role == "link" else "button"
+    ]
+
+
+@pytest.mark.parametrize("nested", [0, 1, 2])
+def test_a_form_placed_in_a_component_is_counted_once(
+    anon_page: Page, nested: int
+) -> None:
+    page = anon_page
+    form = '<form data-lx-action="News"><button>Join</button></form>'
+    for _ in range(nested):
+        form = f"<my-card>{form}</my-card>"
+    batches = _open(
+        page,
+        form
+        + """<script>document.querySelectorAll('my-card').forEach(card => {
+            card.attachShadow({mode: 'open'}).innerHTML = '<slot></slot>' })</script>""",
+    )
+    page.get_by_role("button").click()
+    _done(page)
+    assert [e["label"] for e in _events(batches, "form")] == ["News"]
+
+
+def test_a_component_that_passes_its_forms_event_on_sends_one_form(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    batches = _open(
+        page,
+        _shadow('<form data-lx-action="News"><button>Join</button></form>')
+        + """<script>{ const card = document.querySelector('my-card');
+        card.shadowRoot.addEventListener('submit', e => { e.preventDefault();
+            card.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true})) }) }</script>""",
+    )
+    page.get_by_role("button").click()
+    _done(page)
+    assert [e["label"] for e in _events(batches, "form")] == ["News"]
+
+
+@pytest.mark.parametrize("touched", [True, False])
+def test_a_short_page_left_by_back_is_not_measured_as_the_last_one(
+    anon_page: Page, touched: bool
+) -> None:
+    page = anon_page
+    batches = _open(
+        page,
+        f"""<h1>Page</h1>{TALL}<script>grow();
+        addEventListener('popstate', grow);</script>""",
+    )
+    page.evaluate("history.pushState({}, '', '/short')")
+    page.evaluate("document.getElementById('tall').style.height = '10px'")
+    if touched:
+        page.get_by_role("heading").click()
+    with page.expect_response(
+        lambda r: (
+            '"/short"' in (r.request.post_data or "")
+            and '"leave"' in (r.request.post_data or "")
+        )
+    ):
+        page.evaluate("history.back()")
+    [left] = [e for e in _events(batches, "leave") if e["path"] == "/short"]
+    assert left.get("scroll_pct") == (100 if touched else None)
+
+
+def test_a_place_on_a_page_named_like_a_file_is_no_download(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(page, '<a href="#top">Top</a><a href="/files/b.pdf">B</a>')
+    page.evaluate("history.pushState({}, '', '/files/report.pdf')")
+    page.get_by_role("link", name="Top").click()
+    page.get_by_role("link", name="B").click()
+    _done(page)
+    assert [e["file"] for e in _events(batches, "download")] == ["/files/b.pdf"]
+
+
 def test_one_burst_of_clicks_is_one_rage_click(anon_page: Page) -> None:
     page = anon_page
     batches = _open(page, '<button id="x">Dark</button>')

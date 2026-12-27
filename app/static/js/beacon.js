@@ -268,14 +268,15 @@
     }
 
     // The time visible since the last call; a page never shown since then has nothing to say.
-    // `moved`: the address has changed, so what is on the page may already be the next one's.
+    // `moved`: the address has changed, so what is on the page may be the next one's; after `popstate`
+    // it often is, since the site heard of it first.
     function leave(moved) {
         if (!view || view.visibleSince === null || forgotten()) return;
         var event = newEvent('leave');
         event.visible_ms = performance.now() - view.visibleSince;
         view.visibleSince = null;
-        if (!moved || !view.height) measure();
-        event.scroll_pct = Math.min(100, Math.round(view.deepest / Math.max(view.height, 1) * 100));
+        if (!moved || (!view.height && moved !== 'popstate')) measure();
+        if (view.height) event.scroll_pct = Math.min(100, Math.round(view.deepest / view.height * 100));
         // Withdrawn and agreed again since: this view was the old visitor's, and stays unlinked.
         if (visitorId() !== view.visitor) return;
         if (view.first) Object.assign(event, pageTiming());
@@ -283,9 +284,9 @@
         send(view.session, event);
     }
 
-    function navigated() {
+    function navigated(how) {
         if (stopped || !view || location.pathname.slice(0, LONGEST_PATH) === view.path) return;
-        leave(true);
+        leave(how);
         open(false);
     }
 
@@ -331,9 +332,10 @@
         try { return new URL(typeof link.href === 'string' ? link.href : link.href.baseVal, document.baseURI); } catch { return null; }
     }
 
-    // A click on a label's text is followed at once by the browser's own click on its control. The
-    // two are one: the text's is counted, as a click on the control.
-    var echoed = null;
+    // A click on a label's text, until it is known whether the browser follows it with its own click on
+    // the label's control, which it does within the same task. The two are one, and the control's says
+    // what was done. No second click comes from a disabled control, or a button inside the label.
+    var onLabel = null;
 
     // More than three clicks on one element within a second, made by a pointer. A burst counts once,
     // and ends with a second's rest or a click elsewhere.
@@ -357,24 +359,46 @@
         if (!(element instanceof Element) || event.button > 1) return;
         var link = closest(event, function(node) { return (node.localName === 'a' || node.localName === 'area') && node.href; });
         if (event.button === 1 && !link) return;
-        if (element === echoed) return;
-        var text = closest(event, function(node) { return node.localName === 'label'; });
-        var control = text && text.control;
-        if (control && control !== element && !control.disabled) {
-            echoed = control;
-            setTimeout(function() { echoed = null; }, 0);
+        var byPointer = event.button === 0 && event.isTrusted && event.detail > 0;
+        if (onLabel && onLabel.control === element) {
+            clearTimeout(onLabel.alone);
+            byPointer = onLabel.byPointer;
+            onLabel = null;
         }
-        var label = labelOf(closest(event, isNamed) || (control && control.closest('[data-lx-action]')));
-        if (event.button === 0 && event.isTrusted && event.detail > 0) rage(control || element, label);
-        if (label) did('action', { label: label });
-        var to = link && addressOf(link);
-        if (!to || !/^https?:$/.test(to.protocol)) return;
-        if (to.hostname !== location.hostname) did('link', { link_host: to.hostname, label: label });
-        else if (link.hasAttribute('download') || FILES.test(to.pathname)) did('download', { file: to.pathname.slice(0, 500), label: label });
+        // Read now: the event forgets its path once it is over.
+        var label = labelOf(closest(event, isNamed));
+        function count() {
+            onLabel = null;
+            if (byPointer) rage(element, label);
+            if (label) did('action', { label: label });
+        }
+        var text = closest(event, function(node) { return node.localName === 'label'; });
+        // A link in the label is followed instead, and may end the page.
+        if (text && text.control && text.control !== element && !link) {
+            onLabel = { control: text.control, byPointer: byPointer, alone: setTimeout(safely(count), 0) };
+            return;
+        }
+        count();
+        if (link) followed(link, addressOf(link), label);
     }
 
+    function followed(link, to, label) {
+        if (!to || !/^https?:$/.test(to.protocol)) return;
+        if (to.hostname !== location.hostname) return did('link', { link_host: to.hostname, label: label });
+        var saved = link.hasAttribute('download');
+        // A place on this same page is no file, whatever the page is called.
+        if (saved || (FILES.test(to.pathname) && to.pathname !== location.pathname)) {
+            did('download', { file: to.pathname.slice(0, 500), label: label });
+        }
+    }
+
+    // A form placed inside a component is heard by the component's root and by the page.
+    var submits = new WeakSet();
     function submitted(event) {
         var form = event.target;
+        // A component can pass on its form's event as its own.
+        if (!(form instanceof HTMLFormElement) || submits.has(event)) return;
+        submits.add(event);
         var method = (event.submitter && event.submitter.getAttribute('formmethod')) || form.getAttribute('method') || '';
         // It closes a dialog, and sends nothing.
         if (method.toLowerCase() === 'dialog') return;
@@ -385,7 +409,11 @@
     // root is listened to from the first time it is used.
     var roots = new WeakSet();
     function touched(event) {
-        if (view) view.settled = true;
+        if (view) {
+            view.settled = true;
+            // The page as it was when a link on it was pressed, before the next one is drawn.
+            if (event.type === 'pointerdown' || event.type === 'keydown') measure();
+        }
         event.composedPath().forEach(function(node) {
             if (!(node instanceof ShadowRoot) || roots.has(node)) return;
             roots.add(node);
@@ -479,10 +507,10 @@
         history.pushState = function() {
             var result = push.apply(this, arguments);
             // The site's own navigation never fails because of the counting.
-            try { navigated(); } catch { /* this view is lost */ }
+            try { navigated('push'); } catch { /* this view is lost */ }
             return result;
         };
-        window.addEventListener('popstate', navigated);
+        window.addEventListener('popstate', function() { navigated('popstate'); });
     }
 
     // A page the browser prepares ahead of a click is a view only once it is shown.
