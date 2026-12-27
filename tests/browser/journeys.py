@@ -721,6 +721,21 @@ def test_a_place_on_a_page_named_like_a_file_is_no_download(anon_page: Page) -> 
     assert [e["file"] for e in _events(batches, "download")] == ["/files/b.pdf"]
 
 
+def test_what_moves_on_the_page_is_measured(anon_page: Page) -> None:
+    page = anon_page
+    batches = _open(page, "<div id='late'></div><p>Text that is pushed down</p>")
+    shifts = page.evaluate(
+        """() => PerformanceObserver.supportedEntryTypes.includes('layout-shift')
+        && new Promise(shifted => {
+            new PerformanceObserver(() => setTimeout(() => shifted(true), 50)).observe({type: 'layout-shift', buffered: true});
+            document.getElementById('late').style.height = '300px';
+        })"""
+    )
+    _done(page)
+    # Only some browsers report layout shifts.
+    assert (_events(batches, "leave")[0].get("cls", 0) > 0) is shifts
+
+
 def test_one_burst_of_clicks_is_one_rage_click(anon_page: Page) -> None:
     page = anon_page
     batches = _open(page, '<button id="x">Dark</button>')

@@ -340,16 +340,16 @@
     // More than three clicks on one element within a second, made by a pointer. A burst counts once,
     // and ends with a second's rest or a click elsewhere.
     var clicks = [];
-    var burst = false;
+    var raging = false;
     function rage(element, label) {
         // Of a closed shadow root only the host is known, and it can hold many buttons.
         if (element.localName.includes('-')) return;
         var now = performance.now();
         clicks = clicks.filter(function(click) { return click.element === element && now - click.at < 1000; });
-        if (!clicks.length) burst = false;
+        if (!clicks.length) raging = false;
         clicks.push({ element: element, at: now });
-        if (burst || clicks.length < 4) return;
-        burst = true;
+        if (raging || clicks.length < 4) return;
+        raging = true;
         if (++rages <= MOST_TROUBLES) did('rage_click', { element: element.localName, label: label });
     }
 
