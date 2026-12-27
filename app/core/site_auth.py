@@ -1,13 +1,19 @@
-"""Which website a beacon post belongs to. A page can keep no secret, so nothing here proves who
-sent it: the project names the site, and the browser's Origin must be one of the site's own hosts."""
+"""Which website a beacon post belongs to, and which visitor sent it. A page can keep no secret, so
+nothing here proves who a visitor is: the project names the site, and the browser's Origin must be one of
+the site's own hosts. The site's own server can keep one: with the website's key, the visitor's address it
+names is believed (docs/adrs/006-a-sites-server-may-speak-for-its-visitors.md)."""
 
 import logging
-from typing import Annotated
+import secrets
+from typing import Annotated, NamedTuple
 from urllib.parse import urlsplit
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Depends, Header, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.client_ip import client_ip_from_request
+from app.core.dsn_auth import public_id_of
+from app.core.site_sender import accept_key, visitor_address
 from app.db.database import get_db
 from app.models.enum_model import AppKind
 from app.services.core.app_core_service import AppCoreService
@@ -24,12 +30,21 @@ def origin_host(origin: str | None) -> str | None:
         return None
 
 
+class SitePost(NamedTuple):
+    app_id: str
+    # Read for the location and the limits, and never stored or logged.
+    client_ip: str
+
+
 async def verify_site(
+    request: Request,
     project_id: str,
     db: Annotated[AsyncSession, Depends(get_db, scope="function")],
     origin: Annotated[str | None, Header()] = None,
-) -> str:
-    """The app_id of the active website `project_id` names, for a page on one of its hosts."""
+    authorization: Annotated[str | None, Header()] = None,
+) -> SitePost:
+    """The active website `project_id` names, for a page on one of its hosts, and the visitor's
+    address: the connection's, or the one the site's server names beside the website's key."""
     # Postgres text cannot hold a NUL: a project id with one names no project.
     app = (
         None
@@ -44,4 +59,20 @@ async def verify_site(
             extra={"app_id": app.app_id},
         )
         raise HTTPException(status_code=403, detail="Origin not allowed")
-    return app.app_id
+    if authorization is None:
+        return SitePost(app.app_id, client_ip_from_request(request))
+    key = public_id_of(authorization)
+    if key is None or not secrets.compare_digest(key.encode(), app.public_id.encode()):
+        logger.warning(
+            "Web batch refused: its key is not the website's",
+            extra={"app_id": app.app_id},
+        )
+        raise HTTPException(status_code=401, detail="Invalid app credentials")
+    address = visitor_address(request)
+    if address is None:
+        # Counted by the server's own, every visitor would share one place and one budget.
+        raise HTTPException(
+            status_code=400, detail="X-Visitor-Address must be the visitor's address"
+        )
+    accept_key(key)
+    return SitePost(app.app_id, address)

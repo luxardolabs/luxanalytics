@@ -182,8 +182,9 @@ class AppsViewService:
         self._request = request
 
     def _dsn(self, app: AppRow) -> str:
-        """https://PUBLIC_ID@host/api/v1/events/PROJECT_ID, on the public base URL."""
-        path = self._request.app.url_path_for(_DSN_ROUTE, project_id=app.project_id)
+        """https://PUBLIC_ID@ and the address the app's events are posted to, on the public base URL."""
+        route = _WEB_ROUTE if app.kind == AppKind.WEB else _DSN_ROUTE
+        path = self._request.app.url_path_for(route, project_id=app.project_id)
         base = urlsplit(settings.EXTERNAL_URL or str(self._request.base_url))
         return f"{base.scheme}://{app.public_id}@{base.netloc}{path}"
 

@@ -23,6 +23,7 @@ from app.core.rate_limiter import (
     limit_headers,
 )
 from app.core.request_route import route_template
+from app.core.site_sender import budget_address
 from app.utils.v1_errors import refuse
 
 logger = logging.getLogger(__name__)
@@ -183,6 +184,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         app: ASGIApp,
         exempt_paths: Sequence[str] = (),
         static_prefixes: Sequence[str] = (),
+        site_prefix: str | None = None,
     ) -> None:
         super().__init__(app)
         # System endpoints (health, metrics, docs) the app resolves by route name and passes in
@@ -191,6 +193,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # paths under the mount match, never a sibling that shares its first letters. Held to a
         # wider budget of their own, not the pages'.
         self.static_prefixes = tuple(static_prefixes)
+        # Where a site's server may name its visitor's address (app.core.site_sender).
+        self.site_prefix = site_prefix
         self.ip_limiter = IPRateLimiter()
         self.static_limiter = StaticRateLimiter()
         # Fallback in-memory storage for backwards compatibility
@@ -214,7 +218,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         # The real client behind the proxy; request.client is nginx for every caller.
         # Read here and never logged (docs/adrs/002-what-is-collected-and-what-never-is.md).
-        client_ip = client_ip_from_request(request)
+        client_ip = (
+            budget_address(request)
+            if self.site_prefix and path.startswith(self.site_prefix)
+            else client_ip_from_request(request)
+        )
         # One budget per client, not per address: an IPv6 host holds a whole /64 and an IPv4
         # client may arrive inside an IPv6 address (the ingest address budget's key).
         budget_key = address_key(address_identifier(client_ip))

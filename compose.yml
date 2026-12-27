@@ -81,6 +81,9 @@ services:
       - ${APP_ENV_FILE:?set APP_ENV_FILE in .env.<env> (.env.dev in dev, .env in prod)}
     expose:
       - "4000"
+    volumes:
+      # Website visitors' places: `make geoip` / `make prod-geoip` fill it, GEOIP_DB_PATH names the file.
+      - luxanalytics_geoip:/geoip:ro
     depends_on:
       luxanalytics_db:
         condition: service_healthy
@@ -210,6 +213,9 @@ volumes:
     external: true
   luxanalytics_redis_data:
     name: ${REDIS_VOLUME:?set REDIS_VOLUME in .env.<env>}
+  # Holds a file anyone can download again.
+  luxanalytics_geoip:
+    name: ${GEOIP_VOLUME:-luxanalytics_geoip}
 
 networks:
   # The fleet's shared network (make network creates it on a fresh host).

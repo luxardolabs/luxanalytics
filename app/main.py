@@ -218,6 +218,9 @@ def create_application() -> FastAPI:
             *(p for p in (app.docs_url, app.openapi_url) if p),
         ),
         static_prefixes=(app.url_path_for("static", path=""),),
+        site_prefix=app.url_path_for(
+            "api.v2.web.create_events", project_id="0"
+        ).removesuffix("0/events"),
     )
     app.add_middleware(
         CORSMiddleware,

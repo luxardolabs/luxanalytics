@@ -38,6 +38,13 @@
                     {{ copy_button("beacon-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
                 </div>
             {% endcall %}
+            {% call detail_section("DSN (for the site's own server)") %}
+                <div class="flex items-center gap-2">
+                    <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="dsn-{{ app.app_id }}">{{ app.dsn }}</code>
+                    {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
+                </div>
+                <p class="text-xs text-fg-subtle">A secret: a setting of the site's app, never in a page.</p>
+            {% endcall %}
             {% call detail_section("Events endpoint (for the site's proxy)") %}
                 <div class="flex items-center gap-2">
                     <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="endpoint-{{ app.app_id }}">{{ app.beacon_endpoint }}</code>

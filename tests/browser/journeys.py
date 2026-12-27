@@ -18,9 +18,10 @@ import pytest
 from playwright.sync_api import expect
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from typing import Any, Literal
 
-    from playwright.sync_api import Page, Route
+    from playwright.sync_api import Browser, Page, Route
 
 # --- EDIT THIS: the signed-in roles every page is judged as, one dev-stack test user each. A role
 # `member` signs in with the credentials sign_in takes (below), from the environment (or the
@@ -322,6 +323,14 @@ def test_consent_withdrawn_in_one_tab_ends_the_counting_in_the_others(
     assert after[0]["visitor_id"] != batches[0]["visitor_id"]
 
 
+@pytest.fixture
+def unwatched_page(browser: Browser) -> Iterator[Page]:
+    """For a page that fails on purpose: the runner fails its own pages for any error on them."""
+    context = browser.new_context()
+    yield context.new_page()
+    context.close()
+
+
 ACTIONS_PAGE = """<!doctype html><html lang="en"><head><title>private title</title>
 <script defer src="/_lx/b.js"></script></head><body>
 <a href="https://apps.example/app/s3cret?id=s3cret" data-lx-action="App Store">s3cret text</a>
@@ -362,9 +371,9 @@ document.addEventListener('submit', e => e.preventDefault());
 
 
 def test_the_beacon_reports_what_a_visitor_did_and_nothing_they_wrote(
-    anon_page: Page,
+    unwatched_page: Page,
 ) -> None:
-    page = anon_page
+    page = unwatched_page
     batches = _beacon_site(page, html=ACTIONS_PAGE, status=404)
     with page.expect_response(f"{SITE}/_lx/e"):
         page.goto(f"{SITE}/first")
@@ -422,9 +431,9 @@ def test_many_clicks_leave_in_few_posts(anon_page: Page) -> None:
     ],
 )
 def test_an_error_is_reported_by_type_whatever_was_thrown(
-    anon_page: Page, thrown: str, error_type: str
+    unwatched_page: Page, thrown: str, error_type: str
 ) -> None:
-    page = anon_page
+    page = unwatched_page
     batches = _open(page, "")
     page.evaluate(f"() => {{ Promise.reject({thrown}) }}")
     _done(page)
@@ -432,8 +441,8 @@ def test_an_error_is_reported_by_type_whatever_was_thrown(
     assert "Jane" not in json.dumps(batches)
 
 
-def test_a_script_error_says_where_and_is_reported_once(anon_page: Page) -> None:
-    page = anon_page
+def test_a_script_error_says_where_and_is_reported_once(unwatched_page: Page) -> None:
+    page = unwatched_page
     batches = _open(page, "")
     page.evaluate(
         """() => {
@@ -451,8 +460,8 @@ def test_a_script_error_says_where_and_is_reported_once(anon_page: Page) -> None
     assert "s3cret" not in json.dumps(batches)
 
 
-def test_an_error_the_site_dealt_with_is_no_trouble(anon_page: Page) -> None:
-    page = anon_page
+def test_an_error_the_site_dealt_with_is_no_trouble(unwatched_page: Page) -> None:
+    page = unwatched_page
     batches = _open(
         page,
         "<script>addEventListener('unhandledrejection', e => e.preventDefault())</script>",
@@ -467,8 +476,8 @@ IDLE = """() => { const [id] = localStorage.lx_session.split('.');
 localStorage.lx_session = id + '.' + (Date.now() - 31 * 60000) }"""
 
 
-def test_an_error_in_an_idle_tab_makes_no_visit(anon_page: Page) -> None:
-    page = anon_page
+def test_an_error_in_an_idle_tab_makes_no_visit(unwatched_page: Page) -> None:
+    page = unwatched_page
     batches = _open(page, "")
     page.evaluate(IDLE)
     with page.expect_response(lambda r: '"error"' in (r.request.post_data or "")):

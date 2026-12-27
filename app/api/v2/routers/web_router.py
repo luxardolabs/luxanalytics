@@ -7,8 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.client_ip import client_ip_from_request
-from app.core.site_auth import origin_host, verify_site
+from app.core.site_auth import SitePost, origin_host, verify_site
 from app.db.database import get_db
 from app.schemas.web_event_schema import (
     WEB_BODY_MAX_BYTES,
@@ -29,13 +28,14 @@ router = APIRouter()
 )
 async def create_web_events(
     request: Request,
-    app_id: str = Depends(verify_site),
+    site: SitePost = Depends(verify_site),
     user_agent: Annotated[str, Header()] = "",
     origin: Annotated[str | None, Header()] = None,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> None:
     """Store a website visitor's page views and what they did there. Called by the beacon through the site's own domain; the
-    `Origin` host must be one of the site's. The answer has no body: the page does not read it."""
+    `Origin` host must be one of the site's. The site's own server may send it with the website's DSN (its key as the Basic
+    user name) and the visitor's address in `X-Visitor-Address`, which is then believed. The answer has no body: the page does not read it."""
     body = await request.body()
     if len(body) > WEB_BODY_MAX_BYTES:
         raise HTTPException(status_code=413, detail="Request body too large")
@@ -45,11 +45,11 @@ async def create_web_events(
         raise HTTPException(status_code=400, detail="Invalid JSON") from e
     try:
         await WebIngestCoreService(db).ingest(
-            app_id,
+            site.app_id,
             WebEventBatch.model_validate(payload),
             origin_host(origin) or "",
             user_agent,
-            client_ip_from_request(request),
+            site.client_ip,
         )
     except WebsiteBusy as e:
         raise HTTPException(

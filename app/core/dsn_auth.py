@@ -12,6 +12,20 @@ from app.services.core.app_core_service import AppCoreService
 logger = logging.getLogger(__name__)
 
 
+def public_id_of(authorization: str | None) -> str | None:
+    """The public_id a DSN-style header (`Basic base64("public_id:")`) carries; None when it is none."""
+    if not authorization or not authorization.startswith("Basic "):
+        return None
+    try:
+        decoded = base64.b64decode(authorization.removeprefix("Basic ")).decode("utf-8")
+    except ValueError:
+        # b64decode raises binascii.Error, .decode UnicodeDecodeError: both are ValueErrors.
+        return None
+    # Postgres text cannot hold a NUL, so a username with one names no app.
+    public_id = decoded.split(":")[0]
+    return public_id if public_id and "\x00" not in public_id else None
+
+
 async def extract_app_from_dsn(
     db: Annotated[AsyncSession, Depends(get_db, scope="function")],
     authorization: Annotated[str | None, Header()] = None,
