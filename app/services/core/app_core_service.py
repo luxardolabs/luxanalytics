@@ -61,6 +61,11 @@ class AppCoreService:
                 await self.rebuild_visits(created.app_id)
             return AppRow.model_validate(created)
 
+    async def website_keys(self) -> list[tuple[str, str]]:
+        """(project_id, public_id) of every active website."""
+        with create_service_span("AppCoreService", "website_keys"):
+            return await app_crud.website_keys(self.db)
+
     async def website_ids(self) -> list[str]:
         """Every website's app_id, deleted ones too."""
         with create_service_span("AppCoreService", "website_ids"):

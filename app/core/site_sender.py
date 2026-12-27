@@ -3,11 +3,10 @@
 
 One server sends every visitor's posts, from one address. With the website's key it names the visitor's
 own, in X-Visitor-Address, and that address is believed. The limit in front of the sign-in checks cannot
-ask the database, so it believes a key that was right for that website a moment ago; any other post, the
-first of a server's among them, is counted by the address it came from."""
+ask the database, so it believes the keys it knows: every active website's when the app starts, then each
+one the endpoint finds right, until it refuses it. Any other post is counted by the address it came from."""
 
 import hashlib
-import time
 from ipaddress import ip_address
 
 from starlette.requests import Request
@@ -16,11 +15,9 @@ from app.core.client_ip import client_ip_from_request
 from app.core.dsn_auth import public_id_of
 
 VISITOR_ADDRESS_HEADER = "x-visitor-address"
-ACCEPTED_SECONDS = 60.0
 
-# {digest of a website and its key: when it stops being believed}. Only a right key enters, so it holds as
-# many as there are websites.
-_accepted: dict[str, float] = {}
+# Digests of a website and its key. Only a right key enters, so it holds as many as there are websites.
+_known: set[str] = set()
 
 
 def _digest(project_id: str, key: str) -> str:
@@ -36,19 +33,20 @@ def visitor_address(request: Request) -> str | None:
         return None
 
 
-def accept_key(project_id: str, key: str) -> None:
-    """The key is that website's: it was checked against the database."""
-    _accepted[_digest(project_id, key)] = time.monotonic() + ACCEPTED_SECONDS
+def know_key(project_id: str, key: str) -> None:
+    """The key is that website's: the database said so."""
+    _known.add(_digest(project_id, key))
+
+
+def forget_key(project_id: str, key: str) -> None:
+    """The endpoint refused it: the website is gone, inactive, or has another key."""
+    _known.discard(_digest(project_id, key))
 
 
 def budget_address(request: Request, project_id: str) -> str:
     """The address the request limit counts a post to that website by."""
     address = visitor_address(request)
     key = public_id_of(request.headers.get("authorization"))
-    if (
-        address
-        and key
-        and _accepted.get(_digest(project_id, key), 0.0) > time.monotonic()
-    ):
+    if address and key and _digest(project_id, key) in _known:
         return address
     return client_ip_from_request(request)

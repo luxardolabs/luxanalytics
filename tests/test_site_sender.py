@@ -4,9 +4,12 @@ believed, by what, and the guide's example app, run as it is printed."""
 import asyncio
 import base64
 import logging
+import os
+import random
 import re
 import runpy
-from collections.abc import Callable
+import time
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -15,15 +18,17 @@ import httpx
 import maxminddb
 import pytest
 import pytest_asyncio
+import uvicorn
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient, Response
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import site_sender
 from app.core.config import settings
-from app.core.redis_client import get_redis_client
+from app.core.redis_client import close_redis_client, get_redis_client
+from app.core.site_auth import know_websites
+from app.main import create_application
 from app.models.app_model import App
 from app.models.device_model import Device
 from app.models.enum_model import AppKind
@@ -40,13 +45,15 @@ CHROME = (
 )
 VISITOR = "203.0.113.77"
 ATTACKER = "203.0.113.66"
+# How long the example is kept at the edge of its timeout.
+SLOW_SECONDS = 8
 GUIDE = Path(__file__).parents[1] / "docs" / "web-analytics.md"
 
 
 def _website(app_id: str, project_id: str) -> App:
     return App(
         id=uuid4(),
-        # Its own in each test: an accepted key is remembered for a minute.
+        # Its own in each test: a right key is remembered.
         public_id=uuid4().hex,
         project_id=project_id,
         app_id=app_id,
@@ -401,15 +408,15 @@ async def test_the_guides_app_passes_on_nothing_of_the_sites(
 async def test_the_guides_app_does_not_notice_that_analytics_is_gone(
     site: App, start: Callable[[str], Example], failure: str
 ) -> None:
-    async def analytics(request: httpx.Request) -> Response:
+    def analytics(request: httpx.Request) -> Response:
         if failure == "slow":
-            await asyncio.sleep(30)
+            raise httpx.ReadTimeout("no answer")
         raise httpx.ConnectError("refused")
 
     example = start("" if failure == "no-dsn" else _dsn(site))
     transport = httpx.MockTransport(analytics)
     async with AsyncClient(transport=transport) as fake:
-        example["visits"].__globals__.update(client=fake, SECONDS=0.05)
+        example["visits"].__globals__["client"] = fake
         async with _browser(example) as browser:
             answer = await browser.post("/_lx/e", json=_batch(), headers=BROWSER)
             script = await browser.get("/_lx/b.js")
@@ -446,34 +453,6 @@ async def test_one_visitor_does_not_silence_a_quiet_site(
     for n in range(10):
         assert await _visit(example, f"198.51.100.{n}") == 204
     assert await _stored(db) == 10
-
-
-@pytest.mark.parametrize("burst", [0, 20], ids=["control", "one-attacker"])
-async def test_one_visitor_does_not_keep_a_quiet_site_silent(
-    client: AsyncClient,
-    db: AsyncSession,
-    site: App,
-    start: Callable[[str], Example],
-    monkeypatch: pytest.MonkeyPatch,
-    burst: int,
-) -> None:
-    """The same for three windows, on a small clock: 20 requests in 5 seconds for 100 in 60."""
-    monkeypatch.setattr(settings, "RATE_LIMIT_REQUESTS", 20)
-    monkeypatch.setattr(settings, "RATE_LIMIT_WINDOW", 5)
-    monkeypatch.setattr(site_sender, "ACCEPTED_SECONDS", 5.0)
-    example = start(_dsn(site))
-    example["visits"].__globals__["client"] = client
-    loop = asyncio.get_running_loop()
-    for window in range(3):
-        began = loop.time()
-        for _ in range(burst):
-            await _visit(example, ATTACKER, origin="https://evil.example")
-        await asyncio.sleep(1)
-        for n in range(3):
-            await _visit(example, f"198.51.100.{10 * window + n}")
-        # Until the burst's last request has left the window.
-        await asyncio.sleep(max(0.0, began + 7 - loop.time()))
-    assert await _stored(db) == 9
 
 
 @pytest.mark.parametrize(
@@ -636,23 +615,181 @@ async def test_a_script_in_hand_is_served_while_analytics_is_dead(
     start: Callable[[str], Example],
 ) -> None:
     """The copy is an hour old: one request asks for a new one, and the others do not wait for it."""
-    asked = asyncio.Event()
+    asked, gives_up = asyncio.Event(), asyncio.Event()
 
     async def analytics(request: httpx.Request) -> Response:
         assert not asked.is_set(), "asked twice"
         asked.set()
-        await asyncio.sleep(30)
-        return Response(200)
+        await gives_up.wait()
+        raise httpx.ReadTimeout("no answer")
 
     example = start("https://key@analytics.example.com/api/v2/web/1/events")
     async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
         names = example["beacon"].__globals__
-        names.update(client=fake, SECONDS=1)
+        names["client"] = fake
         names["script"].update(body=b"the last one", until=0.0)
         async with _browser(example) as browser:
             first = asyncio.create_task(browser.get("/_lx/b.js"))
             await asked.wait()
             others = [await browser.get("/_lx/b.js") for _ in range(20)]
             assert not first.done(), "control: analytics had not answered yet"
+            gives_up.set()
             answers = [await first, *others]
     assert {answer.content for answer in answers} == {b"the last one"}
+
+
+@pytest.mark.parametrize("why", ["deactivated", "wrong-key"])
+async def test_a_refused_website_does_not_silence_another_on_the_same_server(
+    client: AsyncClient,
+    db: AsyncSession,
+    site: App,
+    other_site: App,
+    start: Callable[[str], Example],
+    why: str,
+) -> None:
+    """The refused one's posts are counted by the server's address, and use its budget up."""
+    await know_websites()
+    key = "old" if why == "wrong-key" else other_site.public_id
+    if why == "deactivated":
+        other_site.is_active = False
+        await db.flush()
+    old = start(f"https://{key}@localhost/api/v2/web/{other_site.project_id}/events")
+    old["visits"].__globals__["client"] = client
+    for _ in range(110):
+        await _visit(old, ATTACKER)
+    refused = await _send(client, other_site, authorization=_basic(key))
+    assert refused.status_code == 429, "control: the server's budget is spent"
+    good = start(_dsn(site))
+    good["visits"].__globals__["client"] = client
+    for n in range(10):
+        await _visit(good, f"198.51.100.{n}")
+    assert await _stored(db) == 10
+
+
+# ── the example's connections, over real sockets ──
+
+
+def _held(client: AsyncClient) -> int:
+    """Connections still busy, though every request is over."""
+    transport = client._transport
+    assert isinstance(transport, httpx.AsyncHTTPTransport)
+    return sum(not c.is_idle() for c in transport._pool.connections)
+
+
+async def _burst(example: Example, visits: int) -> None:
+    async with _browser(example) as browser:
+        answers = await asyncio.gather(
+            *(browser.post("/_lx/e", content=b"{}") for _ in range(visits))
+        )
+    assert {answer.status_code for answer in answers} == {204}
+
+
+async def test_an_analytics_as_slow_as_the_timeout_costs_no_connection(
+    start: Callable[[str], Example],
+) -> None:
+    """Answers that come just as the example gives up, on a faster clock."""
+    timeout = 0.2
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while head := await reader.readuntil(b"\r\n\r\n"):
+                assert b"content-length: 2" in head.lower()
+                await reader.readexactly(2)
+                await asyncio.sleep(random.uniform(timeout - 0.03, timeout + 0.001))
+                writer.write(b"HTTP/1.1 204 No Content\r\n\r\n")
+                await writer.drain()
+        except asyncio.IncompleteReadError, ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, backlog=1000)
+    port = server.sockets[0].getsockname()[1]
+    example = start(f"http://key@127.0.0.1:{port}/api/v2/web/1/events")
+    async with AsyncClient(timeout=timeout) as client:
+        example["visits"].__globals__["client"] = client
+        ends = time.monotonic() + SLOW_SECONDS
+        while time.monotonic() < ends:
+            await _burst(example, 40)
+        assert _held(client) == 0
+    server.close()
+
+
+async def test_an_analytics_that_never_finishes_tls_leaves_no_socket_open(
+    start: Callable[[str], Example],
+) -> None:
+    held = 0  # by this server, which lets go when the example does
+
+    async def never(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal held
+        held += 1
+        try:
+            while await reader.read(65536):
+                pass
+        except ConnectionError:
+            pass
+        finally:
+            held -= 1
+            writer.close()
+
+    server = await asyncio.start_server(never, "127.0.0.1", 0, backlog=1000)
+    port = server.sockets[0].getsockname()[1]
+    example = start(f"https://key@127.0.0.1:{port}/api/v2/web/1/events")
+    async with AsyncClient(timeout=0.2) as client:
+        example["visits"].__globals__["client"] = client
+        before = len(os.listdir("/proc/self/fd"))
+        for _ in range(5):
+            await _burst(example, 20)
+        await asyncio.sleep(0.5)
+        left = len(os.listdir("/proc/self/fd")) - before - held
+    server.close()
+    assert left <= 5
+
+
+@pytest_asyncio.fixture
+async def served() -> AsyncIterator[int]:
+    """The app on a real socket: a sender that gives up really disconnects."""
+    config = uvicorn.Config(
+        create_application(), port=0, log_config=None, ws="none", lifespan="off"
+    )
+    server = uvicorn.Server(config)
+    task = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.05)
+    yield server.servers[0].sockets[0].getsockname()[1]
+    server.should_exit = True
+    await task
+
+
+async def test_a_visit_outlasts_a_redis_that_never_answers(
+    db: AsyncSession,
+    site: App,
+    served: int,
+    start: Callable[[str], Example],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def never(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        while await reader.read(65536):
+            pass
+        writer.close()
+
+    await close_redis_client()
+    hung = await asyncio.start_server(never, "127.0.0.1", 0)
+    port = hung.sockets[0].getsockname()[1]
+    monkeypatch.setattr(settings, "REDIS_URL", f"redis://127.0.0.1:{port}/0")
+    path = f"/api/v2/web/{site.project_id}/events"
+    example = start(f"http://{site.public_id}@localhost:{served}{path}")
+    assert await _visit(example, VISITOR) == 204
+    assert await _stored(db) == 1
+    await close_redis_client()
+    hung.close()
+
+
+@pytest.mark.parametrize("conf", ["nginx/nginx.conf", "deploy/prod"])
+def test_no_access_log_of_ours_writes_the_key(conf: str) -> None:
+    path = GUIDE.parents[1] / conf
+    files = [path] if path.is_file() else list(path.glob("*.conf"))
+    text = "".join(file.read_text() for file in files)
+    directives = re.sub(r"#.*", "", text)
+    assert directives, "control: there is a configuration"
+    assert not re.search(r"\$remote_user|\$http_authorization|\bcombined\b", directives)

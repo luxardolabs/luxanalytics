@@ -51,6 +51,15 @@ class AppCRUD:
         )
         return result.scalar_one_or_none()
 
+    async def website_keys(self, db: AsyncSession) -> list[tuple[str, str]]:
+        """(project_id, public_id) of every active website."""
+        result = await db.execute(
+            select(App.project_id, App.public_id).where(
+                App.kind == AppKind.WEB, App.is_active
+            )
+        )
+        return [(project_id, public_id) for project_id, public_id in result]
+
     async def website_ids(self, db: AsyncSession) -> list[str]:
         """The app_id of every website, deleted ones too: one can be restored."""
         result = await db.execute(

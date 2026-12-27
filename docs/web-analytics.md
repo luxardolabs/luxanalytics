@@ -15,7 +15,6 @@ The site's app serves the script and passes the visits on, so nothing in front o
 ```python
 """LuxAnalytics: this site's script and visits, through its own domain."""
 
-import asyncio
 import base64
 import os
 import time
@@ -29,10 +28,11 @@ DSN = urlsplit(os.environ.get("LUXANALYTICS_DSN", ""))
 SERVER = f"{DSN.scheme}://{DSN.netloc.rpartition('@')[2]}"
 KEY = base64.b64encode(f"{DSN.username or ''}:".encode())
 MAX_BODY = 64 * 1024
-SECONDS = 2
 
 router = APIRouter()
-client = httpx.AsyncClient()
+# httpx's own limits, never `asyncio.timeout` around a call: cancelled midway, httpx can lose a
+# connection for good. Nobody waits for a visit's answer, so it may take LuxAnalytics a while.
+client = httpx.AsyncClient(timeout=httpx.Timeout(2, read=10))
 script = {"body": b"", "until": 0.0}
 
 
@@ -47,11 +47,10 @@ async def beacon() -> Response:
         # One request asks; the others get the copy in hand. If it fails, one asks again in a minute.
         script["until"] = time.monotonic() + 60
         try:
-            async with asyncio.timeout(SECONDS):
-                answer = await client.get(f"{SERVER}/static/js/beacon.js")
+            answer = await client.get(f"{SERVER}/static/js/beacon.js", timeout=2)
             answer.raise_for_status()
             script.update(body=answer.content, until=time.monotonic() + 3600)
-        except (httpx.HTTPError, TimeoutError):
+        except httpx.HTTPError:
             pass
     cache = "public, max-age=3600" if script["body"] else "no-store"
     return Response(
@@ -82,9 +81,8 @@ async def visits(request: Request) -> Response:
             "X-Visitor-Address": visitor_address(request).encode("latin-1"),
         }
         try:
-            async with asyncio.timeout(SECONDS):
-                await client.post(f"{SERVER}{DSN.path}", content=body, headers=headers)
-        except (httpx.HTTPError, TimeoutError):
+            await client.post(f"{SERVER}{DSN.path}", content=body, headers=headers)
+        except httpx.HTTPError:
             pass  # The visit goes uncounted, and the page does not notice.
     return Response(status_code=204)
 ```
@@ -92,6 +90,7 @@ async def visits(request: Request) -> Response:
 - **`visitor_address` is the one function to change.** Behind a proxy, `request.client` is the proxy: return the address the app's own trusted-proxy code finds. A post without a valid address is refused, and counted nowhere.
 - **The answer is 413** for a post over 64 KB, 429 over the site's own limit, and 204 for anything else, whatever LuxAnalytics said.
 - **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors.
+- **The key must stay out of access logs too.** It travels as the Basic user name, which nginx's default log format writes (`$remote_user`): leave that out in front of LuxAnalytics.
 - **Leave both routes out** of anything that counts the site's visits on its server, and out of a cross-site request check that asks for a token: the beacon has none.
 - **Development is a website of its own,** with its own hosts and DSN, so its visits are never among the real ones.
 

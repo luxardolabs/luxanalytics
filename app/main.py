@@ -32,6 +32,7 @@ from app.core.middleware import (
 )
 from app.core.redis_client import close_redis_client
 from app.core.same_origin import SameOriginMiddleware
+from app.core.site_auth import know_websites
 from app.core.slash_redirect import SlashRedirect
 from app.core.telemetry import current_trace_ids, shutdown_tracing
 from app.core.trusted_host import AllowedHostsMiddleware
@@ -96,6 +97,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # A session-state row lost from the table comes back at a fresh generation: everyone signs in
     # again, no revoked cookie returns
     await ensure_session_generation()
+    await know_websites()
     retention = start_retention()
     logger.info("✅ Application startup completed successfully!")
 

@@ -13,8 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.client_ip import client_ip_from_request
 from app.core.dsn_auth import public_id_of
-from app.core.site_sender import accept_key, visitor_address
-from app.db.database import get_db
+from app.core.site_sender import forget_key, know_key, visitor_address
+from app.db.database import get_db, get_db_context
 from app.models.enum_model import AppKind
 from app.services.core.app_core_service import AppCoreService
 
@@ -28,6 +28,14 @@ def origin_host(origin: str | None) -> str | None:
     except ValueError:
         logger.debug("Unreadable Origin header")
         return None
+
+
+async def know_websites() -> None:
+    """Every active website's key, known before the first post: a site's server is never counted as one
+    visitor while others spend its budget on posts that are refused."""
+    async with get_db_context() as db:
+        for project_id, key in await AppCoreService(db).website_keys():
+            know_key(project_id, key)
 
 
 class SitePost(NamedTuple):
@@ -51,13 +59,17 @@ async def verify_site(
         if "\x00" in project_id
         else await AppCoreService(db).get_app_by_project_id(project_id)
     )
+    key = public_id_of(authorization)
     if app is None or app.kind != AppKind.WEB:
+        if key:
+            forget_key(project_id, key)
         raise HTTPException(status_code=404, detail="Invalid project")
     if authorization is not None:
-        key = public_id_of(authorization)
         if key is None or not secrets.compare_digest(
             key.encode(), app.public_id.encode()
         ):
+            if key:
+                forget_key(project_id, key)
             logger.warning(
                 "Web batch refused: its key is not the website's",
                 extra={"app_id": app.app_id},
@@ -65,7 +77,7 @@ async def verify_site(
             raise HTTPException(status_code=401, detail="Invalid app credentials")
         # Before the checks a visitor can fail on purpose: those posts too are counted by the visitor's
         # address, never by the server's, which every other visitor shares.
-        accept_key(project_id, key)
+        know_key(project_id, key)
     if origin_host(origin) not in app.allowed_hosts:
         logger.warning(
             "Web batch refused: its Origin is not one of the site's hosts",
