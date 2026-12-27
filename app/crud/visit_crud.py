@@ -1,0 +1,341 @@
+"""Writes `visits` and `page_views` from a website's events (docs/adrs/005).
+
+Every column is a sum, a least, a greatest, or what the first or last event says, so the rows come out the
+same in whatever order, and in however many requests, the events arrive."""
+
+from collections.abc import Collection, Sequence
+from functools import cache
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import (
+    ColumnElement,
+    Integer,
+    Select,
+    SQLColumnExpression,
+    String,
+    Subquery,
+    Text,
+    and_,
+    bindparam,
+    case,
+    cast,
+    column,
+    delete,
+    func,
+    null,
+    select,
+    text,
+    true,
+    tuple_,
+)
+from sqlalchemy.dialects.postgresql import Insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
+from app.core.visible_text import DRAWN, DRAWN_TEXT
+from app.crud._event_predicates import PATH_LENGTH, VIEWED, number_or_null
+from app.models.base_model import Base
+from app.models.event_model import Event
+from app.models.page_view_model import PageView
+from app.models.visit_model import Visit
+
+# A holder of the app's DSN can send long labels.
+LABEL_LENGTH = 200
+
+LEFT = "page_left"
+ACTIONS = ("link_clicked", "file_downloaded", "form_submitted", "action_performed")
+
+# What of the first page view a visit keeps, beside its page and device type.
+_ARRIVAL = (
+    "host",
+    "referrer_host",
+    "utm_source",
+    "utm_medium",
+    "utm_campaign",
+    "utm_term",
+    "utm_content",
+    "country",
+    "region",
+    "city",
+    "browser",
+    "os",
+)
+# The largest reported counts: a later `leave` repeats what an earlier one said, and it only grows.
+_LARGEST = (
+    "scroll_pct",
+    "load_ms",
+    "ttfb_ms",
+    "fcp_ms",
+    "lcp_ms",
+    "inp_ms",
+    "cls",
+)
+
+
+def _drawn(value: SQLColumnExpression[Any]) -> ColumnElement[str | None]:
+    """The value without the characters at its ends that draw nothing; NULL when no other is left."""
+    return func.substring(value, DRAWN_TEXT)
+
+
+def _label(value: SQLColumnExpression[Any]) -> ColumnElement[str | None]:
+    return _drawn(func.left(_drawn(value), LABEL_LENGTH))
+
+
+def _sent(some: bool) -> Subquery:
+    """The events of the website `site`, or `some` of them, those of `added`, as columns. A page with nothing visible in its
+    path is no page: `path` is NULL."""
+    # Read once per event: each `->>` would unpack all of an event's properties again.
+    keys = ("screen", "view_id", VISITOR_NOT_KEPT, "status", "visible_ms")
+    said = (
+        func.jsonb_to_record(
+            case(
+                (func.jsonb_typeof(Event.properties) == "object", Event.properties),
+                else_=func.jsonb_build_object(),
+            )
+        )
+        .table_valued(
+            *(column(key, Text) for key in (*keys, *_LARGEST, *_ARRIVAL)), name="said"
+        )
+        .render_derived(with_types=True)
+    )
+    path = func.left(said.c.screen, PATH_LENGTH)
+    chosen = [Event.app_id == bindparam("site"), Event.name != SCRIPT_FAILED]
+    if some:
+        chosen.append(Event.id.in_(bindparam("added", expanding=True)))
+    return (
+        select(
+            Event.id,
+            Event.name,
+            Event.timestamp,
+            Event.received_at,
+            func.nullif(Event.session_id, "").label("session_id"),
+            func.nullif(Event.device_id, "").label("visitor_id"),
+            said.c[VISITOR_NOT_KEPT].is_(None).label("kept"),
+            case((path.regexp_match(DRAWN), path), else_=null()).label("path"),
+            func.nullif(said.c.view_id, "").label("view_id"),
+            case(
+                (
+                    said.c.status.regexp_match("^[1-5][0-9]{2}$"),
+                    cast(said.c.status, Integer),
+                ),
+                else_=null(),
+            ).label("status"),
+            case(
+                (Event.name == LEFT, number_or_null(said.c.visible_ms)), else_=null()
+            ).label("visible_ms"),
+            *(
+                case(
+                    (Event.name == LEFT, number_or_null(said.c[key])), else_=null()
+                ).label(key)
+                for key in _LARGEST
+            ),
+            *(_label(said.c[key]).label(key) for key in _ARRIVAL),
+            _label(Event.device_type).label("device_type"),
+        )
+        .select_from(Event)
+        .join(said, true())
+        .where(*chosen)
+        # Kept apart, or the planner sorts the values as sent and cuts them afterwards.
+        .offset(0)
+        .subquery("sent")
+    )
+
+
+def _page_views(some: bool) -> Select[Any]:
+    sent = _sent(some)
+    # The visitor and the visit are in it, so no one adds to another's page view by repeating its id.
+    # Each part is hashed first: a sender chooses them, and could move a character from one to the next.
+    parts = (sent.c.session_id, sent.c.visitor_id, sent.c.path)
+    key = func.coalesce(
+        func.md5(
+            func.md5(sent.c.view_id, type_=Text).concat(
+                func.concat(*(func.md5(func.coalesce(part, "")) for part in parts))
+            )
+        ),
+        cast(sent.c.id, Text),
+    )
+    viewed = sent.c.name == VIEWED
+    rows = (
+        select(
+            bindparam("site", type_=String).label("app_id"),
+            key.label("view_key"),
+            *(sent.c[name] for name in ("path", "session_id", "visitor_id", "status")),
+            sent.c.kept.label("visitor_kept"),
+            func.count().filter(viewed).over(partition_by=key).label("views"),
+            sent.c.timestamp.label("viewed_at"),
+            sent.c.id.label("first_event_id"),
+            func.min(sent.c.received_at).over(partition_by=key).label("received_at"),
+            func.sum(sent.c.visible_ms).over(partition_by=key).label("visible_ms"),
+            *(
+                func.max(sent.c[name]).over(partition_by=key).label(name)
+                for name in _LARGEST
+            ),
+            func.row_number()
+            .over(
+                partition_by=key, order_by=(viewed.desc(), sent.c.timestamp, sent.c.id)
+            )
+            .label("nth"),
+        )
+        .where(sent.c.path.isnot(None), sent.c.name.in_((VIEWED, LEFT)))
+        .subquery("rows")
+    )
+    return (
+        select(*(rows.c[c.name] for c in PageView.__table__.columns))
+        .where(rows.c.nth == 1)
+        # One key order for every request, or two sharing keys could deadlock.
+        .order_by(rows.c.view_key)
+    )
+
+
+def _visits(some: bool) -> Select[Any]:
+    sent = _sent(some)
+    viewed = and_(sent.c.name == VIEWED, sent.c.path.isnot(None))
+    visit = sent.c.session_id
+    latest = (viewed.desc(), sent.c.timestamp.desc(), sent.c.id.desc())
+    page = case((viewed, sent.c.path), else_=null())
+    rows = (
+        select(
+            bindparam("site", type_=String).label("app_id"),
+            sent.c.session_id,
+            sent.c.visitor_id,
+            sent.c.timestamp.label("started_at"),
+            sent.c.id.label("first_event_id"),
+            func.first_value(sent.c.timestamp)
+            .over(partition_by=visit, order_by=latest)
+            .label("ended_at"),
+            func.first_value(sent.c.id)
+            .over(partition_by=visit, order_by=latest)
+            .label("last_event_id"),
+            func.min(sent.c.received_at).over(partition_by=visit).label("received_at"),
+            func.count().filter(viewed).over(partition_by=visit).label("page_views"),
+            func.count()
+            .filter(sent.c.name.in_(ACTIONS))
+            .over(partition_by=visit)
+            .label("actions"),
+            func.sum(sent.c.visible_ms).over(partition_by=visit).label("visible_ms"),
+            page.label("entry"),
+            func.first_value(page)
+            .over(partition_by=visit, order_by=latest)
+            .label("exit"),
+            *(sent.c[name] for name in (*_ARRIVAL, "device_type")),
+            func.row_number()
+            .over(
+                partition_by=visit,
+                order_by=(viewed.desc(), sent.c.timestamp, sent.c.id),
+            )
+            .label("nth"),
+        )
+        .where(
+            sent.c.kept, sent.c.session_id.isnot(None), sent.c.visitor_id.isnot(None)
+        )
+        .subquery("rows")
+    )
+    return (
+        select(*(rows.c[c.name] for c in Visit.__table__.columns))
+        .where(rows.c.nth == 1)
+        .order_by(rows.c.session_id)
+    )
+
+
+def _added(ours: ColumnElement[Any], new: ColumnElement[Any]) -> ColumnElement[Any]:
+    """The sum; NULL only when neither says anything."""
+    return func.coalesce(ours + new, ours, new)
+
+
+def _either(
+    new_wins: ColumnElement[bool], ours: Any, new: Any, names: Sequence[str]
+) -> dict[str, ColumnElement[Any]]:
+    return {name: case((new_wins, new[name]), else_=ours[name]) for name in names}
+
+
+# Built once each: making one takes longer than running it for a post's events.
+@cache
+def _merge_page_views(some: bool) -> Insert:
+    table = Base.metadata.tables["page_views"]
+    insert = pg_insert(table).from_select(
+        [c.name for c in table.columns], _page_views(some)
+    )
+    ours, new = table.c, insert.excluded
+    # The one with a view comes first, then the earlier.
+    first = tuple_(new.views == 0, new.viewed_at, new.first_event_id) < tuple_(
+        ours.views == 0, ours.viewed_at, ours.first_event_id
+    )
+    return insert.on_conflict_do_update(
+        index_elements=["app_id", "view_key"],
+        set_={
+            "views": ours.views + new.views,
+            "received_at": func.least(ours.received_at, new.received_at),
+            "visible_ms": _added(ours.visible_ms, new.visible_ms),
+            **{n: func.greatest(ours[n], new[n]) for n in _LARGEST},
+            **_either(
+                first,
+                ours,
+                new,
+                ("visitor_kept", "viewed_at", "first_event_id", "status"),
+            ),
+        },
+    )
+
+
+@cache
+def _merge_visits(some: bool) -> Insert:
+    table = Base.metadata.tables["visits"]
+    insert = pg_insert(table).from_select(
+        [c.name for c in table.columns], _visits(some)
+    )
+    ours, new = table.c, insert.excluded
+    first = tuple_(new.page_views == 0, new.started_at, new.first_event_id) < (
+        tuple_(ours.page_views == 0, ours.started_at, ours.first_event_id)
+    )
+    last = tuple_(new.page_views > 0, new.ended_at, new.last_event_id) > (
+        tuple_(ours.page_views > 0, ours.ended_at, ours.last_event_id)
+    )
+    return insert.on_conflict_do_update(
+        index_elements=["app_id", "session_id"],
+        set_={
+            "page_views": ours.page_views + new.page_views,
+            "actions": ours.actions + new.actions,
+            "received_at": func.least(ours.received_at, new.received_at),
+            "visible_ms": _added(ours.visible_ms, new.visible_ms),
+            **_either(
+                first,
+                ours,
+                new,
+                (
+                    "visitor_id",
+                    "started_at",
+                    "first_event_id",
+                    "entry",
+                    *_ARRIVAL,
+                    "device_type",
+                ),
+            ),
+            **_either(last, ours, new, ("ended_at", "last_event_id", "exit")),
+        },
+    )
+
+
+class VisitCRUD:
+    async def merge(
+        self, db: AsyncSession, app_id: str, event_ids: Collection[UUID] | None
+    ) -> None:
+        """Add the events, each stored once and merged once, to the website's rows; None is all of
+        its events."""
+        values: dict[str, Any] = {"site": app_id}
+        if event_ids is not None:
+            values["added"] = list(event_ids)
+        for merge in (_merge_page_views, _merge_visits):
+            await db.execute(merge(event_ids is not None), values)
+
+    async def rebuild(self, db: AsyncSession, app_id: str) -> None:
+        """Write the website's rows again from its events. The lock waits for every ingest that has
+        merged, and holds back the rest: their events, not yet committed, are not read here."""
+        await db.execute(text("LOCK TABLE page_views, visits IN EXCLUSIVE MODE"))
+        await db.execute(delete(PageView).where(PageView.app_id == app_id))
+        await db.execute(delete(Visit).where(Visit.app_id == app_id))
+        await self.merge(db, app_id, None)
+
+
+visit_crud = VisitCRUD()

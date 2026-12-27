@@ -14,8 +14,11 @@ from app.core.config import MAX_BATCH_EVENTS
 from app.core.constants import DEVICE_CONTEXT_KEYS
 from app.core.rate_limiter import enforce_ingest_limits, refund
 from app.core.telemetry import create_service_span, record_exception_in_span
+from app.crud.app_crud import app_crud
 from app.crud.device_crud import device_crud
 from app.crud.event_crud import EventWriteCRUD, event_crud
+from app.crud.visit_crud import visit_crud
+from app.models.enum_model import AppKind
 from app.models.event_model import Event
 from app.schemas.event_schema import (
     BatchEventRequest,
@@ -269,5 +272,10 @@ class EventCoreService:
                 stored = [row for row in device_rows[device_id] if row[1] in inserted]
                 if stored:
                     await device_crud.upsert(self.db, _latest_device_row(stored))
+
+            if inserted and await app_crud.kind_of(self.db, app_id) == AppKind.WEB:
+                await visit_crud.merge(
+                    self.db, app_id, [uuid.UUID(event_id) for event_id in inserted]
+                )
 
             return [Event(**data) for data in insert_data if data["id"] in inserted]

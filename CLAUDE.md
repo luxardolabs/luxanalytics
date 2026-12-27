@@ -123,6 +123,8 @@ app/
 │   ├── base_model.py        # Base (canonical naming_convention), UUIDMixin, TimestampMixin; UUIDBaseModel takes the emitted SoftDeleteMixin
 │   ├── event_model.py       # Event with promoted columns + properties JSONB
 │   ├── device_model.py      # Device table: one row per (app_id, device_id) install, upserted on ingest
+│   ├── page_view_model.py   # A website's page view, made from its events (ADR-005)
+│   ├── visit_model.py       # A website's visit, made from its events (ADR-005)
 │   ├── daily_total_model.py # One app's totals for a day whose events are deleted; names no one
 │   ├── enum_model.py        # AppKind: mobile or web
 │   └── app_model.py         # App registration (public_id, project_id, kind, a website's hosts)
@@ -136,7 +138,8 @@ app/
 ├── crud/
 │   ├── event_crud.py        # ALL event queries (raw SQL for analytics)
 │   ├── _event_predicates.py # The window, app and number predicates event_crud and web_crud share
-│   ├── web_crud.py          # A website's visitors, visits, pages and page timing
+│   ├── visit_crud.py        # Makes a website's visits and page_views rows from its events
+│   ├── web_crud.py          # A website's visitors, visits, pages and page timing, read from those rows
 │   ├── device_crud.py       # Device queries with time filtering
 │   ├── app_crud.py          # App CRUD
 │   ├── retention_crud.py    # What is past its retention, a day's totals, the deletes
@@ -288,6 +291,7 @@ make prod-release
 - **Retention** (ADR-001): `EVENT_RETENTION_DAYS` (unset = keep everything) and each app's `retention_days`. `app/jobs/retention_job.py` runs daily inside the app's process, one transaction per app and day: the day's `daily_totals` row, then the delete. Nothing else deletes an event but the Data page's erasure of one person, whose id goes in a form body and never in a URL, a span or a log line
 - **Event ingest** splits incoming metadata into per-event device columns (`device_id`, `device_model`, `os_version`, `app_version`, `platform`, `device_type`, `build_number`, `screen_resolution`, `locale`, `timezone`, `is_testflight`) + `properties` JSONB, and upserts the device table (each app install's latest values, keyed on `(app_id, device_id)`: the SDK's device id is shared by every app of one vendor on a phone, migration 010). There is no raw-metadata copy: `event_metadata` was dropped in migration 009
 - **Raw SQL queries** in `event_crud.py` use `CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id` pattern to handle NULL app_id filtering in PostgreSQL
+- **A website's `visits` and `page_views`** (ADR-005) are made from its events by one SQL derivation (`visit_crud.merge`), in the ingest's transaction; the Web and Journey pages read them, never `events`. Every column must come out the same whatever order the events arrive in (`tests/test_visit_rows.py`). A new column needs a migration, then `python -m app.scripts.rebuild_visits`. A test that writes events straight to the table calls `tests/website_rows.py`
 - **Journey page** requires app selection — cross-app Sankey flows are meaningless
 - **Web page** requires a website. A page route that renders the nav depends on `selected_app_kind` (or `cookie_app_kind`), or its nav shows every page; what the figures mean is in `docs/web-analytics.md`
 - **Device queries** filter on `Device.last_seen` for time range

@@ -19,6 +19,7 @@ from app.models.enum_model import AppKind
 from app.services.core.analytics_core_service import AnalyticsCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from app.services.views.dashboard_view_service import sankey_chart_config
+from tests.website_rows import derive
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -34,7 +35,7 @@ async def _seed(db: AsyncSession, rows: int, who: str, properties: str) -> None:
                now() - n * interval '10 ms', {who}, {who}, 'Desktop', 'web', {properties}
         FROM generate_series(1, {rows}) n""")
     )
-    await db.execute(text("ANALYZE events"))
+    await derive(db)
 
 
 # ── cost ──

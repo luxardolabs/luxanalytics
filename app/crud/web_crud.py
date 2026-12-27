@@ -1,21 +1,23 @@
-"""Website queries: visitors, visits, pages and page timing, from the events the beacon sends.
+"""Website queries: visitors, visits, pages and page timing, from `visits` and `page_views`, which
+visit_crud makes from the events the beacon sends.
 
 A visit is a `session_id`, a visitor a `device_id`. A browser that keeps no ids (VISITOR_NOT_KEPT) has
-new ones on every page, so its page views are counted as views and make no visitor and no visit."""
+new ones on every page, so its page views are counted as views and make no visitor and no visit. Visits
+and page views are in a time range by when they began."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import (
-    CTE,
     ColumnElement,
     Integer,
     Row,
+    SQLColumnExpression,
     Text,
     and_,
     case,
     cast,
-    column,
     desc,
     func,
     literal,
@@ -25,179 +27,79 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import VISITOR_NOT_KEPT
-from app.core.visible_text import DRAWN, DRAWN_TEXT
-from app.crud._event_predicates import Conditions, property_number, time_conditions
+from app.core.visible_text import DRAWN
+from app.crud._event_predicates import (
+    PATH_LENGTH,
+    VIEWED,
+    Conditions,
+    time_conditions,
+)
 from app.models.event_model import Event
+from app.models.page_view_model import PageView
+from app.models.visit_model import Visit
 
-# Anyone can store long paths, and a holder of the app's DSN long labels. They compress to almost nothing
-# in the table, and a sort writes them to disk whole for every visit. Every figure cuts them alike, so
-# pages that differ only later on are counted as one.
-PATH_LENGTH = 500
-LABEL_LENGTH = 200
 PAGES_SHOWN = 50
 VALUES_SHOWN = 10
 TRANSITIONS_SHOWN = 50
 NO_REFERRER = "Direct or unknown"
 
 # What each `leave` reports of its page load: milliseconds, but for the layout shift score.
-TIMINGS = ("load_ms", "ttfb_ms", "lcp_ms", "inp_ms", "cls")
-
-
-def _property(key: str) -> ColumnElement[str]:
-    value: ColumnElement[str] = Event.properties[key].astext
-    return value
-
-
-def _path() -> ColumnElement[str]:
-    return func.left(_property("screen"), PATH_LENGTH)
-
-
-def _drawn(value: ColumnElement[Any]) -> ColumnElement[str | None]:
-    """The value without the characters at its ends that draw nothing; NULL when no other is left."""
-    return func.substring(value, DRAWN_TEXT)
-
-
-def _label(value: ColumnElement[Any]) -> ColumnElement[str | None]:
-    """A value to count visits by, of at most LABEL_LENGTH characters."""
-    return _drawn(func.left(_drawn(value), LABEL_LENGTH))
-
-
-def _on_a_page(app_id: str, hours: int, name: str) -> Conditions:
-    """The window's events of one name that say which page they are about."""
-    return [*time_conditions(hours, app_id, name), _path().regexp_match(DRAWN)]
+TIMINGS = {
+    "load_ms": PageView.load_ms,
+    "ttfb_ms": PageView.ttfb_ms,
+    "lcp_ms": PageView.lcp_ms,
+    "inp_ms": PageView.inp_ms,
+    "cls": PageView.cls,
+}
 
 
 def page_views(app_id: str, hours: int) -> Conditions:
-    """What every figure counts as a page view."""
-    return _on_a_page(app_id, hours, "screen_viewed")
+    """The events every figure counts as a page view, for a query over events."""
+    path = func.left(Event.properties["screen"].astext, PATH_LENGTH)
+    return [*time_conditions(hours, app_id, VIEWED), path.regexp_match(DRAWN)]
 
 
-def _kept() -> Conditions:
-    """Events of a browser that keeps its ids: the page views that make visitors and visits."""
-    return [
-        _property(VISITOR_NOT_KEPT).is_(None),
-        Event.session_id != "",
-        Event.device_id != "",
-    ]
+def _in_range(table: type[PageView | Visit], hours: int) -> ColumnElement[bool]:
+    if hours <= 0:
+        return true()
+    return table.received_at >= datetime.now(UTC) - timedelta(hours=hours)
 
 
-def _page_view_id() -> ColumnElement[str]:
-    """What ties the events of one page view together; an event without one stands alone. Hashed,
-    since a holder of the app's DSN chooses its length."""
-    return func.coalesce(
-        func.md5(func.nullif(_property("view_id"), "")), cast(Event.id, Text)
-    )
+def _viewed(app_id: str, hours: int) -> Conditions:
+    return [PageView.app_id == app_id, _in_range(PageView, hours), PageView.views > 0]
 
 
-# What of a visit's first page view the breakdowns count, beside its page and device type.
-_ARRIVAL = (
-    "referrer_host",
-    "utm_source",
-    "utm_medium",
-    "utm_campaign",
-    "country",
-    "region",
-    "city",
-    "browser",
-    "os",
+def _visited(app_id: str, hours: int) -> Conditions:
+    return [Visit.app_id == app_id, _in_range(Visit, hours), Visit.page_views > 0]
+
+
+# Of a browser that keeps its ids: the page views that make visitors and visits.
+_KEPT = and_(
+    PageView.visitor_kept,
+    PageView.session_id.isnot(None),
+    PageView.visitor_id.isnot(None),
 )
 
 
-def _visits(app_id: str, hours: int) -> CTE:
-    """One row per visit: how it arrived (its first page view), its last page and its page views.
-    Labels are as sent, cut to twice what is shown: visits_by trims each different one once."""
-    # Read once per event: each `->>` would unpack all of an event's properties again.
-    sent = (
-        func.jsonb_to_record(
-            case(
-                (
-                    func.jsonb_typeof(Event.properties) == "object",
-                    Event.properties,
-                ),
-                else_=func.jsonb_build_object(),
-            )
-        )
-        .table_valued(
-            *(column(key, Text) for key in ("screen", VISITOR_NOT_KEPT, *_ARRIVAL)),
-            name="sent",
-        )
-        .render_derived(with_types=True)
-    )
-    path = func.left(sent.c.screen, PATH_LENGTH)
-    views = (
-        select(
-            Event.session_id,
-            Event.timestamp,
-            Event.received_at,
-            Event.id,
-            path.label("path"),
-            *(func.left(sent.c[key], 2 * LABEL_LENGTH).label(key) for key in _ARRIVAL),
-            func.left(Event.device_type, 2 * LABEL_LENGTH).label("device_type"),
-        )
-        .select_from(Event)
-        .join(sent, true())
-        .where(
-            *time_conditions(hours, app_id, "screen_viewed"),
-            Event.session_id != "",
-            Event.device_id != "",
-            path.regexp_match(DRAWN),
-            sent.c[VISITOR_NOT_KEPT].is_(None),
-        )
-        # Kept apart, or the planner sorts the values as sent and cuts them afterwards.
-        .offset(0)
-        .subquery("views")
-    )
-    in_order = (views.c.timestamp, views.c.received_at, views.c.id)
-    ranked = (
-        select(
-            views.c.path.label("entry"),
-            func.last_value(views.c.path)
-            .over(
-                partition_by=views.c.session_id,
-                order_by=in_order,
-                range_=(None, None),
-            )
-            .label("exit"),
-            func.count().over(partition_by=views.c.session_id).label("views"),
-            func.row_number()
-            .over(partition_by=views.c.session_id, order_by=in_order)
-            .label("nth"),
-            *(views.c[key] for key in (*_ARRIVAL, "device_type")),
-        )
-    ).subquery("ranked")
-    return select(ranked).where(ranked.c.nth == 1).cte("visits")
+def _joined(
+    separator: str, *values: SQLColumnExpression[Any]
+) -> ColumnElement[str | None]:
+    return func.nullif(func.concat_ws(separator, *values), "")
 
 
-def _joined(separator: str, *values: ColumnElement[Any]) -> ColumnElement[str | None]:
-    return func.nullif(func.concat_ws(separator, *map(_label, values)), "")
-
-
-# The breakdowns: the visit's columns each one counts, and the value it shows for them. NULL is no
-# value, and leaves the visit out.
-_BREAKDOWNS: dict[
-    str, tuple[tuple[str, ...], Callable[..., ColumnElement[str | None]]]
-] = {
-    "entry": (("entry",), lambda path: path),
-    "exit": (("exit",), lambda path: path),
-    "referrer": (
-        ("referrer_host",),
-        lambda host: func.coalesce(_label(host), NO_REFERRER),
+# What each breakdown shows for a visit. NULL is no value, and leaves the visit out.
+_BREAKDOWNS: dict[str, ColumnElement[Any]] = {
+    "entry": Visit.entry.expression,
+    "exit": Visit.exit.expression,
+    "referrer": func.coalesce(Visit.referrer_host, NO_REFERRER),
+    "campaign": _joined(" / ", Visit.utm_source, Visit.utm_medium, Visit.utm_campaign),
+    "country": Visit.country.expression,
+    "city": case(
+        (Visit.city.isnot(None), _joined(", ", Visit.city, Visit.region, Visit.country))
     ),
-    "campaign": (
-        ("utm_source", "utm_medium", "utm_campaign"),
-        lambda *tags: _joined(" / ", *tags),
-    ),
-    "country": (("country",), _label),
-    "city": (
-        ("city", "region", "country"),
-        lambda city, *rest: case(
-            (_label(city).isnot(None), _joined(", ", city, *rest))
-        ),
-    ),
-    "browser": (("browser",), _label),
-    "os": (("os",), _label),
-    "device_type": (("device_type",), _label),
+    "browser": Visit.browser.expression,
+    "os": Visit.os.expression,
+    "device_type": Visit.device_type.expression,
 }
 
 
@@ -206,34 +108,30 @@ class WebCRUD:
         self, db: AsyncSession, app_id: str, hours: int
     ) -> Row[int, int, int]:
         """(page views, those of browsers that keep no id, visitors)."""
-        kept = _property(VISITOR_NOT_KEPT).is_(None)
+        views = func.coalesce(func.sum(PageView.views), 0)
+        unkept = func.sum(PageView.views).filter(~PageView.visitor_kept)
         return (
             await db.execute(
                 select(
-                    func.count(),
-                    func.count().filter(~kept),
-                    func.count(func.distinct(Event.device_id)).filter(*_kept()),
-                ).where(*page_views(app_id, hours))
+                    cast(views, Integer),
+                    cast(func.coalesce(unkept, 0), Integer),
+                    func.count(func.distinct(PageView.visitor_id)).filter(_KEPT),
+                ).where(*_viewed(app_id, hours))
             )
         ).one()
 
     async def returning_visitors(
         self, db: AsyncSession, app_id: str, hours: int
     ) -> int:
-        """The window's visitors who made more than one visit, in the window or before it, as far
+        """The range's visitors who made more than one visit, in the range or before it, as far
         back as events are kept."""
-        # One pass over every page view held, with no join: a lookup of each visitor's other events
+        # One pass over every visit held, with no join: a lookup of each visitor's other visits
         # costs the square of what one visitor sends.
         returned = (
-            select(Event.device_id)
-            .where(*page_views(app_id, hours=0), *_kept())
-            .group_by(Event.device_id)
-            .having(
-                and_(
-                    func.min(Event.session_id) != func.max(Event.session_id),
-                    *(func.bool_or(inside) for inside in time_conditions(hours)),
-                )
-            )
+            select(Visit.visitor_id)
+            .where(*_visited(app_id, hours=0))
+            .group_by(Visit.visitor_id)
+            .having(and_(func.count() > 1, func.bool_or(_in_range(Visit, hours))))
             .subquery("returned")
         )
         result = await db.execute(select(func.count()).select_from(returned))
@@ -243,14 +141,13 @@ class WebCRUD:
         self, db: AsyncSession, app_id: str, hours: int
     ) -> Row[int, int, float | None]:
         """(visits, those of a single page view, page views per visit)."""
-        visits = _visits(app_id, hours)
         return (
             await db.execute(
                 select(
                     func.count(),
-                    func.count().filter(visits.c.views == 1),
-                    func.avg(visits.c.views),
-                ).select_from(visits)
+                    func.count().filter(Visit.page_views == 1),
+                    func.avg(Visit.page_views),
+                ).where(*_visited(app_id, hours))
             )
         ).one()
 
@@ -259,33 +156,19 @@ class WebCRUD:
     ) -> dict[str, list[tuple[str, int]]]:
         """{dimension: its `limit` commonest (value, visits)}. A visit that lacks one is left out of
         it, but for the referrer: a visit without one is counted as NO_REFERRER."""
-        visits = _visits(app_id, hours)
         commonest = []
-        for name, (keys, shown) in _BREAKDOWNS.items():
-            columns = [visits.c[key] for key in keys]
-            alike = (
-                select(*columns, func.count().label("visits"))
-                .group_by(*columns)
-                # Kept apart, or the planner trims every visit's labels to filter before it groups.
-                .offset(0)
-                .subquery()
-            )
-            values = (
-                select(
-                    shown(*(alike.c[key] for key in keys)).label("value"),
-                    alike.c.visits,
-                )
-            ).subquery()
+        for name, shown in _BREAKDOWNS.items():
+            value = shown.label("value")
             commonest.append(
                 select(
                     select(
                         literal(name, Text).label("dimension"),
-                        values.c.value,
-                        cast(func.sum(values.c.visits), Integer).label("visits"),
+                        value,
+                        func.count().label("visits"),
                     )
-                    .where(values.c.value.isnot(None))
-                    .group_by(values.c.value)
-                    .order_by(desc("visits"), values.c.value)
+                    .where(*_visited(app_id, hours), shown.isnot(None))
+                    .group_by(value)
+                    .order_by(desc("visits"), value)
                     .limit(limit)
                     .subquery()
                 )
@@ -304,18 +187,17 @@ class WebCRUD:
         self, db: AsyncSession, app_id: str, hours: int
     ) -> list[Row[str, int, int]]:
         """(path, page views, visitors) of the PAGES_SHOWN most viewed pages."""
-        screen = _path()
         result = await db.execute(
             select(
-                screen.label("path"),
-                func.count().label("views"),
-                func.count(func.distinct(Event.device_id))
-                .filter(*_kept())
+                PageView.path,
+                cast(func.sum(PageView.views), Integer).label("views"),
+                func.count(func.distinct(PageView.visitor_id))
+                .filter(_KEPT)
                 .label("visitors"),
             )
-            .where(*page_views(app_id, hours))
-            .group_by(screen)
-            .order_by(desc("views"), screen)
+            .where(*_viewed(app_id, hours))
+            .group_by(PageView.path)
+            .order_by(desc("views"), PageView.path)
             .limit(PAGES_SHOWN)
         )
         return list(result.all())
@@ -324,18 +206,17 @@ class WebCRUD:
         self, db: AsyncSession, app_id: str, hours: int
     ) -> list[tuple[str, str, int]]:
         """(page, next page, times) of the TRANSITIONS_SHOWN commonest moves inside a visit."""
-        path = _path()
         moves = (
             select(
-                path.label("next_page"),
-                func.lag(path)
+                PageView.path.label("next_page"),
+                func.lag(PageView.path)
                 .over(
-                    partition_by=Event.session_id,
-                    order_by=(Event.timestamp, Event.received_at, Event.id),
+                    partition_by=PageView.session_id,
+                    order_by=(PageView.viewed_at, PageView.first_event_id),
                 )
                 .label("page"),
             )
-            .where(*page_views(app_id, hours), *_kept())
+            .where(*_viewed(app_id, hours), _KEPT)
             .subquery("moves")
         )
         result = await db.execute(
@@ -355,70 +236,50 @@ class WebCRUD:
         paths: Sequence[str] | None = None,
     ) -> list[Row[str | None, int, float, float, float]]:
         """(path, page views measured, average, median and longest visible ms) of `paths`, or one row
-        with no path over the whole site. A page hidden more than once reports each stretch: a page
-        view's time is their sum."""
-        screen = _path()
-        seen = (
-            select(
-                screen.label("path"),
-                func.sum(property_number("visible_ms")).label("ms"),
-            )
-            .where(
-                *_on_a_page(app_id, hours, "page_left"),
-                *([screen.in_(paths)] if paths is not None else []),
-            )
-            .group_by(screen, _page_view_id())
-            .subquery("seen")
-        )
-        path = seen.c.path if paths is not None else literal(None, Text)
+        with no path over the whole site."""
+        path = PageView.path if paths is not None else literal(None, Text)
+        seen = PageView.visible_ms
         query = (
             select(
                 path.label("path"),
                 func.count().label("views"),
-                func.avg(seen.c.ms).label("average"),
-                func.percentile_cont(0.5).within_group(seen.c.ms).label("median"),
-                func.max(seen.c.ms).label("longest"),
+                func.avg(seen).label("average"),
+                func.percentile_cont(0.5).within_group(seen).label("median"),
+                func.max(seen).label("longest"),
             )
-            .where(seen.c.ms.isnot(None))
+            .where(
+                PageView.app_id == app_id, _in_range(PageView, hours), seen.isnot(None)
+            )
             .having(func.count() > 0)
         )
         if paths is not None:
-            query = query.group_by(seen.c.path)
+            query = query.where(PageView.path.in_(paths)).group_by(PageView.path)
         return list((await db.execute(query)).all())
 
     async def page_timings(
         self, db: AsyncSession, app_id: str, hours: int
     ) -> list[Row[Any]]:
         """(whole_site, path, loads, each of TIMINGS at its 75th percentile): the whole site first,
-        then the PAGES_SHOWN pages loaded most. Every `leave` of a page view repeats its latest
-        timings, which only grow, so a load's is the largest."""
-        screen = _path()
-        loads = (
-            select(
-                screen.label("path"),
-                *(func.max(property_number(key)).label(key) for key in TIMINGS),
-            )
-            .where(
-                *_on_a_page(app_id, hours, "page_left"),
-                func.coalesce(*(property_number(key) for key in TIMINGS)).isnot(None),
-            )
-            .group_by(screen, _page_view_id())
-            .subquery("loads")
-        )
-        whole_site = func.grouping(loads.c.path)
+        then the PAGES_SHOWN pages loaded most."""
+        whole_site = func.grouping(PageView.path)
         query = (
             select(
                 (whole_site == 1).label("whole_site"),
-                loads.c.path,
+                PageView.path,
                 func.count().label("loads"),
                 *(
-                    func.percentile_cont(0.75).within_group(loads.c[key]).label(key)
-                    for key in TIMINGS
+                    func.percentile_cont(0.75).within_group(timing).label(key)
+                    for key, timing in TIMINGS.items()
                 ),
             )
-            .group_by(func.rollup(loads.c.path))
+            .where(
+                PageView.app_id == app_id,
+                _in_range(PageView, hours),
+                func.coalesce(*TIMINGS.values()).isnot(None),
+            )
+            .group_by(func.rollup(PageView.path))
             .having(func.count() > 0)
-            .order_by(desc("whole_site"), desc("loads"), loads.c.path)
+            .order_by(desc("whole_site"), desc("loads"), PageView.path)
             .limit(PAGES_SHOWN + 1)
         )
         return list((await db.execute(query)).all())

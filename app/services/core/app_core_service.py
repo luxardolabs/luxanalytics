@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.telemetry import create_service_span, record_exception_in_span
 from app.crud.app_crud import app_crud
+from app.crud.visit_crud import visit_crud
 from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.schemas.app_schema import AppCreate, AppRow, AppStats, AppUpdate
@@ -55,7 +56,14 @@ class AppCoreService:
                 if not await app_crud.exists_by_app_id(self.db, app_data.app_id):
                     raise
                 return None
+            if created.kind == AppKind.WEB:
+                # An HMAC key takes events before any app holds its id.
+                await self.rebuild_visits(created.app_id)
             return AppRow.model_validate(created)
+
+    async def rebuild_visits(self, app_id: str) -> None:
+        with create_service_span("AppCoreService", "rebuild_visits", app_id=app_id):
+            await visit_crud.rebuild(self.db, app_id)
 
     async def get_app_by_public_id(self, public_id: str) -> App | None:
         with create_service_span("AppCoreService", "get_app_by_public_id"):

@@ -10,3 +10,4 @@ LuxAnalytics is open source, so each ADR says what an operator can configure, an
 | [002](002-what-is-collected-and-what-never-is.md) | What is collected, what never is, and who decides on consent                 | Accepted | Yes   |
 | [003](003-a-website-serves-its-own-beacon.md)     | A website serves the beacon from its own domain                              | Accepted | Yes   |
 | [004](004-a-website-records-what-visitors-do.md)  | A website records what visitors do and what goes wrong, by name and place    | Accepted | Yes   |
+| [005](005-a-website-keeps-a-row-per-visit.md)     | A website keeps a row per visit and per page view, made from its events      | Accepted | Yes   |

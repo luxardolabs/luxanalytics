@@ -18,6 +18,7 @@ from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.services.core.analytics_core_service import AnalyticsCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
+from tests.website_rows import derive
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -44,7 +45,7 @@ async def _seed(
         FROM generate_series(1, {rows}) n""")
     )
     if analyze:
-        await db.execute(text("ANALYZE events"))
+        await derive(db)
 
 
 async def _cost(db: AsyncSession, run: Callable[[], Awaitable[Any]]) -> dict[str, Any]:

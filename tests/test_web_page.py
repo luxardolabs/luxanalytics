@@ -12,6 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.crud.visit_crud import visit_crud
 from app.crud.web_crud import NO_REFERRER, PAGES_SHOWN
 from app.models.app_model import App
 from app.models.enum_model import AppKind
@@ -60,9 +61,10 @@ async def _store(
     **properties: Any,
 ) -> None:
     moment = (at or START) + timedelta(seconds=after)
+    event_id = uuid4()
     await db.execute(
         insert(Event).values(
-            id=uuid4(),
+            id=event_id,
             app_id=app_id,
             name=name,
             timestamp=moment,
@@ -74,6 +76,8 @@ async def _store(
             properties={"screen": path, "view_id": uuid4().hex, **properties},
         )
     )
+    if app_id == SITE:
+        await visit_crud.merge(db, app_id, [event_id])
 
 
 async def _view(db: AsyncSession, path: str, **event: Any) -> None:
@@ -198,6 +202,7 @@ async def test_a_batch_that_arrives_late_keeps_the_order_of_its_visit(
                 properties={"screen": path},
             )
         )
+    await visit_crud.merge(db, SITE, None)
     visits = await WebAnalyticsCoreService(db).visits_by(SITE, 24)
     assert (visits["entry"], visits["exit"]) == ([("/first", 1)], [("/third", 1)])
 

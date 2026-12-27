@@ -19,6 +19,7 @@ from app.crud.web_crud import web_crud
 from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
+from tests.website_rows import derive
 
 pytestmark = pytest.mark.db
 SITE = "www"
@@ -53,7 +54,7 @@ async def _seed(
 
 
 async def _settle(db: AsyncSession) -> None:
-    await db.execute(text("ANALYZE events"))
+    await derive(db)
     await db.execute(text("SET LOCAL work_mem = '8MB'"))
 
 
@@ -192,17 +193,12 @@ async def test_temp_files_of_long_view_ids(db: AsyncSession, length: int) -> Non
         assert written <= 5 * size, f"{written:,} bytes written, {size:,} stored"
 
 
-async def test_the_breakdowns_cost_little_more_than_the_visits(
-    db: AsyncSession,
-) -> None:
-    """150,000 ordinary page views: nine breakdowns beside a count of the same visits (the control)."""
+async def test_the_web_page_is_quick_on_a_busy_site(db: AsyncSession) -> None:
+    """150,000 ordinary page views in 50,000 visits: everything the page asks for, together."""
     await _seed(db, 150_000, "'d' || (n % 40000)", "'s' || (n / 3)")
     await _settle(db)
     runs = [await _measure(db) for _ in range(2)]
-    visits, breakdowns = (
-        min(r[k] for r in runs) for k in ("visit_counts", "visits_by")
-    )
-    assert breakdowns < 3 * visits, (visits, breakdowns)
+    assert min(sum(run.values()) for run in runs) < 2, runs
 
 
 async def _post(client: AsyncClient, visit: str, **fields: Any) -> None:

@@ -13,6 +13,8 @@ from app.models.app_model import App
 from app.models.daily_total_model import DailyTotal
 from app.models.device_model import Device
 from app.models.event_model import Event
+from app.models.page_view_model import PageView
+from app.models.visit_model import Visit
 
 # Held by the transaction that deletes a day: one at a time, whichever process runs it.
 _PURGE_LOCK = 205_001
@@ -148,16 +150,28 @@ class RetentionCRUD:
         )
 
     async def delete_day(self, db: AsyncSession, app_id: str, day: date) -> int:
-        """Delete the app's events of one day whose totals are stored; the rows deleted."""
+        """Delete the app's events of one day whose totals are stored, and a website's page views and
+        visits that began by the end of it; the events deleted."""
+        stored = (
+            select(DailyTotal.day)
+            .where(DailyTotal.app_id == app_id, DailyTotal.day == day)
+            .exists()
+        )
+        for table in (PageView, Visit):
+            await db.execute(
+                delete(table).where(
+                    table.app_id == app_id,
+                    table.received_at < _day_start(day + timedelta(days=1)),
+                    stored,
+                )
+            )
         deleted = (
             delete(Event)
             .where(
                 Event.app_id == app_id,
                 Event.received_at >= _day_start(day),
                 Event.received_at < _day_start(day + timedelta(days=1)),
-                select(DailyTotal.day)
-                .where(DailyTotal.app_id == app_id, DailyTotal.day == day)
-                .exists(),
+                stored,
             )
             .returning(Event.id)
             .cte("deleted")

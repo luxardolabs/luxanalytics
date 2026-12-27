@@ -16,6 +16,8 @@ from sqlalchemy.orm import InstrumentedAttribute
 
 from app.models.device_model import Device
 from app.models.event_model import Event
+from app.models.page_view_model import PageView
+from app.models.visit_model import Visit
 
 LINKED_IDS_SHOWN = 50
 
@@ -86,8 +88,8 @@ class ErasureCRUD:
     async def erase(
         self, db: AsyncSession, person: str, app_id: str | None
     ) -> tuple[int, int]:
-        """Delete every event that carries the id, its device rows, and the row of any device whose
-        every event carries it. Returns (events, devices) deleted. The devices go first, while their
+        """Delete every event that carries the id, its device rows, the row of any device whose
+        every event carries it, and each website visit it had a part in. Returns (events, devices) deleted. The devices go first, while their
         events still say whose they are, and in SQL: a client chooses how many a user id is on."""
         about = _about(person, app_id)
         own = [Device.device_id == person]
@@ -112,6 +114,23 @@ class ErasureCRUD:
             ~someone_elses.exists(),
         )
         devices += await _delete(db, emptied, Device.device_id)
+        visited = (
+            select(Event.app_id, Event.session_id)
+            .where(*about, Event.session_id.isnot(None))
+            .distinct()
+            .cte("visited")
+        )
+        for table in (PageView, Visit):
+            theirs = [table.visitor_id == person]
+            if app_id:
+                theirs.append(table.app_id == app_id)
+            await db.execute(delete(table).where(*theirs))
+            await db.execute(
+                delete(table).where(
+                    table.app_id == visited.c.app_id,
+                    table.session_id == visited.c.session_id,
+                )
+            )
         events = await _delete(db, delete(Event).where(*about), Event.id)
         return events, devices
 

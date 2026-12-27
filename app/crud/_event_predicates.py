@@ -9,6 +9,11 @@ from app.models.event_model import Event
 # A WHERE clause as built by time_conditions(): SQLAlchemy boolean predicates, AND-ed by callers.
 Conditions = list[ColumnElement[bool]]
 
+# A page view, or a mobile app's screen view.
+VIEWED = "screen_viewed"
+# Anyone can send long paths. All are cut alike, so pages that differ only later on count as one.
+PATH_LENGTH = 500
+
 
 def time_conditions(
     hours: int, app_id: str | None = None, event_name: str | None = None
@@ -25,12 +30,16 @@ def time_conditions(
     return conditions
 
 
-def property_number(key: str) -> ColumnElement[float]:
-    """A property as a number when it is one (`150`, `12.5`), else NULL, which the aggregates
-    skip. A metadata value is whatever the SDK sent, so a plain CAST would fail the whole page on
-    one "abc", or on a fraction too long for a double. A Swift Double prints up to 17 digits."""
-    raw = Event.properties[key].astext
+def number_or_null(raw: ColumnElement[str]) -> ColumnElement[float]:
+    """The text as a number when it is one (`150`, `12.5`), else NULL, which the aggregates skip. A
+    metadata value is whatever the SDK sent, so a plain CAST would fail the whole page on one "abc",
+    or on a fraction too long for a double. A Swift Double prints up to 17 digits."""
     return case(
         (raw.regexp_match(r"^[0-9]{1,12}(\.[0-9]{1,30})?$"), cast(raw, Float)),
         else_=null(),
     )
+
+
+def property_number(key: str) -> ColumnElement[float]:
+    """A property as a number, or NULL (number_or_null)."""
+    return number_or_null(Event.properties[key].astext)
