@@ -17,8 +17,8 @@
                     {{ kv_pair("From", visit.source) }}
                     {{ kv_pair("Place", visit.place) }}
                     {{ kv_pair("With", visit.with) }}
-                    {{ kv_pair("Pages", visit.pages) }}
-                    {{ kv_pair("Actions", visit.actions) }}
+                    {{ kv_pair("Pages", visit.pages | string) }}
+                    {{ kv_pair("Actions", visit.actions | string) }}
                     {{ kv_pair("Time visible", (visit.seconds | duration) if visit.seconds is not none else none) }}
                 {% endcall %}
             {% endcall %}

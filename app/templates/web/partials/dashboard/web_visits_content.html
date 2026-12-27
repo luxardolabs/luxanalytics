@@ -9,7 +9,7 @@
 {% include "partials/dashboard/web_filter_bar.html" %}
 {% if visits %}
 {% include "partials/dashboard/web_visits_table.html" %}
-{{ pagination_controls(pagination, pagination_base_url, query_params) }}
+<div class="overflow-x-auto">{{ pagination_controls(pagination, pagination_base_url, query_params) }}</div>
 {% else %}
 {{ empty_state("No Visits", description="No visits match in the selected time range", icon_name="globe-alt") }}
 {% endif %}

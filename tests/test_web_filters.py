@@ -393,6 +393,15 @@ async def test_a_visit_of_another_app_or_of_none_is_not_shown(
     assert "/pricing" not in page.text
 
 
+async def test_a_visit_names_its_referrer_beside_its_campaign(
+    dashboard_client: AsyncClient, db: AsyncSession, site: App
+) -> None:
+    await _view(db, "/", "v1", referrer_host="reddit.com", utm_source="mail")
+    page = await dashboard_client.get(f"/dashboard/web/visit/v1?app_id={SITE}")
+    assert "From reddit.com, mail" in _text(page.text)
+    assert "Actions 0" in _text(page.text)
+
+
 async def test_a_visit_without_end_is_cut_and_says_so(
     dashboard_client: AsyncClient, db: AsyncSession, site: App
 ) -> None:

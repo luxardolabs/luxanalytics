@@ -374,7 +374,10 @@ class WebViewService:
             "with": ", ".join(
                 part for part in (visit.device_type, visit.browser, visit.os) if part
             ),
-            "source": campaign or visit.referrer_host or NO_REFERRER,
+            "source": ", ".join(
+                part for part in (visit.referrer_host, campaign) if part
+            )
+            or NO_REFERRER,
             "entry": visit.entry,
             "pages": visit.page_views,
             "actions": visit.actions,
