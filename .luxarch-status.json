@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.391.0",
+  "guard_version": "0.391.1",
   "repo": "/repo",
   "targets": [
     {
@@ -3964,6 +3964,6 @@
     "XPASS": 0,
     "INERT": 40
   },
-  "commit": "d605e4e7508ca4b13193299bcc1f59f55782812e",
-  "generated_at": "2026-12-27T00:06:25Z"
+  "commit": "d90bf198d449bb207fc0c82e681dbfa72cd7bbf1",
+  "generated_at": "2026-12-27T01:58:55Z"
 }
