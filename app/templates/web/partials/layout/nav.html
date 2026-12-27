@@ -24,7 +24,7 @@
             </div>
 
             {# Page Nav #}
-            <div class="hidden md:flex items-center gap-1 flex-1 min-w-0 overflow-x-auto">
+            <div class="hidden md:flex items-center gap-1 flex-1 min-w-0 overflow-x-auto [justify-content:safe_center]">
                 {% for page in nav.pages %}
                 <a href="{{ page.url }}"
                    class="px-3 py-1.5 rounded-md text-sm transition-colors

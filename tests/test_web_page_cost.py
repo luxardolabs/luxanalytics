@@ -97,28 +97,50 @@ async def site(db: AsyncSession) -> App:
     return app
 
 
-def _queries(db: AsyncSession) -> dict[str, Callable[[], Awaitable[Any]]]:
+def _queries(
+    db: AsyncSession, **filters: str
+) -> dict[str, Callable[[], Awaitable[Any]]]:
     paths = [f"/page/{n}" for n in range(50)]
     return {
-        "view_counts": lambda: web_crud.view_counts(db, last_hours(SITE, 24)),
-        "returning": lambda: web_crud.returning_visitors(db, last_hours(SITE, 24)),
-        "visit_counts": lambda: web_crud.visit_counts(db, last_hours(SITE, 24)),
-        "visits_by": lambda: web_crud.visits_by(db, last_hours(SITE, 24)),
-        "pages": lambda: web_crud.pages(db, last_hours(SITE, 24)),
-        "transitions": lambda: web_crud.transitions(db, last_hours(SITE, 24)),
-        "time_site": lambda: web_crud.time_on_page(db, last_hours(SITE, 24)),
-        "time_pages": lambda: web_crud.time_on_page(db, last_hours(SITE, 24), paths),
-        "page_timings": lambda: web_crud.page_timings(db, last_hours(SITE, 24)),
-        "timeline": lambda: web_crud.timeline(db, last_hours(SITE, 24), "1hour"),
-        "missing": lambda: web_crud.visits_by_missing_page(db, last_hours(SITE, 24)),
-        "actions": lambda: web_crud.visits_by_action(db, last_hours(SITE, 24)),
-        "visits": lambda: web_crud.visits(db, last_hours(SITE, 24), skip=0, limit=10),
+        "view_counts": lambda: web_crud.view_counts(
+            db, last_hours(SITE, 24, **filters)
+        ),
+        "returning": lambda: web_crud.returning_visitors(
+            db, last_hours(SITE, 24, **filters)
+        ),
+        "visit_counts": lambda: web_crud.visit_counts(
+            db, last_hours(SITE, 24, **filters)
+        ),
+        "visits_by": lambda: web_crud.visits_by(db, last_hours(SITE, 24, **filters)),
+        "pages": lambda: web_crud.pages(db, last_hours(SITE, 24, **filters)),
+        "transitions": lambda: web_crud.transitions(
+            db, last_hours(SITE, 24, **filters)
+        ),
+        "time_site": lambda: web_crud.time_on_page(db, last_hours(SITE, 24, **filters)),
+        "time_pages": lambda: web_crud.time_on_page(
+            db, last_hours(SITE, 24, **filters), paths
+        ),
+        "page_timings": lambda: web_crud.page_timings(
+            db, last_hours(SITE, 24, **filters)
+        ),
+        "timeline": lambda: web_crud.timeline(
+            db, last_hours(SITE, 24, **filters), "1hour"
+        ),
+        "missing": lambda: web_crud.visits_by_missing_page(
+            db, last_hours(SITE, 24, **filters)
+        ),
+        "actions": lambda: web_crud.visits_by_action(
+            db, last_hours(SITE, 24, **filters)
+        ),
+        "visits": lambda: web_crud.visits(
+            db, last_hours(SITE, 24, **filters), skip=0, limit=10
+        ),
     }
 
 
-async def _measure(db: AsyncSession) -> dict[str, float]:
+async def _measure(db: AsyncSession, **filters: str) -> dict[str, float]:
     found = {}
-    for name, run in _queries(db).items():
+    for name, run in _queries(db, **filters).items():
         began = time.monotonic()
         await run()
         found[name] = round(time.monotonic() - began, 2)
@@ -203,6 +225,13 @@ async def test_the_web_page_is_quick_on_a_busy_site(db: AsyncSession) -> None:
     await _settle(db)
     runs = [await _measure(db) for _ in range(2)]
     assert min(sum(run.values()) for run in runs) < 2, runs
+    for filters in (
+        {"saw": "/page/7"},
+        {"country": "Germany", "referrer": "host7.example"},
+        {"country": "Germany"},
+    ):
+        runs = [await _measure(db, **filters) for _ in range(2)]
+        assert min(sum(run.values()) for run in runs) < 3, (filters, runs)
 
 
 async def _post(client: AsyncClient, visit: str, **fields: Any) -> None:
