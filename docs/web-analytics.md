@@ -144,19 +144,29 @@ Every one also holds `screen` (the path), `view_id`, `host` (of the page) and `b
 
 Select the website in the dashboard's app menu. The **Web** page shows its visits, **Journey** how visitors move between its pages, and **Events** each event as it was stored.
 
-| Figure                 | Means                                                                                                             |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Visitors               | Different visitor ids in the time range                                                                           |
-| Returning visitors     | Those with more than one visit, in the range or before it, as far back as events are kept. The others are **new** |
-| Visits, bounce rate    | Different visit ids, and the share of them with a single page view                                                |
-| Entry and exit pages   | The first and last page of each visit                                                                             |
-| Referrers, campaigns   | Visits by how they arrived: the host and the `utm_*` tags of their first page view                                |
-| Places, browsers, etc. | Visits, by their first page view                                                                                  |
-| Time on page           | The median of the time a page view was visible. A page that never reported being left is not measured             |
-| Page timing            | The 75th percentile, coloured by the bounds of [Web Vitals](https://web.dev/articles/vitals)                      |
+- **All websites.** With All Apps selected, the Web page lists every website with its visits.
+- **Filters.** Click a referrer, page, country or any other row to see only the visits it counts; click it again, or its tag at the top, to undo it. Filters add up, and a filter picks **whole visits**: filtering on `/pricing` shows everything those visitors looked at.
+- **Days.** Pick a time range, or whole days (UTC) with **From** and **to**. Clicking the chart picks the days under the pointer.
+- **Visits.** The visits behind the figures are listed below them, and each opens to its pages and actions in order. **Visits** at the top lists them all.
+- **Links.** The address holds the website, the range and the filters, so any view can be bookmarked. A web server's access log keeps addresses too, a filtered page path among them.
+
+| Figure                 | Means                                                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Visitors               | Different visitor ids in the time range                                                                                  |
+| Returning visitors     | Those with more than one visit by the end of the range, as far back as events are kept. The others are **new**           |
+| Visits, bounce rate    | Different visit ids, and the share of them with a single page view                                                       |
+| Entry and exit pages   | The first and last page of each visit                                                                                    |
+| Referrers, campaigns   | Visits by how they arrived: the host and the `utm_*` tags of their first page view                                       |
+| Places, browsers, etc. | Visits, by their first page view                                                                                         |
+| Acted, did something   | The share of visits that followed a link to another site, downloaded a file, sent a form or did something the site names |
+| Pages not found        | Visits by the pages they asked for that answered 404 or 410                                                              |
+| Time on page           | The median of the time a page view was visible. A page that never reported being left is not measured                    |
+| Page timing            | The 75th percentile, coloured by the bounds of [Web Vitals](https://web.dev/articles/vitals)                             |
 
 - **A browser that keeps no id** would be a new visitor on every page. Its page views count as page views and in the pages' views, and make no visitor, no visit and no step in a journey; the page says how many there were.
 - **A long path** is cut to 500 characters, so pages that differ only after that are counted as one.
+- **The period before** is as long as the range and ends where it begins; a day still running is compared with as much time before it. There is no comparison when the website was not yet counted, or its events are already deleted, for part of that period. Shares change in points (`pts`), the other figures in percent.
+- **A filter leaves out browsers that keep no id**, because they have no visit to pick.
 - **A visit or page view across the start of the time range** belongs to the range it began in, whole. Its time is the server's when its first event arrived.
 
 ## Limits of the numbers

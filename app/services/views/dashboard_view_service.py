@@ -30,7 +30,11 @@ from app.core.visible_text import blank
 from app.models.enum_model import AppKind
 from app.schemas.event_schema import EventInDB
 from app.services.core.analytics_core_service import AnalyticsCoreService
-from app.services.views.web_filter_view_service import WebPageAddress
+from app.services.views.web_filter_view_service import (
+    WebPageAddress,
+    web_page_context,
+    web_selection,
+)
 from app.web.template_filters import friendly_name
 
 # The cookie the nav app selector sets (POST /set-app-context).
@@ -880,7 +884,7 @@ class DashboardViewService:
             data = await self._core.get_user_journey_analytics(
                 app_id=app_id,
                 hours=hours,
-                selection=website.selection(app_id) if website else None,
+                selection=web_selection(website, app_id) if website else None,
             )
             words = WEBSITE_WORDS if kind is AppKind.WEB else MOBILE_WORDS
             # The heatmap grows a row per screen; its height is layout data the view decides.
@@ -912,7 +916,7 @@ class DashboardViewService:
                 hours,
                 {
                     **data,
-                    **(website.page_context("journey") if website else {}),
+                    **(web_page_context(website, "journey") if website else {}),
                     "requires_app": False,
                     "words": words,
                     "dwell_columns": [

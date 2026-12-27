@@ -96,6 +96,7 @@ app/
 │   ├── system_router.py     # /, /set-app-context, /metrics
 │   └── auth_router.py       # Login/logout
 ├── web/
+│   ├── web_query.py         # A website page's address (range, days, filters) as a dependency
 │   ├── app_kind.py          # The page's app's kind (mobile, web), for the nav and the website pages
 │   ├── templates.py         # Shared Jinja2 templates instance (globals: version, static_version)
 │   └── template_filters.py  # Custom Jinja2 filters (from LuxWX)
@@ -109,6 +110,7 @@ app/
 │   ├── logging_config.py    # Fleet stdlib JSON logging (luxarch --emit logging)
 │   ├── telemetry.py         # Emitted tracing module (luxarch --emit telemetry): configure_tracing, the span helpers every service uses (create_service_span, record_exception_in_span), redacting exporter
 │   ├── instrumentation.py   # The app's instrumentors (SQLAlchemy) + the OTEL settings the tracing module reads
+│   ├── timeline.py          # A chart's time buckets: their size for a window, their starts, the empty ones
 │   ├── metrics.py           # /metrics body: default registry; db_pool_* gauges set per scrape
 │   ├── constants.py         # App constants
 │   └── middleware/
@@ -137,7 +139,7 @@ app/
 │   └── app_schema.py        # App Pydantic schemas
 ├── crud/
 │   ├── event_crud.py        # ALL event queries (raw SQL for analytics)
-│   ├── _event_predicates.py # The window, app and number predicates event_crud and web_crud share
+│   ├── _event_predicates.py # The predicates and expressions the CRUDs share
 │   ├── visit_crud.py        # Makes a website's visits and page_views rows from its events
 │   ├── web_crud.py          # A website's visitors, visits, pages and page timing, read from those rows
 │   ├── device_crud.py       # Device queries with time filtering
@@ -152,7 +154,8 @@ app/
 │   │   ├── event_core_service.py      # EventCoreService: ingest splits metadata → promoted cols + properties
 │   │   └── app_core_service.py        # AppCoreService: app management
 │   └── views/                         # The web seam: shapes template context (*_view_service.py)
-│       ├── web_view_service.py        # WebViewService: the Web page
+│       ├── web_view_service.py        # WebViewService: the Web page, its visits and one visit
+│       ├── web_filter_view_service.py # WebPageAddress: a website page's range and filters, and the links that change them
 │       └── dashboard_view_service.py  # DashboardViewService
 ├── templates/web/             # The fleet-canonical web template root (Jinja loader dir)
 │   ├── layouts/base.html    # Unified layout (Tailwind, HTMX, Alpine, Chart.js, ECharts)
@@ -293,7 +296,8 @@ make prod-release
 - **Raw SQL queries** in `event_crud.py` use `CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id` pattern to handle NULL app_id filtering in PostgreSQL
 - **A website's `visits` and `page_views`** (ADR-005) are made from its events by one SQL derivation (`visit_crud.merge`), in the ingest's transaction; the Web and Journey pages read them, never `events`. Every column must come out the same whatever order the events arrive in (`tests/test_visit_rows.py`). A new column needs a migration, then `python -m app.scripts.rebuild_visits`. A test that writes events straight to the table calls `tests/website_rows.py`
 - **Journey page** requires app selection — cross-app Sankey flows are meaningless
-- **Web page** requires a website. A page route that renders the nav depends on `selected_app_kind` (or `cookie_app_kind`), or its nav shows every page; what the figures mean is in `docs/web-analytics.md`
+- **A website's pages take one `WebSelection`** (website, start, end, filters) from their address (`WebQuery`): a new filter is a field there, a dimension of `web_crud`'s `FILTERS` and a tag in `web_filter_view_service.py`. A filter picks whole visits
+- **Web page** requires a website, and lists them all under All Apps. A page route that renders the nav depends on `selected_app_kind` (or `cookie_app_kind`), or its nav shows every page; what the figures mean is in `docs/web-analytics.md`
 - **Device queries** filter on `Device.last_seen` for time range
 - **LoggingMiddleware** has early return for non-API routes to prevent body stream consumption on Python 3.14
 - **Body limits**: nginx holds every body to 10 MB (`RequestSizeLimitMiddleware` is disabled); `FormBodyLimitMiddleware` refuses a web route's body past 64 KB before it is parsed, which is before the sign-in check; ingest refuses a request over 50,000 metadata entries (413) before validating it

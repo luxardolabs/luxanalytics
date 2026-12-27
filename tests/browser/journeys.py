@@ -69,6 +69,7 @@ FRAGMENTS: dict[str, str] = {
     "/dashboard/features/content": "the page's content",
     "/dashboard/journey/content": "the page's content",
     "/dashboard/web/content": "the page's content",
+    "/dashboard/web/visits/content": "the page's content",
     "/dashboard/feedback/content": "the page's content",
     "/dashboard/explorer/content": "the page's content",
 }
@@ -111,6 +112,35 @@ def test_a_time_pill_is_selected_and_reloads_the_page_for_its_window(
         expect(pill).to_have_class(SELECTED)
         expect(other).not_to_have_class(SELECTED)
         expect(user_page).to_have_url(re.compile(rf"[?&]hours={hours}\b"))
+
+
+def test_a_websites_filter_is_a_link_and_its_dates_a_form(user_page: Page) -> None:
+    """On whatever websites the stack holds: the filter's tag, the dates and Back need no visits."""
+    user_page.goto("/dashboard/web?app_id=")
+    websites = user_page.locator("#page-content table a")
+    if not websites.count():
+        expect(user_page.get_by_text("Website Selection Required")).to_be_visible()
+        return
+    websites.first.click()
+    expect(user_page).to_have_url(re.compile(r"[?&]app_id=[^&]"))
+    unfiltered = user_page.url
+
+    user_page.goto(f"{unfiltered}&referrer=nobody.example")
+    tag = user_page.get_by_role("link", name=re.compile("From: nobody.example"))
+    expect(tag).to_be_visible()
+    expect(user_page.get_by_text("match these filters")).to_be_visible()
+
+    user_page.get_by_label("From", exact=True).fill("2026-01-01")
+    user_page.get_by_label("to", exact=True).fill("2026-01-02")
+    user_page.get_by_role("button", name="Show days").click()
+    expect(user_page).to_have_url(re.compile("from=2026-01-01&to=2026-01-02"))
+    expect(tag).to_be_visible()
+
+    tag.click()
+    expect(tag).to_have_count(0)
+    expect(user_page).to_have_url(re.compile("from=2026-01-01&to=2026-01-02"))
+    user_page.go_back()
+    expect(tag).to_be_visible()
 
 
 def test_the_copy_button_copies_the_dsn_then_resets(user_page: Page) -> None:

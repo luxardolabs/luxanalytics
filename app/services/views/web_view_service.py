@@ -24,7 +24,15 @@ from app.schemas.web_analytics_schema import (
 from app.services.core.app_core_service import AppCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from app.services.views.dashboard_view_service import panel_url, timeline_chart_config
-from app.services.views.web_filter_view_service import WebPageAddress
+from app.services.views.web_filter_view_service import (
+    WebPageAddress,
+    days_url,
+    toggle_url,
+    web_page_context,
+    web_path,
+    web_selection,
+    web_url,
+)
 
 Context = dict[str, Any]
 
@@ -184,7 +192,7 @@ class WebViewService:
         """A website's visits; every website's totals for All Apps; any other selection is asked to
         pick a website."""
         with create_service_span("WebViewService", "web_context", app_id=self._app_id):
-            page = self._address.page_context("web")
+            page = web_page_context(self._address, "web")
             if self._app_id is None:
                 websites = await self._websites()
                 return {
@@ -194,7 +202,7 @@ class WebViewService:
                 }
             if kind is not AppKind.WEB:
                 return {**page, "requires_website": True, "websites": []}
-            selection = self._address.selection(self._app_id)
+            selection = web_selection(self._address, self._app_id)
             summary = await self._web.summary(selection)
             shown = {**page, "requires_website": False, "websites": []}
             if not summary.views:
@@ -226,7 +234,7 @@ class WebViewService:
                 ],
                 "visits": [self._visit(visit) for visit in newest],
                 "visits_total": total,
-                "visits_url": self._address.url(_VISITS_PAGE),
+                "visits_url": web_url(self._address, _VISITS_PAGE),
                 **self._timings(await self._web.page_timings(selection)),
             }
 
@@ -235,10 +243,10 @@ class WebViewService:
         with create_service_span(
             "WebViewService", "visits_context", app_id=self._app_id
         ):
-            context = self._address.page_context("web_visits")
+            context = web_page_context(self._address, "web_visits")
             if self._app_id is None or kind is not AppKind.WEB:
                 return {**context, "requires_website": True}
-            selection: WebSelection = self._address.selection(self._app_id)
+            selection: WebSelection = web_selection(self._address, self._app_id)
             visits, pagination = await fetch_page(
                 partial(self._web.visits, selection),
                 page=page,
@@ -249,14 +257,17 @@ class WebViewService:
                 "requires_website": False,
                 "visits": [self._visit(visit) for visit in visits],
                 "pagination": pagination,
-                "pagination_base_url": self._address.path(_VISITS_PAGE),
-                "query_params": self._address.params(),
+                "pagination_base_url": web_path(self._address, _VISITS_PAGE),
+                "query_params": self._address.params,
             }
 
     async def visit_context(self, session_id: str) -> Context:
         """One visit's pages and actions, in order."""
         with create_service_span(
-            "WebViewService", "visit_context", app_id=self._app_id
+            "WebViewService",
+            "visit_context",
+            app_id=self._app_id,
+            session_id=session_id,
         ):
             found = (
                 await self._web.visit(self._app_id, session_id)
@@ -295,7 +306,7 @@ class WebViewService:
             rows = [
                 {
                     "name": names[app_id],
-                    "url": self._address.url(_PAGE, app_id=app_id),
+                    "url": web_url(self._address, _PAGE, app_id=app_id),
                     "visitors": site.visitors,
                     "visits": site.visits,
                     "change": _change(site.visits, before[app_id].visits)
@@ -310,8 +321,8 @@ class WebViewService:
 
     def _link(self, name: str, value: str) -> Context:
         return {
-            "url": self._address.toggle_url(_PAGE, name, value),
-            "active": self._address.filters.get(name) == value,
+            "url": toggle_url(self._address, _PAGE, name, value),
+            "active": self._address.query.filters.get(name) == value,
         }
 
     def _rows(self, name: str, values: list[ValueVisits]) -> list[Context]:
@@ -341,8 +352,11 @@ class WebViewService:
             "point_urls": None
             if one_day
             else [
-                self._address.days_url(
-                    _PAGE, point.start, point.end - timedelta(microseconds=1)
+                days_url(
+                    self._address,
+                    _PAGE,
+                    point.start,
+                    point.end - timedelta(microseconds=1),
                 )
                 for point in points
             ],
