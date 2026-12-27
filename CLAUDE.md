@@ -97,6 +97,7 @@ app/
 │   └── auth_router.py       # Login/logout
 ├── web/
 │   ├── web_query.py         # A website page's address (range, days, filters) as a dependency
+│   ├── web_page_address.py  # The same address as links: a filter added or taken away, other days, the other pages
 │   ├── app_kind.py          # The page's app's kind (mobile, web), for the nav and the website pages
 │   ├── templates.py         # Shared Jinja2 templates instance (globals: version, static_version)
 │   └── template_filters.py  # Custom Jinja2 filters (from LuxWX)
@@ -155,7 +156,6 @@ app/
 │   │   └── app_core_service.py        # AppCoreService: app management
 │   └── views/                         # The web seam: shapes template context (*_view_service.py)
 │       ├── web_view_service.py        # WebViewService: the Web page, its visits and one visit
-│       ├── web_filter_view_service.py # WebPageAddress: a website page's range and filters, and the links that change them
 │       └── dashboard_view_service.py  # DashboardViewService
 ├── templates/web/             # The fleet-canonical web template root (Jinja loader dir)
 │   ├── layouts/base.html    # Unified layout (Tailwind, HTMX, Alpine, Chart.js, ECharts)
@@ -296,7 +296,7 @@ make prod-release
 - **Raw SQL queries** in `event_crud.py` use `CAST(:app_id AS VARCHAR) IS NULL OR app_id = :app_id` pattern to handle NULL app_id filtering in PostgreSQL
 - **A website's `visits` and `page_views`** (ADR-005) are made from its events by one SQL derivation (`visit_crud.merge`), in the ingest's transaction; the Web and Journey pages read them, never `events`. Every column must come out the same whatever order the events arrive in (`tests/test_visit_rows.py`). A new column needs a migration, then `python -m app.scripts.rebuild_visits`. A test that writes events straight to the table calls `tests/website_rows.py`
 - **Journey page** requires app selection — cross-app Sankey flows are meaningless
-- **A website's pages take one `WebSelection`** (website, start, end, filters) from their address (`WebQuery`): a new filter is a field there, a dimension of `web_crud`'s `FILTERS` and a tag in `web_filter_view_service.py`. A filter picks whole visits
+- **A website's pages take one `WebSelection`** (website, start, end, filters) from their address (`WebQuery`): a new filter is a field there, a dimension of `web_crud`'s `FILTERS` and a tag in `app/web/web_page_address.py`. A filter picks whole visits
 - **Web page** requires a website, and lists them all under All Apps. A page route that renders the nav depends on `selected_app_kind` (or `cookie_app_kind`), or its nav shows every page; what the figures mean is in `docs/web-analytics.md`
 - **Device queries** filter on `Device.last_seen` for time range
 - **LoggingMiddleware** has early return for non-API routes to prevent body stream consumption on Python 3.14

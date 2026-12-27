@@ -429,7 +429,7 @@ class WebCRUD:
         app_ids: Collection[str],
         start: datetime | None,
         end: datetime,
-    ) -> list[Row[Any]]:
+    ) -> list[Row[str, int, int, int, int]]:
         """(app_id, visits, bounces, acted, visitors) of each website that had a visit."""
         result = await db.execute(
             select(
@@ -447,8 +447,7 @@ class WebCRUD:
             )
             .group_by(Visit.app_id)
         )
-        rows: Sequence[Row[Any]] = result.all()
-        return list(rows)
+        return list(result.all())
 
     async def pages(
         self, db: AsyncSession, selection: WebSelection

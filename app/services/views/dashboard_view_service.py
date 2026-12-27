@@ -30,12 +30,12 @@ from app.core.visible_text import blank
 from app.models.enum_model import AppKind
 from app.schemas.event_schema import EventInDB
 from app.services.core.analytics_core_service import AnalyticsCoreService
-from app.services.views.web_filter_view_service import (
+from app.web.template_filters import friendly_name
+from app.web.web_page_address import (
     WebPageAddress,
     web_page_context,
     web_selection,
 )
-from app.web.template_filters import friendly_name
 
 # The cookie the nav app selector sets (POST /set-app-context).
 APP_CONTEXT_COOKIE = "analytics_app_id"

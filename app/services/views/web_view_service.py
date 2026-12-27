@@ -24,7 +24,7 @@ from app.schemas.web_analytics_schema import (
 from app.services.core.app_core_service import AppCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from app.services.views.dashboard_view_service import panel_url, timeline_chart_config
-from app.services.views.web_filter_view_service import (
+from app.web.web_page_address import (
     WebPageAddress,
     days_url,
     toggle_url,
