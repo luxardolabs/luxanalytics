@@ -12,7 +12,7 @@ The contract between a client (the Swift SDK, [luxardolabs/luxanalytics-swift](h
 
 A DSN reads `https://PUBLIC_ID@HOST/api/v1/events/PROJECT_ID`. Each app registered in the dashboard (Apps) gets one. There is no API-key mode.
 
-A website's visits come through the beacon and an endpoint of their own: [web-analytics.md](web-analytics.md).
+A website's visits come through the beacon and an endpoint of their own: [web-analytics.md](web-analytics.md). The routes here refuse a website's key.
 
 **HMAC.** Three headers: `X-Key-ID` (the key id in the server's `HMAC_KEYS`), `X-Timestamp` (Unix seconds) and `X-HMAC-Signature` (lowercase hex). The signature is `HMAC-SHA256(secret, body_bytes + timestamp_string)`, over the body exactly as sent, so over the **compressed** bytes when the body is compressed. The request is refused (401) when `X-Timestamp` is more than `EVENT_TIMESTAMP_FUTURE_TOLERANCE` (60 s) from the server's clock in either direction, and with 403 when the key id names an app that is marked Inactive or deleted in the dashboard (a key with no registered app is accepted). An HMAC client's clock must be within a minute of real time; the DSN path has no such check.
 

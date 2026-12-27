@@ -213,9 +213,9 @@ volumes:
     external: true
   luxanalytics_redis_data:
     name: ${REDIS_VOLUME:?set REDIS_VOLUME in .env.<env>}
-  # Holds a file anyone can download again.
+  # `make geoip` writes to the default name. The suite sets its own: its teardown removes its volumes.
   luxanalytics_geoip:
-    name: luxanalytics_geoip
+    name: ${GEOIP_VOLUME:-luxanalytics_geoip}
 
 networks:
   # The fleet's shared network (make network creates it on a fresh host).

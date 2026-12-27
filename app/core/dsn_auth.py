@@ -7,6 +7,7 @@ from fastapi import Depends, Header, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
+from app.models.enum_model import AppKind
 from app.services.core.app_core_service import AppCoreService
 
 logger = logging.getLogger(__name__)
@@ -64,7 +65,8 @@ async def extract_app_from_dsn(
     # The public_id is this route's whole credential, so no log line carries it, whether it was
     # accepted or refused.
     app = await AppCoreService(db).get_app_by_public_id(public_id)
-    if not app:
+    # A website's key opens its own endpoint alone (docs/adrs/006).
+    if not app or app.kind == AppKind.WEB:
         logger.warning("Invalid public_id")
         raise HTTPException(status_code=401, detail="Invalid app credentials")
 
@@ -125,7 +127,10 @@ async def verify_project_dsn(
         raise HTTPException(status_code=401, detail="Invalid authorization") from e
 
     auth_public_id = decoded.split(":")[0]
-    if not secrets.compare_digest(auth_public_id.encode(), app.public_id.encode()):
+    # A website's key opens its own endpoint alone (docs/adrs/006).
+    if app.kind == AppKind.WEB or not secrets.compare_digest(
+        auth_public_id.encode(), app.public_id.encode()
+    ):
         # Neither key is logged: a prefix of the accepted one is credential material.
         logger.warning(
             "Invalid public_id for project", extra={"project_id": project_id}

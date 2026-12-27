@@ -219,7 +219,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         # The real client behind the proxy; request.client is nginx for every caller.
         # Read here and never logged (docs/adrs/002-what-is-collected-and-what-never-is.md).
         client_ip = (
-            budget_address(request)
+            budget_address(
+                request, path.removeprefix(self.site_prefix).partition("/")[0]
+            )
             if self.site_prefix and path.startswith(self.site_prefix)
             else client_ip_from_request(request)
         )

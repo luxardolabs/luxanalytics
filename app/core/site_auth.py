@@ -53,6 +53,19 @@ async def verify_site(
     )
     if app is None or app.kind != AppKind.WEB:
         raise HTTPException(status_code=404, detail="Invalid project")
+    if authorization is not None:
+        key = public_id_of(authorization)
+        if key is None or not secrets.compare_digest(
+            key.encode(), app.public_id.encode()
+        ):
+            logger.warning(
+                "Web batch refused: its key is not the website's",
+                extra={"app_id": app.app_id},
+            )
+            raise HTTPException(status_code=401, detail="Invalid app credentials")
+        # Before the checks a visitor can fail on purpose: those posts too are counted by the visitor's
+        # address, never by the server's, which every other visitor shares.
+        accept_key(project_id, key)
     if origin_host(origin) not in app.allowed_hosts:
         logger.warning(
             "Web batch refused: its Origin is not one of the site's hosts",
@@ -61,18 +74,14 @@ async def verify_site(
         raise HTTPException(status_code=403, detail="Origin not allowed")
     if authorization is None:
         return SitePost(app.app_id, client_ip_from_request(request))
-    key = public_id_of(authorization)
-    if key is None or not secrets.compare_digest(key.encode(), app.public_id.encode()):
-        logger.warning(
-            "Web batch refused: its key is not the website's",
-            extra={"app_id": app.app_id},
-        )
-        raise HTTPException(status_code=401, detail="Invalid app credentials")
     address = visitor_address(request)
     if address is None:
         # Counted by the server's own, every visitor would share one place and one budget.
+        logger.warning(
+            "Web batch refused: X-Visitor-Address is not one valid address",
+            extra={"app_id": app.app_id},
+        )
         raise HTTPException(
             status_code=400, detail="X-Visitor-Address must be the visitor's address"
         )
-    accept_key(key)
     return SitePost(app.app_id, address)

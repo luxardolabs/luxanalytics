@@ -16,7 +16,9 @@ The address a proxy forwards is believed only from the proxies in `TRUSTED_PROXI
 
 - **The website's key says who is speaking.** The site's server sends it as the Basic user name, and the visitor's address in `X-Visitor-Address`. Beside the right key that address is used for the location and for every limit the post meets.
 - **A wrong key is refused** (401), and so is a right one without exactly one valid address (400). Counting the post by the server's address would look as if it worked.
-- **The request limit runs before the database is asked,** so it believes a key only for 60 seconds after the endpoint accepted it, and only on the website endpoint. Any other post is counted by the address it came from. Each process remembers for itself.
+- **The request limit runs before the database is asked,** so it believes a key only for 60 seconds after the endpoint found it right, and only on that website's endpoint. Any other post is counted by the address it came from. Each process remembers for itself.
+- **The key is judged first.** A post that a visitor made to be refused, with another `Origin` say, is still counted by that visitor's address, so nobody can spend the server's budget for the others.
+- **The key opens this endpoint alone.** The SDK's event routes refuse a website's key, so nothing goes around what ADR-002 keeps out, a user id among it.
 - **The key replaces no other check.** The `Origin` must still be one of the website's hosts, and the limits per visitor and per website still hold.
 - **Nothing more is kept.** The address is not stored or logged, as ADR-002 promises.
 - **Without a key nothing changes:** a site may use its proxy instead.
@@ -26,7 +28,7 @@ What an operator configures: which of the two a site uses. The website's panel s
 ## Consequences
 
 - A site is set up in its own app, with one secret setting, and no proxy in front of it changes.
-- A website's DSN is a secret, unlike its project id. Whoever holds it can name any address, and so go around the limits per address for that one website; the limit per website still bounds them.
+- A website's DSN is a secret, unlike its project id. Whoever holds it can name any address, and so go around the limits per address for that one website; the limit per website still bounds the events they can store.
 - After a restart, or a quiet minute, a site's first post is counted by its server's address.
 
 ## Alternatives considered

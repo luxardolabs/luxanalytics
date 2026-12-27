@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Request, Response
+from starlette.requests import ClientDisconnect
 
 DSN = urlsplit(os.environ.get("LUXANALYTICS_DSN", ""))
 SERVER = f"{DSN.scheme}://{DSN.netloc.rpartition('@')[2]}"
@@ -43,19 +44,20 @@ def visitor_address(request: Request) -> str:
 @router.get("/_lx/b.js", include_in_schema=False)
 async def beacon() -> Response:
     if DSN.username and script["until"] < time.monotonic():
+        # One request asks; the others get the copy in hand. If it fails, one asks again in a minute.
+        script["until"] = time.monotonic() + 60
         try:
             async with asyncio.timeout(SECONDS):
                 answer = await client.get(f"{SERVER}/static/js/beacon.js")
             answer.raise_for_status()
             script.update(body=answer.content, until=time.monotonic() + 3600)
         except (httpx.HTTPError, TimeoutError):
-            # Keep the last one, and ask again in a minute.
-            script["until"] = time.monotonic() + 60
-    age = 3600 if script["body"] else 60
+            pass
+    cache = "public, max-age=3600" if script["body"] else "no-store"
     return Response(
         script["body"],
         media_type="text/javascript",
-        headers={"Cache-Control": f"public, max-age={age}"},
+        headers={"Cache-Control": cache},
     )
 
 
@@ -63,10 +65,13 @@ async def beacon() -> Response:
 async def visits(request: Request) -> Response:
     # Put this app's own rate limit on this route: 120 a minute for each visitor is plenty.
     body = b""
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_BODY:
-            return Response(status_code=413)
+    try:
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_BODY:
+                return Response(status_code=413)
+    except ClientDisconnect:
+        return Response(status_code=204)
     if DSN.username:
         # Only these: not the cookies, the browser's Authorization or the Referer.
         headers = {
@@ -92,7 +97,7 @@ async def visits(request: Request) -> Response:
 
 **2. Which pages.** Let the server decide, once per page: the DSN is set, the page may be counted, and the visitor agreed. Print the tag only then, and mark a page that may be counted, so that the code behind "accept" knows it too. Steps 2 to 5 below are the same for every site.
 
-To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a host missing from the website's list, or a refused DSN, which LuxAnalytics logs.
+To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a host missing from the website's list, another website's DSN, or no valid visitor address: LuxAnalytics logs a warning that says which.
 
 ## Setting up a site from its proxy
 

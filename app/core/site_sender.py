@@ -3,8 +3,8 @@
 
 One server sends every visitor's posts, from one address. With the website's key it names the visitor's
 own, in X-Visitor-Address, and that address is believed. The limit in front of the sign-in checks cannot
-ask the database, so it believes a key that was accepted a moment ago; any other post, the first of a
-server's among them, is counted by the address it came from."""
+ask the database, so it believes a key that was right for that website a moment ago; any other post, the
+first of a server's among them, is counted by the address it came from."""
 
 import hashlib
 import time
@@ -18,13 +18,13 @@ from app.core.dsn_auth import public_id_of
 VISITOR_ADDRESS_HEADER = "x-visitor-address"
 ACCEPTED_SECONDS = 60.0
 
-# {digest of an accepted key: when it stops being believed}. Only an accepted key enters, so it holds as
+# {digest of a website and its key: when it stops being believed}. Only a right key enters, so it holds as
 # many as there are websites.
 _accepted: dict[str, float] = {}
 
 
-def _digest(key: str) -> str:
-    return hashlib.sha256(key.encode()).hexdigest()
+def _digest(project_id: str, key: str) -> str:
+    return hashlib.sha256(f"{project_id}:{key}".encode()).hexdigest()
 
 
 def visitor_address(request: Request) -> str | None:
@@ -36,15 +36,19 @@ def visitor_address(request: Request) -> str | None:
         return None
 
 
-def accept_key(key: str) -> None:
-    """The website's key was checked against the database."""
-    _accepted[_digest(key)] = time.monotonic() + ACCEPTED_SECONDS
+def accept_key(project_id: str, key: str) -> None:
+    """The key is that website's: it was checked against the database."""
+    _accepted[_digest(project_id, key)] = time.monotonic() + ACCEPTED_SECONDS
 
 
-def budget_address(request: Request) -> str:
-    """The address the request limit counts a post to a website by."""
+def budget_address(request: Request, project_id: str) -> str:
+    """The address the request limit counts a post to that website by."""
     address = visitor_address(request)
     key = public_id_of(request.headers.get("authorization"))
-    if address and key and _accepted.get(_digest(key), 0.0) > time.monotonic():
+    if (
+        address
+        and key
+        and _accepted.get(_digest(project_id, key), 0.0) > time.monotonic()
+    ):
         return address
     return client_ip_from_request(request)

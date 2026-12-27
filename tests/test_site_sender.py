@@ -21,6 +21,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import site_sender
 from app.core.config import settings
 from app.core.redis_client import get_redis_client
 from app.models.app_model import App
@@ -38,6 +39,7 @@ CHROME = (
     "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 )
 VISITOR = "203.0.113.77"
+ATTACKER = "203.0.113.66"
 GUIDE = Path(__file__).parents[1] / "docs" / "web-analytics.md"
 
 
@@ -322,12 +324,15 @@ def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[str], Ex
     return run
 
 
-def _browser(example: Example) -> AsyncClient:
+def _shop(example: Example) -> FastAPI:
     shop = FastAPI()
     shop.include_router(example["router"])
-    return AsyncClient(
-        transport=ASGITransport(app=shop, client=(VISITOR, 40000)), base_url=ORIGIN
-    )
+    return shop
+
+
+def _browser(example: Example) -> AsyncClient:
+    transport = ASGITransport(app=_shop(example), client=(VISITOR, 40000))
+    return AsyncClient(transport=transport, base_url=ORIGIN)
 
 
 def _dsn(site: App) -> str:
@@ -410,3 +415,244 @@ async def test_the_guides_app_does_not_notice_that_analytics_is_gone(
             script = await browser.get("/_lx/b.js")
     assert answer.status_code == 204
     assert (script.status_code, script.content) == (200, b"")
+
+
+# ── what one visitor can do to the others ──
+
+
+async def _visit(
+    example: Example, address: str, origin: str = ORIGIN, agent: str = CHROME
+) -> int:
+    transport = ASGITransport(app=_shop(example), client=(address, 40000))
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        answer = await browser.post(
+            "/_lx/e", json=_batch(), headers={"Origin": origin, "User-Agent": agent}
+        )
+    return answer.status_code
+
+
+@pytest.mark.parametrize("attack", [0, 100], ids=["control", "one-attacker"])
+async def test_one_visitor_does_not_silence_a_quiet_site(
+    client: AsyncClient,
+    db: AsyncSession,
+    site: App,
+    start: Callable[[str], Example],
+    attack: int,
+) -> None:
+    example = start(_dsn(site))
+    example["visits"].__globals__["client"] = client
+    for _ in range(attack):  # under the 120 a minute the guide calls plenty
+        await _visit(example, ATTACKER, origin="https://evil.example")
+    for n in range(10):
+        assert await _visit(example, f"198.51.100.{n}") == 204
+    assert await _stored(db) == 10
+
+
+@pytest.mark.parametrize("burst", [0, 20], ids=["control", "one-attacker"])
+async def test_one_visitor_does_not_keep_a_quiet_site_silent(
+    client: AsyncClient,
+    db: AsyncSession,
+    site: App,
+    start: Callable[[str], Example],
+    monkeypatch: pytest.MonkeyPatch,
+    burst: int,
+) -> None:
+    """The same for three windows, on a small clock: 20 requests in 5 seconds for 100 in 60."""
+    monkeypatch.setattr(settings, "RATE_LIMIT_REQUESTS", 20)
+    monkeypatch.setattr(settings, "RATE_LIMIT_WINDOW", 5)
+    monkeypatch.setattr(site_sender, "ACCEPTED_SECONDS", 5.0)
+    example = start(_dsn(site))
+    example["visits"].__globals__["client"] = client
+    loop = asyncio.get_running_loop()
+    for window in range(3):
+        began = loop.time()
+        for _ in range(burst):
+            await _visit(example, ATTACKER, origin="https://evil.example")
+        await asyncio.sleep(1)
+        for n in range(3):
+            await _visit(example, f"198.51.100.{10 * window + n}")
+        # Until the burst's last request has left the window.
+        await asyncio.sleep(max(0.0, began + 7 - loop.time()))
+    assert await _stored(db) == 9
+
+
+@pytest.mark.parametrize(
+    ("path", "refusal"),
+    [
+        ("/api/v2/web/{project}/events", 403),
+        ("/api/v2/events/{project}", 401),
+        ("/api/v1/events/{project}", 401),
+        ("/api/v2/events/public", 401),
+        ("/api/v1/events/public", 401),
+    ],
+)
+async def test_the_key_opens_no_way_around_the_websites_endpoint(
+    client: AsyncClient, db: AsyncSession, site: App, path: str, refusal: int
+) -> None:
+    """The SDK's routes check no Origin and store the user id they are sent."""
+    event = {
+        "name": "screen_viewed",
+        "timestamp": "2026-12-26T12:00:00Z",
+        "user_id": "jane@example.com",
+        "metadata": {"device_id": uuid4().hex, "platform": "web"},
+    }
+    answer = await client.post(
+        path.format(project=site.project_id),
+        json=event,
+        headers={
+            "Authorization": _basic(site.public_id),
+            "X-Visitor-Address": ATTACKER,
+            "Origin": "https://evil.example",
+            "User-Agent": CHROME,
+        },
+    )
+    assert (answer.status_code, await _stored(db)) == (refusal, 0), answer.text
+
+
+@pytest.mark.parametrize("with_key", [False, True], ids=["control", "key-of-another"])
+async def test_a_websites_key_buys_no_requests_at_another_website(
+    client: AsyncClient, site: App, other_site: App, with_key: bool
+) -> None:
+    key = _basic(site.public_id)
+    first = await client.post(
+        f"/api/v2/web/{site.project_id}/events",
+        json=_batch(),
+        headers={
+            "Authorization": key,
+            "X-Visitor-Address": "198.51.100.250",
+            "Origin": ORIGIN,
+            "User-Agent": CHROME,
+        },
+    )
+    assert first.status_code == 204
+    codes = []
+    for n in range(150):
+        headers = {
+            "X-Visitor-Address": f"192.0.2.{n}",
+            "Origin": "https://evil.example",
+        }
+        if with_key:
+            headers["Authorization"] = key
+        answer = await client.post(
+            f"/api/v2/web/{other_site.project_id}/events", json={}, headers=headers
+        )
+        codes.append(answer.status_code)
+    assert codes[-1] == 429, codes
+
+
+@pytest.mark.parametrize("cause", ["control-wrong-key", "no-address"])
+async def test_a_site_that_counts_nothing_can_read_why_in_the_log(
+    client: AsyncClient, site: App, caplog: pytest.LogCaptureFixture, cause: str
+) -> None:
+    """ "No visit at all is a host missing from the website's list, or a refused DSN"."""
+    key = "nope" if cause == "control-wrong-key" else site.public_id
+    with caplog.at_level(logging.INFO):
+        answer = await client.post(
+            f"/api/v2/web/{site.project_id}/events",
+            json=_batch(),
+            headers={
+                "Authorization": _basic(key),
+                "X-Visitor-Address": "",
+                "Origin": ORIGIN,
+                "User-Agent": CHROME,
+            },
+        )
+    assert answer.status_code in (400, 401)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings, "refused, and nothing in the log says so"
+
+
+async def _raw(
+    example: Example,
+    headers: list[tuple[bytes, bytes]],
+    chunks: list[bytes],
+    *,
+    done: bool,
+) -> int:
+    messages: list[dict[str, Any]] = [
+        {
+            "type": "http.request",
+            "body": chunk,
+            "more_body": not (done and n == len(chunks) - 1),
+        }
+        for n, chunk in enumerate(chunks)
+    ]
+    sent: list[Any] = []
+
+    async def receive() -> Any:
+        return messages.pop(0) if messages else {"type": "http.disconnect"}
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "path": "/_lx/e",
+        "raw_path": b"/_lx/e",
+        "query_string": b"",
+        "root_path": "",
+        "scheme": "https",
+        "headers": headers,
+        "client": (ATTACKER, 1),
+        "server": ("www.example.com", 443),
+    }
+    await _shop(example)(scope, receive, send)
+    return int(sent[0]["status"]) if sent else 0
+
+
+async def test_an_odd_user_agent_never_fails_the_sites_pages(
+    start: Callable[[str], Example],
+) -> None:
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.read(65536)
+        writer.write(b"\x00garbage\r\n\r\n")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    example = start(f"http://key@127.0.0.1:{port}/api/v2/web/1/events")
+    for agent in ("a\x01b", "a\x7f", "Caf\u00e9", ""):
+        scope_headers = [
+            (b"origin", ORIGIN.encode()),
+            (b"user-agent", agent.encode("latin-1")),
+        ]
+        assert await _raw(example, scope_headers, [b"{}"], done=True) == 204
+    server.close()
+
+
+@pytest.mark.parametrize("done", [True, False], ids=["control", "cut-off"])
+async def test_a_visitor_who_hangs_up_is_no_error_of_the_sites(
+    start: Callable[[str], Example], done: bool
+) -> None:
+    example = start("")
+    await _raw(example, [(b"origin", ORIGIN.encode())], [b"{"], done=done)
+
+
+async def test_a_script_in_hand_is_served_while_analytics_is_dead(
+    start: Callable[[str], Example],
+) -> None:
+    """The copy is an hour old: one request asks for a new one, and the others do not wait for it."""
+    asked = asyncio.Event()
+
+    async def analytics(request: httpx.Request) -> Response:
+        assert not asked.is_set(), "asked twice"
+        asked.set()
+        await asyncio.sleep(30)
+        return Response(200)
+
+    example = start("https://key@analytics.example.com/api/v2/web/1/events")
+    async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
+        names = example["beacon"].__globals__
+        names.update(client=fake, SECONDS=1)
+        names["script"].update(body=b"the last one", until=0.0)
+        async with _browser(example) as browser:
+            first = asyncio.create_task(browser.get("/_lx/b.js"))
+            await asked.wait()
+            others = [await browser.get("/_lx/b.js") for _ in range(20)]
+            assert not first.done(), "control: analytics had not answered yet"
+            answers = [await first, *others]
+    assert {answer.content for answer in answers} == {b"the last one"}
