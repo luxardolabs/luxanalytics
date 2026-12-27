@@ -1,7 +1,6 @@
 """What the web beacon (app/static/js/beacon.js) posts: one visitor's page views and departures."""
 
 import re
-from enum import StrEnum
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -11,6 +10,8 @@ from pydantic import (
     StringConstraints,
     model_validator,
 )
+
+from app.models.enum_model import ScriptErrorType
 
 # A page posts one or two events at a time; this leaves room for a queue, not for a flood.
 MAX_WEB_EVENTS = 20
@@ -24,34 +25,6 @@ _LINKED_HOST = re.compile(r"[a-z0-9_]([a-z0-9_.-]{0,251}[a-z0-9_])?")
 # An hour: past it a timing is a suspended tab or a wrong clock, not a page.
 LONGEST_TIMING_MS = 3_600_000
 LARGEST_SHIFT = 1000
-
-
-class ScriptErrorType(StrEnum):
-    """What a script error can be: the errors JavaScript defines, and the browser's own that a page
-    meets in ordinary use (a request, storage, media or a permission that failed)."""
-
-    ERROR = "Error"
-    AGGREGATE = "AggregateError"
-    EVAL = "EvalError"
-    RANGE = "RangeError"
-    REFERENCE = "ReferenceError"
-    SYNTAX = "SyntaxError"
-    TYPE = "TypeError"
-    URI = "URIError"
-    ABORT = "AbortError"
-    DATA_CLONE = "DataCloneError"
-    HIERARCHY_REQUEST = "HierarchyRequestError"
-    INVALID_ACCESS = "InvalidAccessError"
-    INVALID_CHARACTER = "InvalidCharacterError"
-    INVALID_STATE = "InvalidStateError"
-    NETWORK = "NetworkError"
-    NOT_ALLOWED = "NotAllowedError"
-    NOT_FOUND = "NotFoundError"
-    NOT_READABLE = "NotReadableError"
-    NOT_SUPPORTED = "NotSupportedError"
-    QUOTA_EXCEEDED = "QuotaExceededError"
-    SECURITY = "SecurityError"
-    TIMEOUT = "TimeoutError"
 
 
 def _path_only(value: object) -> object:

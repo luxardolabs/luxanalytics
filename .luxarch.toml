@@ -16,7 +16,7 @@ deps = ["require_auth", "verify_hmac_signature", "extract_app_from_dsn", "verify
 # The stored value sets (app/models/enum_model.py), so the enum rules examine them
 # (luxarch --playbook enum-typing).
 [enums]
-declared = ["AppKind"]
+declared = ["AppKind", "ScriptErrorType"]
 
 # Every registered route is requested by the suite (luxarch --playbook route-smoke); the
 # asserter is the luxarch:route-smoke block at the end of tests/conftest.py.
