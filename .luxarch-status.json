@@ -2650,13 +2650,13 @@
         },
         {
           "rule": "obs.client_span_kind",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.10.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no outbound client found to judge: no module constructs or calls an outbound client (httpx, requests, aiohttp, urllib3, botocore/boto3, aiobotocore/aioboto3, grpc, the OpenAI/Anthropic SDKs) and none follows the `*_client_service.py` naming \u2014 NOT a clearance: nothing was read",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2754,11 +2754,11 @@
         }
       ],
       "summary": {
-        "PASS": 177,
+        "PASS": 178,
         "FAIL": 1,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 33
+        "INERT": 32
       },
       "unrendered_bodies": 50
     }
@@ -3958,12 +3958,12 @@
     }
   },
   "summary": {
-    "PASS": 262,
+    "PASS": 263,
     "FAIL": 1,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 39
+    "INERT": 38
   },
-  "commit": "7ff6657d56432ba26de6bd912fa85eaaeb6c943e",
-  "generated_at": "2026-12-27T16:02:46Z"
+  "commit": "12b0ebd97ecffea7a93b10c7c68ca88c235d4aba",
+  "generated_at": "2026-12-27T21:14:49Z"
 }
