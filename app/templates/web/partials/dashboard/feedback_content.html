@@ -1,3 +1,4 @@
+{% from "macros/tones.html" import tone %}
 {% from "macros/cards.html" import stat_card, stat_card_compact, stat_grid %}
 {% from "macros/layout.html" import empty_state, grid %}
 {% from "macros/analytics.html" import analytics_card, value_breakdown, detail_section, kv_pair, kv_grid %}
@@ -97,7 +98,7 @@
                         {% endif %}
                     {% endcall %}
                     {% call td() %}
-                        <span class="text-xs {{ fb.received_at | timeago_color }}">{{ fb.received_at | timeago }}</span>
+                        {{ tone(fb.received_at | timeago, fb.received_at | timeago_tone, class="text-xs") }}
                     {% endcall %}
                     {% call td() %}
                         {{ icon_view(hx_get=row.detail_url, hx_target='#panel-container', hx_swap='innerHTML') }}

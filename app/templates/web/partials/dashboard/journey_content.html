@@ -1,3 +1,4 @@
+{% from "macros/tones.html" import tone %}
 {% from "macros/cards.html" import stat_card, stat_card_compact, stat_grid %}
 {% from "macros/layout.html" import empty_state, grid %}
 {% from "macros/analytics.html" import analytics_card, value_breakdown %}
@@ -106,9 +107,7 @@
                         {% call td() %}<span class="block max-w-52 truncate text-fg font-medium" title="{{ d.screen | friendly_name }}">{{ d.screen | friendly_name }}</span>{% endcall %}
                         {% call td(class="text-right tabular-nums") %}{{ d.visits }}{% endcall %}
                         {% call td(class="text-right tabular-nums") %}
-                            <span class="{% if d.avg_seconds > 30 %}text-green-400{% elif d.avg_seconds > 5 %}text-fg{% else %}text-fg-subtle{% endif %}">
-                                {{ d.avg_seconds }}s
-                            </span>
+                            {{ tone(d.avg_seconds ~ "s", "good" if d.avg_seconds > 30 else "plain" if d.avg_seconds > 5 else "quiet") }}
                         {% endcall %}
                         {% call td(class="text-right tabular-nums") %}{{ d.median_seconds }}s{% endcall %}
                         {% call td(class="text-right tabular-nums text-fg-subtle") %}{{ d.max_seconds }}s{% endcall %}

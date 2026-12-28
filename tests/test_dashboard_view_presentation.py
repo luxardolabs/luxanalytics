@@ -9,8 +9,6 @@ from starlette.requests import Request
 
 from app.main import app
 from app.services.views.dashboard_view_service import (
-    CATEGORY_BAR_CLASSES,
-    CATEGORY_CARD_CLASSES,
     DashboardViewService,
     distribution_rows,
     transition_heatmap_config,
@@ -80,14 +78,12 @@ async def test_performance_rows_carry_their_classes_and_skip_empty_categories(
 
     rows = ctx["operations"][0]["distribution_rows"]
     assert [r["category"] for r in rows] == ["good", "average", "slow"]
-    assert rows[0]["bar_class"] == CATEGORY_BAR_CLASSES["good"]
     assert ctx["threshold_cards"] == [
         {
             "category": "excellent",
             "threshold": "≤ 10ms",
-            "classes": CATEGORY_CARD_CLASSES["excellent"],
         },
-        {"category": "mystery", "threshold": "?", "classes": ""},
+        {"category": "mystery", "threshold": "?"},
     ]
     assert [i["variant"] for i in ctx["insights"]] == ["brand", "danger", "brand"]
 

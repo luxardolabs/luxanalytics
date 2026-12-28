@@ -214,21 +214,21 @@ def timeago(
     return _abbreviate_time(long_text)
 
 
-def timeago_color(dt: datetime | None, now: datetime | None = None) -> str:
-    """Return Tailwind CSS class based on recency."""
+def timeago_tone(dt: datetime | None, now: datetime | None = None) -> str:
+    """How recent a moment is, as a tone of macros/tones.html."""
     if dt is None:
-        return "text-gray-400"
+        return "quiet"
     if now is None:
         now = datetime.now(UTC)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=UTC)
     delta = now - dt
     if delta.days > 0 or delta.seconds >= 3600:
-        return "text-gray-400"
+        return "quiet"
     elif delta.seconds >= 300:
-        return "text-yellow-600"
+        return "fair"
     else:
-        return "text-green-600"
+        return "good"
 
 
 # ── Duration ──────────────────────────────────────────────────────────────────
@@ -368,7 +368,7 @@ def register_filters(templates: Jinja2Templates) -> None:
     templates.env.filters["date"] = format_date
     templates.env.filters["time"] = format_time
     templates.env.filters["timeago"] = timeago
-    templates.env.filters["timeago_color"] = timeago_color
+    templates.env.filters["timeago_tone"] = timeago_tone
     templates.env.filters["tzname"] = tzname
     templates.env.filters["duration"] = duration
     templates.env.filters["day_of_week"] = day_of_week

@@ -1,3 +1,4 @@
+{% from "macros/tones.html" import tone %}
 {% from "macros/tables.html" import td, pagination_controls, data_table %}
 {% from "macros/layout.html" import empty_state %}
 {% from "macros/badges.html" import badge %}
@@ -72,7 +73,7 @@
                     {% endif %}
                 {% endcall %}
                 {% call td() %}
-                    <span class="text-xs {{ event.received_at | timeago_color }}">{{ event.received_at | timeago }}</span>
+                    {{ tone(event.received_at | timeago, event.received_at | timeago_tone, class="text-xs") }}
                 {% endcall %}
                 {% call td() %}
                     {{ icon_view(hx_get=row.detail_url, hx_target='#panel-container', hx_swap='innerHTML') }}

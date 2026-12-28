@@ -27,8 +27,6 @@ from dataclasses import dataclass, field
 
 from fastapi import Request
 
-from app.models.enum_model import AppKind
-
 
 @dataclass(frozen=True)
 class NavEntry:
@@ -99,6 +97,8 @@ NAVIGATION: dict[str, tuple[NavEntry, ...]] = {
 
 # --- EDIT THIS: whether this request's viewer is offered the link. The route still refuses them.
 def is_shown(entry: NavEntry, request: Request) -> bool:
+    from app.models.enum_model import AppKind
+
     # Set by selected_app_kind (app/web/app_kind.py); the sign-in page has no app.
     kind = request.scope.get("state", {}).get("app_kind")
     if any(entry is own for own in NAVIGATION["website"]):

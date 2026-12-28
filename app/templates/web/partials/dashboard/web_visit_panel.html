@@ -1,3 +1,4 @@
+{% from "macros/tones.html" import tone %}
 {% from "macros/modals.html" import panel_wrapper, panel_header, panel_content, panel_footer_close %}
 {% from "macros/analytics.html" import detail_section, kv_pair, kv_grid %}
 {% from "macros/library/buttons.html" import button %}
@@ -30,7 +31,7 @@
                         <span class="text-xs text-fg-subtle tabular-nums shrink-0">{{ step.at | time('%H:%M:%S') }}</span>
                         <span class="min-w-0 break-all {% if step.is_page %}text-fg{% else %}text-brand-500 font-medium{% endif %}">{{ step.text }}</span>
                         <span class="ml-auto shrink-0 text-xs text-fg-subtle">
-                            {% if step.missing %}<span class="text-red-400">not found</span>{% endif %}
+                            {% if step.missing %}{{ tone("not found", "bad") }}{% endif %}
                             {% if step.seconds is not none %}{{ step.seconds }}s{% endif %}
                         </span>
                     </li>

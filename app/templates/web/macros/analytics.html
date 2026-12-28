@@ -14,6 +14,7 @@ Usage:
 {% from "macros/library/buttons.html" import button %}
 
 {% from "macros/icons.html" import icon %}
+{% from "macros/tones.html" import tone %}
 {% from "macros/layout.html" import loading %}
 
 
@@ -97,7 +98,7 @@ Usage:
     <p class="text-2xl font-bold text-fg mt-1 tabular-nums">{{ tile.value }}</p>
     {% if tile.before is not none %}
     <p class="text-xs text-fg-subtle mt-1">
-        {% if tile.change %}<span class="font-medium {{ tile.change.class }}">{{ tile.change.text }}</span>,{% endif %}
+        {% if tile.change %}{{ tone(tile.change.text, tile.change.tone, class="font-medium") }},{% endif %}
         was {{ tile.before }}
     </p>
     {% endif %}

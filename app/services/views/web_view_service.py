@@ -72,19 +72,19 @@ def _timing_cell(
     key: str, value: float | None, bounds: tuple[float, float] | None
 ) -> Context:
     if value is None:
-        return {"text": "—", "class": "text-fg-subtle", "rating": None}
+        return {"text": "—", "tone": "quiet", "rating": None}
     if key == "cls":
         text = f"{value:.2f}"
     else:
         text = f"{value / 1000:.1f} s" if value >= 1000 else f"{value:.0f} ms"
     if bounds is None:
-        return {"text": text, "class": "text-fg", "rating": None}
+        return {"text": text, "tone": "plain", "rating": None}
     good, poor = bounds
     if value <= good:
-        return {"text": text, "class": "text-green-400", "rating": "good"}
+        return {"text": text, "tone": "good", "rating": "good"}
     if value <= poor:
-        return {"text": text, "class": "text-amber-400", "rating": "needs improvement"}
-    return {"text": text, "class": "text-red-400", "rating": "poor"}
+        return {"text": text, "tone": "fair", "rating": "needs improvement"}
+    return {"text": text, "tone": "bad", "rating": "poor"}
 
 
 def _percent(value: float | None) -> str:
@@ -101,7 +101,7 @@ def _change(
     difference = now - was if points else (now - was) / was * 100
     shown = round(difference, 1) if points else round(difference)
     if now == was:
-        text, tone = "no change", "text-fg-subtle"
+        text, tone = "no change", "quiet"
     else:
         sign = "+" if difference > 0 else "-"
         if shown:
@@ -109,14 +109,8 @@ def _change(
         else:
             text = f"{sign}<0.1 pts" if points else f"{sign}<1%"
         better = difference * good
-        tone = (
-            "text-green-400"
-            if better > 0
-            else "text-red-400"
-            if better < 0
-            else "text-fg-subtle"
-        )
-    return {"text": text, "class": tone}
+        tone = "good" if better > 0 else "bad" if better < 0 else "quiet"
+    return {"text": text, "tone": tone}
 
 
 def _tiles(now: VisitSummary, was: VisitSummary | None) -> list[Context]:

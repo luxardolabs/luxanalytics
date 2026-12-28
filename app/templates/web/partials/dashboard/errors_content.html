@@ -1,3 +1,4 @@
+{% from "macros/tones.html" import tone %}
 {% from "macros/cards.html" import stat_card, stat_grid %}
 {% from "macros/layout.html" import empty_state, grid %}
 {% from "macros/analytics.html" import analytics_card, value_breakdown %}
@@ -41,7 +42,7 @@
     {% call data_table(["Error Type", {"label": "Count", "class": "text-right"}, "Top Screens", "Top Messages"]) %}
                 {% for error in error_types %}
                 <tr class="hover:bg-surface-10/50 transition-colors align-top">
-                    {% call td() %}<span class="font-medium text-red-400">{{ error.type }}</span>{% endcall %}
+                    {% call td() %}{{ tone(error.type, "bad", class="font-medium") }}{% endcall %}
                     {% call td(class="text-right tabular-nums") %}{{ error.count }}{% endcall %}
                     {% call td() %}
                         {% for screen, cnt in error.top_screens %}

@@ -1,3 +1,4 @@
+{% from "macros/tones.html" import tone %}
 {% from "macros/layout.html" import empty_state, grid %}
 {% from "macros/cards.html" import stat_grid %}
 {% from "macros/analytics.html" import analytics_card, compared_stat, visit_breakdown %}
@@ -18,7 +19,7 @@
             {% call td() %}<a href="{{ site.url }}" class="text-fg font-medium hover:text-brand-500">{{ site.name }}</a>{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ site.visitors | number_format }}{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ site.visits | number_format }}{% endcall %}
-            {% call td(class="text-right tabular-nums") %}{% if site.change %}<span class="{{ site.change.class }}">{{ site.change.text }}</span>{% else %}—{% endif %}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{% if site.change %}{{ tone(site.change.text, site.change.tone) }}{% else %}—{% endif %}{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ site.bounce_rate }}{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ site.action_rate }}{% endcall %}
         </tr>
@@ -89,7 +90,7 @@
             {% call td() %}<span class="block max-w-xl truncate text-fg font-medium" title="{{ row.path or 'All pages' }}">{{ row.path or "All pages" }}</span>{% endcall %}
             {% call td(class="text-right tabular-nums") %}{{ row.loads | number_format }}{% endcall %}
             {% for cell in row.cells %}
-            {% call td(class="tabular-nums") %}<span class="{{ cell.class }}"{% if cell.rating %} title="{{ cell.rating }}"{% endif %}>{{ cell.text }}</span>{% endcall %}
+            {% call td(class="tabular-nums") %}{{ tone(cell.text, cell.tone, title=cell.rating) }}{% endcall %}
             {% endfor %}
         </tr>
         {% endfor %}

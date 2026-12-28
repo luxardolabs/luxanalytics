@@ -83,21 +83,21 @@ def test_timeago_edges() -> None:
 @pytest.mark.parametrize(
     ("ago", "colour"),
     [
-        (timedelta(minutes=1), "text-green-600"),
-        (timedelta(minutes=10), "text-yellow-600"),
-        (timedelta(hours=2), "text-gray-400"),
-        (timedelta(days=2), "text-gray-400"),
+        (timedelta(minutes=1), "good"),
+        (timedelta(minutes=10), "fair"),
+        (timedelta(hours=2), "quiet"),
+        (timedelta(days=2), "quiet"),
     ],
 )
-def test_timeago_color(ago: timedelta, colour: str) -> None:
-    assert f.timeago_color(NOW - ago, now=NOW) == colour
+def test_timeago_tone(ago: timedelta, colour: str) -> None:
+    assert f.timeago_tone(NOW - ago, now=NOW) == colour
 
 
-def test_timeago_color_edges() -> None:
-    assert f.timeago_color(None) == "text-gray-400"
+def test_timeago_tone_edges() -> None:
+    assert f.timeago_tone(None) == "quiet"
     naive = (NOW - timedelta(minutes=1)).replace(tzinfo=None)
-    assert f.timeago_color(naive, now=NOW) == "text-green-600"
-    assert f.timeago_color(datetime.now(UTC)) == "text-green-600"
+    assert f.timeago_tone(naive, now=NOW) == "good"
+    assert f.timeago_tone(datetime.now(UTC)) == "good"
 
 
 # ── Durations and numbers ────────────────────────────────────────────────────────────────────

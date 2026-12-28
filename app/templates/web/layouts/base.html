@@ -1,4 +1,5 @@
 {% from "macros/library/buttons.html" import button %}
+{% from "macros/tones.html" import toast_tones %}
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -71,12 +72,7 @@
                  x-transition:leave="transition ease-in duration-200"
                  x-transition:leave-start="opacity-100"
                  x-transition:leave-end="opacity-0"
-                 :class="{
-                    'bg-green-900/80 border-green-500/50 text-green-200': toast.type === 'success',
-                    'bg-red-900/80 border-red-500/50 text-red-200': toast.type === 'error',
-                    'bg-amber-900/80 border-amber-500/50 text-amber-200': toast.type === 'warning',
-                    'bg-surface-10/80 border-surface-20 text-slate-300': toast.type === 'info',
-                 }">
+                 :class="{{ toast_tones() }}">
                 <div class="flex items-center justify-between">
                     <span x-text="toast.message"></span>
                     {{ button('×', variant='ghost', size='xs', title='Dismiss', class='ml-3', attrs={"@click": 'removeToast(toast.id)'}) }}

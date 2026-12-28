@@ -24,8 +24,7 @@ APP_IDS = ["a&b", "a+b", "a#1", "a%41", "a b", "café", "x=y"]
 
 def _pill_queries(html: str) -> list[dict[str, list[str]]]:
     links = [
-        unescape(u)
-        for u in re.findall(r'data-hours="\d+".*?hx-get="([^"]*)"', html, re.DOTALL)
+        unescape(u) for u in re.findall(r'hx-get="([^"]*)"[^>]*data-hours="\d+"', html)
     ]
     return [parse_qs(urlsplit(u).query, keep_blank_values=True) for u in links]
 

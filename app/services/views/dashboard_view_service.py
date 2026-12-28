@@ -54,8 +54,8 @@ EVENTS_PER_PAGE = 50
 Context = dict[str, Any]
 
 # ── Presentation the view decides (fw.no_template_logic) ────────────────
-# Chart configs, a variant per insight and a class per performance category are built here, and the
-# templates only serialize or print them. Tailwind scans this directory for the class names.
+# Chart configs, and a variant per insight are built here, and the
+# templates only serialize or print them.
 
 # The info_box variant for each insight type a page's core reports; anything else is "brand".
 DEVICE_INSIGHT_VARIANTS = {"info": "brand", "warning": "amber", "attention": "danger"}
@@ -63,22 +63,6 @@ PERFORMANCE_INSIGHT_VARIANTS = {
     "positive": "brand",
     "warning": "amber",
     "attention": "danger",
-}
-
-# A performance category's threshold card, and its colour in an operation's distribution bar.
-CATEGORY_CARD_CLASSES = {
-    "excellent": "border-green-500/30 bg-green-500/5 text-green-400",
-    "good": "border-green-500/20 bg-green-500/5 text-green-300",
-    "average": "border-amber-500/20 bg-amber-500/5 text-amber-400",
-    "slow": "border-orange-500/20 bg-orange-500/5 text-orange-400",
-    "very_slow": "border-red-500/20 bg-red-500/5 text-red-400",
-}
-CATEGORY_BAR_CLASSES = {
-    "excellent": "bg-green-500",
-    "good": "bg-green-400",
-    "average": "bg-amber-400",
-    "slow": "bg-orange-500",
-    "very_slow": "bg-red-500",
 }
 
 # What the Journey page calls a mobile app's screens and a website's pages.
@@ -354,14 +338,12 @@ def transition_heatmap_config(
 
 
 def distribution_rows(distribution: dict[str, Context]) -> list[Context]:
-    """An operation's distribution bar: the categories with a share, each with its colour."""
+    """An operation's distribution bar: the categories with a share."""
     return [
         {
             "category": category,
             "count": share["count"],
             "percentage": share["percentage"],
-            "bar_class": CATEGORY_BAR_CLASSES.get(category, "bg-surface-20"),
-            "dot_class": CATEGORY_BAR_CLASSES.get(category, ""),
         }
         for category, share in distribution.items()
         if share["percentage"] > 0
@@ -811,7 +793,6 @@ class DashboardViewService:
                 {
                     "category": category,
                     "threshold": threshold,
-                    "classes": CATEGORY_CARD_CLASSES.get(category, ""),
                 }
                 for category, threshold in summary.get(
                     "performance_thresholds", {}

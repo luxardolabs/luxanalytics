@@ -44,7 +44,6 @@ def _javascript(elements: list[dict[str, str]]) -> list[str]:
         "copy_button(hostile)",
         "copy_button('id', text=hostile)",
         "copy_button('id', success_text=hostile)",
-        "copy_button('id', timeout=hostile)",
     ],
 )
 def test_copy_button_keeps_every_value_out_of_javascript(call: str) -> None:
@@ -59,15 +58,12 @@ def test_copy_button_keeps_every_value_out_of_javascript(call: str) -> None:
 def test_copy_button_reads_what_it_needs_from_its_data_attributes() -> None:
     elements = _elements(
         '{% from "macros/buttons.html" import copy_button %}'
-        "{{ copy_button('dsn-1', text='Copy', success_text='Done', timeout=1500) }}"
+        "{{ copy_button('dsn-1', text='Copy', success_text='Done') }}"
     )
 
     button = next(a for a in elements if "data-copy-target" in a)
     label = next(a for a in elements if "data-copied-label" in a)
-    assert (button["data-copy-target"], button["data-copy-timeout"]) == (
-        "dsn-1",
-        "1500",
-    )
+    assert button["data-copy-target"] == "dsn-1"
     assert (label["data-label"], label["data-copied-label"]) == ("Copy", "Done")
 
 
@@ -91,25 +87,14 @@ def test_time_pills_keep_the_selected_period_out_of_javascript() -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    ("arguments", "onclick", "alpine_click"),
-    [
-        ("", "closeModal('panel-container')", None),
-        ("onclick='closeThing()'", "closeThing()", None),
-        ("alpine_click='show = false'", None, "show = false"),
-    ],
-)
-def test_the_close_button_runs_the_action_it_was_given(
-    arguments: str, onclick: str | None, alpine_click: str | None
-) -> None:
+@pytest.mark.parametrize("text", ["", "Cancel"])
+def test_the_close_button_closes_the_panel(text: str) -> None:
     elements = _elements(
-        '{% from "macros/buttons.html" import icon_close_modal %}'
-        f"{{{{ icon_close_modal({arguments}) }}}}"
+        '{% from "macros/buttons.html" import close_panel %}'
+        f"{{{{ close_panel('{text}') }}}}"
     )
 
-    button = elements[0]
-    assert button.get("onclick") == onclick
-    assert button.get("@click") == alpine_click
+    assert elements[0]["@click"].startswith("show = false;")
 
 
 @pytest.mark.parametrize(

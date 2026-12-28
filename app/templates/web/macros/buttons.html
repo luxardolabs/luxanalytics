@@ -22,9 +22,8 @@
 
 {# Closes the slide-over panel: an X, or a button with text #}
 {% macro close_panel(text='', variant='secondary') %}
-{% set close = {"@click": "show = false; setTimeout(() => document.getElementById('panel-container').innerHTML = '', 300)"} %}
-{% if text %}{{ button(text, variant=variant, attrs=close) }}
-{% else %}{{ button(icon=icon('x-mark', 'w-6 h-6'), title='Close', variant='ghost', size='icon', class='ml-3', attrs=close) }}
+{% if text %}{{ button(text, variant=variant, attrs={"@click": "show = false; setTimeout(() => document.getElementById('panel-container').innerHTML = '', 300)"}) }}
+{% else %}{{ button(icon=icon('x-mark', 'w-6 h-6'), title='Close', variant='ghost', size='icon', class='ml-3', attrs={"@click": "show = false; setTimeout(() => document.getElementById('panel-container').innerHTML = '', 300)"}) }}
 {% endif %}
 {% endmacro %}
 

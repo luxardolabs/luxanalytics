@@ -1,0 +1,62 @@
+{#
+    What a value means, as a colour. A page or a view names the tone ("good", "bad"); only this file
+    knows its classes (docs/DESIGN.md).
+
+    Usage:
+        {% from "macros/tones.html" import tone, category_card, category_bar, toast_tones %}
+        {{ tone("98%", "good") }}
+        <div class="{{ category_card(row.category) }}">
+#}
+
+{# A value in its tone. A name that is not here fails the render. #}
+{% macro tone(text, name, class="", title=none) -%}
+<span class="{{ {
+    'good': 'text-green-400',
+    'fair': 'text-amber-400',
+    'slow': 'text-orange-400',
+    'bad': 'text-red-400',
+    'median': 'text-blue-400',
+    'p95': 'text-purple-400',
+    'plain': 'text-fg',
+    'quiet': 'text-fg-subtle',
+}[name] }}{% if class %} {{ class }}{% endif %}"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</span>
+{%- endmacro %}
+
+
+{# A performance category's threshold card, and its fill in an operation's distribution bar #}
+{% macro category_card(category) -%}
+{{ {
+    'excellent': 'border-green-500/30 bg-green-500/5 text-green-400',
+    'good': 'border-green-500/20 bg-green-500/5 text-green-300',
+    'average': 'border-amber-500/20 bg-amber-500/5 text-amber-400',
+    'slow': 'border-orange-500/20 bg-orange-500/5 text-orange-400',
+    'very_slow': 'border-red-500/20 bg-red-500/5 text-red-400',
+}.get(category, '') }}
+{%- endmacro %}
+
+{% macro category_bar(category) -%}
+{{ {
+    'excellent': 'bg-green-500',
+    'good': 'bg-green-400',
+    'average': 'bg-amber-400',
+    'slow': 'bg-orange-500',
+    'very_slow': 'bg-red-500',
+}.get(category, 'bg-surface-20') }}
+{%- endmacro %}
+
+
+{# An operation's card header: tinted when it is fast, or needs attention #}
+{% macro operation_tint(fast, attention) -%}
+{% if fast %}bg-green-500/5{% elif attention %}bg-red-500/5{% else %}bg-surface-10{% endif %}
+{%- endmacro %}
+
+
+{# A toast's classes by its type, as Alpine's :class object #}
+{% macro toast_tones() -%}
+{
+    'bg-green-900/80 border-green-500/50 text-green-200': toast.type === 'success',
+    'bg-red-900/80 border-red-500/50 text-red-200': toast.type === 'error',
+    'bg-amber-900/80 border-amber-500/50 text-amber-200': toast.type === 'warning',
+    'bg-surface-10/80 border-surface-20 text-slate-300': toast.type === 'info',
+}
+{%- endmacro %}

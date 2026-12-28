@@ -1,3 +1,4 @@
+{% from "macros/tones.html" import tone %}
 {% from "macros/modals.html" import panel_wrapper, panel_header, panel_content, panel_footer_close %}
 {% from "macros/cards.html" import stat_card_compact, stat_grid %}
 {% from "macros/badges.html" import badge, info_box %}
@@ -81,7 +82,7 @@
                 {% for p in performance %}
                 <div class="flex items-center justify-between text-sm py-1">
                     <span class="text-slate-300">{{ p.operation | friendly_name }}</span>
-                    <span class="font-mono text-xs {% if p.duration_ms | int > 1000 %}text-red-400{% elif p.duration_ms | int > 500 %}text-amber-400{% else %}text-green-400{% endif %}">{{ p.duration_ms }}ms</span>
+                    {{ tone(p.duration_ms ~ "ms", "bad" if p.duration_ms | int > 1000 else "fair" if p.duration_ms | int > 500 else "good", class="font-mono text-xs") }}
                 </div>
                 {% endfor %}
             {% endcall %}
@@ -92,7 +93,7 @@
             {% call detail_section("Errors") %}
                 {% for e in errors %}
                 <div class="flex items-center justify-between text-sm py-1.5">
-                    <span class="text-red-400">{{ e.name | friendly_name }}</span>
+                    {{ tone(e.name | friendly_name, "bad") }}
                     <span class="text-xs text-fg-subtle">{{ e.timestamp | time('short') }}</span>
                 </div>
                 {% endfor %}

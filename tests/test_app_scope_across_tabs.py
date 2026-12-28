@@ -101,7 +101,7 @@ async def test_the_events_form_sends_what_is_typed_with_the_current_window(
 
     form = page.partition('<form id="events-filter"')[2].partition(">")[0]
     assert 'hx-trigger="input delay:400ms"' in form
-    assert re.search(r'name="search_q"\s+value="probe"', page)
+    assert re.search(r'name="search_q" type="text" value="probe"', page)
     # Bound to the pills' own state: the window a pill just chose, before its answer is back.
     assert (
         '<input type="hidden" name="hours" value="6" :value="selected" '
