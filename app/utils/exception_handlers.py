@@ -185,7 +185,7 @@ def web_error(request: Request, exc: Exception, status: int) -> Response | None:
 
 # --- EDIT THIS: the API versions the app froze, each served beside a later one and held to its
 # committed baseline (openapi/v<N>.json).
-FROZEN_API_VERSIONS: tuple[str, ...] = ()
+FROZEN_API_VERSIONS: tuple[str, ...] = ("v1",)
 
 
 # --- EDIT THIS: the error answer each frozen version released: from the one the handlers built, its
@@ -194,7 +194,10 @@ FROZEN_API_VERSIONS: tuple[str, ...] = ()
 def frozen_error(
     request: Request, exc: Exception, response: Response
 ) -> Response | None:
-    return None
+    # Imported when called: app.utils.v1_errors imports this module.
+    from app.utils.v1_errors import v1_error
+
+    return v1_error(exc, response)
 
 
 # --- EDIT THIS: the app's observer of every error answer the handlers build (a counter such as

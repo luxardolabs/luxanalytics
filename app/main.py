@@ -51,7 +51,6 @@ from app.utils.v1_errors import (
     V1_ERROR_RESPONSES,
     PastTheGuards,
     PlainGuardRefusals,
-    install_v1_errors,
 )
 from app.web.routers import router as web_router
 from app.web.templates import error_templates
@@ -256,11 +255,10 @@ def create_application() -> FastAPI:
 
     # The canonical exception handler renders its error page/partial through this instance.
     app.state.templates = error_templates
-    # Every error answer: the one error model on /api/v2, an HTML partial or page on the web routes.
+    # Every error answer: the one error model on /api/v2, the released bodies on /api/v1 (the module's
+    # frozen_error region), an HTML partial or page on the web routes.
     # On the app and on every sub-app mounted on it (after the mounts above).
     install_error_handlers(app, headers=apply_security_headers)
-    # /api/v1 keeps the error bodies its released clients receive.
-    install_v1_errors(app)
     # Per-route limits (slowapi) find their limiter on app.state.
     app.state.limiter = limiter
 

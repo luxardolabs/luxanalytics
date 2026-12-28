@@ -5,13 +5,8 @@ error model; so are the web routes' 422 and 500 (a page or a partial)."""
 import json
 from typing import Any
 
-from fastapi import FastAPI, Request
-from fastapi.exception_handlers import (
-    http_exception_handler as fastapi_http_handler,
-)
-from fastapi.exception_handlers import (
-    request_validation_exception_handler as fastapi_validation_handler,
-)
+from fastapi import Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel
 from starlette.datastructures import MutableHeaders
@@ -20,12 +15,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.rate_limiter import AppRateLimitExceeded
-from app.utils.exception_handlers import (
-    ERROR_HEADERS,
-    general_exception_handler,
-    http_exception_handler,
-    validation_exception_handler,
-)
+from app.utils.exception_handlers import http_exception_handler
 
 V2_PREFIX = "/api/v2"
 CLIENT_CLOSED_REQUEST = 499
@@ -100,46 +90,27 @@ async def refuse(
     return JSONResponse(status_code=status_code, content=body, headers=headers)
 
 
-async def _http_error(request: Request, exc: Exception) -> Response:
-    if not isinstance(exc, HTTPException):
-        raise exc
-    if _is_v2(request.scope):
-        return await http_exception_handler(request, exc)
-    if isinstance(exc, AppRateLimitExceeded):
-        return await refuse(
-            request, exc.status_code, exc.error, dict(exc.headers or {})
-        )
-    if isinstance(exc, OversizedBody):
-        return await refuse(request, exc.status_code, exc.detail)
-    return await fastapi_http_handler(request, exc)
-
-
-async def _validation_error(request: Request, exc: Exception) -> Response:
-    if not isinstance(exc, RequestValidationError):
-        raise exc
-    if _is_released_api(request.scope):
-        return await fastapi_validation_handler(request, exc)
-    return await validation_exception_handler(request, exc)
-
-
-async def _unexpected_error(request: Request, exc: Exception) -> Response:
-    """v1's 500 has no `errors` list and only the error answer's own headers; the emitted handler
-    logs both versions' and answers the rest."""
-    response = await general_exception_handler(request, exc)
-    if not _is_released_api(request.scope):
-        return response
-    body = json.loads(bytes(response.body))
-    del body["errors"]
-    return JSONResponse(
-        status_code=response.status_code, content=body, headers=ERROR_HEADERS
-    )
-
-
-def install_v1_errors(app: FastAPI) -> None:
-    """After install_error_handlers, whose handlers these hand /api/v2 to."""
-    app.add_exception_handler(Exception, _unexpected_error)
-    app.add_exception_handler(HTTPException, _http_error)
-    app.add_exception_handler(RequestValidationError, _validation_error)
+def v1_error(exc: Exception, response: Response) -> Response | None:
+    """The error body /api/v1 released, from the answer the emitted handler built (its `frozen_error`
+    region): FastAPI's `detail`, a limit's or an oversized body's `error`, or a 500 with no `errors`
+    list. None leaves an answer that carries no body as built."""
+    if not response.body:
+        return None
+    body: dict[str, Any]
+    if isinstance(exc, RequestValidationError):
+        body = {"detail": jsonable_encoder(exc.errors())}
+    elif isinstance(exc, AppRateLimitExceeded):
+        body = {"error": exc.error}
+        if "Retry-After" in response.headers:
+            body["retry_after"] = int(response.headers["Retry-After"])
+    elif isinstance(exc, OversizedBody):
+        body = {"error": exc.detail}
+    elif isinstance(exc, HTTPException):
+        body = {"detail": exc.detail}
+    else:
+        body = json.loads(bytes(response.body))
+        del body["errors"]
+    return JSONResponse(status_code=response.status_code, content=body)
 
 
 _PAST_THE_GUARDS = "luxanalytics.past_the_guards"

@@ -51,7 +51,11 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - luxardolabs
+      luxardolabs: {}
+      # The app reaches the database here (DATABASE_URL in .env.<env>), never by name: a container of
+      # another project on the shared network could claim the name and be handed the password.
+      luxanalytics_front:
+        ipv4_address: 172.28.44.12
 
   luxanalytics_redis:
     image: redis:7-alpine
@@ -67,7 +71,9 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      - luxardolabs
+      luxardolabs: {}
+      luxanalytics_front:
+        ipv4_address: 172.28.44.13
 
   luxanalytics_app:
     image: ${REGISTRY:?set REGISTRY in .env.<env>}/luxardolabs/luxanalytics:${TAG:?make dev-deploy / make prod-deploy pins TAG in .env.<env>}
@@ -79,6 +85,9 @@ services:
     # prod-deploy block installs deploy/prod/.env.prod under.
     env_file:
       - ${APP_ENV_FILE:?set APP_ENV_FILE in .env.<env> (.env.dev in dev, .env in prod)}
+    environment:
+      # Redis by its address on the stack's own network; it wins over the env file's value.
+      REDIS_URL: redis://172.28.44.13:6379/0
     expose:
       - "4000"
     volumes:
@@ -222,7 +231,7 @@ networks:
   luxardolabs:
     name: luxardolabs
     external: true
-  # The dev nginx and the app. The subnet is pinned so nginx's address, the one the app trusts, is
+  # The dev nginx, the app, the database and Redis. The subnet is pinned so nginx's address, the one the app trusts, is
   # fixed; infra assigned it outside every other stack's range, with unpinned containers above .128.
   luxanalytics_front:
     name: luxanalytics_front
