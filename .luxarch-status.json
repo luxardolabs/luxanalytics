@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.391.1",
+  "guard_version": "0.392.0",
   "repo": "/repo",
   "targets": [
     {
@@ -2312,39 +2312,39 @@
         },
         {
           "rule": "fw.design_neutral_family",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.376.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].neutral`) to hold its templates to them; off until then",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.design_hues_in_macros",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.376.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].hues_in`) to hold its templates to them; off until then",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
         },
         {
           "rule": "fw.design_text_contrast",
-          "status": "INERT",
+          "status": "PASS",
           "since": "0.376.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
-          "inert": true,
-          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].text_floor`) to hold its templates to them; off until then",
+          "inert": false,
+          "inert_reason": "",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2357,7 +2357,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].flat`) to hold its templates to them; off until then",
+          "inert_reason": "[design] declares no `flat`: this rule holds the templates to it once declared",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2370,7 +2370,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].figure_filters`) to hold its templates to them; off until then",
+          "inert_reason": "[design] declares no `figure_filters`: this rule holds the templates to it once declared",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2383,7 +2383,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "no [design] table declared: declare the app's written design decisions (`[design].closed_vocab_macros`) to hold its templates to them; off until then",
+          "inert_reason": "[design] declares no `closed_vocab_macros`: this rule holds the templates to it once declared",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2396,7 +2396,7 @@
           "crashed": false,
           "deferred": false,
           "inert": true,
-          "inert_reason": "no [design] table declared: declare `[design].chart_palette = \"<module>:<NAME>\"` to hold chart colours to one constant; off until then",
+          "inert_reason": "[design] declares no `chart_palette`: this rule reads it once declared",
           "unjudged": [],
           "fix": "",
           "example": ""
@@ -2520,15 +2520,15 @@
         },
         {
           "rule": "fw.api_contract_errors",
-          "status": "FAIL",
+          "status": "PASS",
           "since": "0.379.0",
-          "violations": 3,
+          "violations": 0,
           "crashed": false,
           "deferred": false,
           "inert": false,
           "inert_reason": "",
           "unjudged": [],
-          "fix": "Shape every error with the emitted handler: `luxarch --emit exception-handler` (v7 or later, `--update <its path>` renews it), then in the module that builds the app, `app = FastAPI(..., responses=ERROR_RESPONSES)` (`ERROR_RESPONSES` from the api-envelope asset) and `install_error_handlers(app)` right after it. Remove every other exception handler (`add_exception_handler`, `@app.exception_handler`, `exception_handlers=`, a write to an app's `exception_handlers`) and every JSON answer a middleware builds: a domain error is raised as `HTTPException(status_code=..., detail=\"<message>\")` at the router, and the handler answers it, slowapi's 429 and a request's 422 with the one error model. An app that also serves web pages moves its own web answers (a branded 403/404 page, the sign-in redirect on a 401, an HTMX rate-limit toast) into the handler's `EDIT THIS` region `web_error(request, exc, status)` (v8 or later), which answers every HTTP error and 429 off the `/api` paths. An app that counts its errors does it in the region `on_error(request, exc, status, route)` (v12 or later), which the handler calls for every answer it builds, the `/api` ones included. A version consumers already read, served beside a later one, keeps the errors it released: name it in the region `FROZEN_API_VERSIONS` and give its shape in `frozen_error` (v14 or later).",
+          "fix": "",
           "example": ""
         },
         {
@@ -2574,6 +2574,45 @@
           "rule": "fw.views_open_no_session",
           "status": "PASS",
           "since": "0.389.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.component_library",
+          "status": "PASS",
+          "since": "0.392.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.navigation_registry",
+          "status": "PASS",
+          "since": "0.392.0",
+          "violations": 0,
+          "crashed": false,
+          "deferred": false,
+          "inert": false,
+          "inert_reason": "",
+          "unjudged": [],
+          "fix": "",
+          "example": ""
+        },
+        {
+          "rule": "fw.design_declared",
+          "status": "PASS",
+          "since": "0.392.0",
           "violations": 0,
           "crashed": false,
           "deferred": false,
@@ -2754,11 +2793,11 @@
         }
       ],
       "summary": {
-        "PASS": 178,
-        "FAIL": 1,
+        "PASS": 185,
+        "FAIL": 0,
         "XFAIL": 0,
         "XPASS": 0,
-        "INERT": 32
+        "INERT": 29
       },
       "unrendered_bodies": 50
     }
@@ -3418,7 +3457,7 @@
       {
         "rule": "repo.images_on_fleet_line",
         "status": "PASS",
-        "since": "0.282.0",
+        "since": "0.392.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
@@ -3958,12 +3997,12 @@
     }
   },
   "summary": {
-    "PASS": 263,
-    "FAIL": 1,
+    "PASS": 270,
+    "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 38
+    "INERT": 35
   },
-  "commit": "12c7d0186552ff395dabf56fab2b968c586e8192",
-  "generated_at": "2026-12-28T16:51:16Z"
+  "commit": "86a0c1c92229f960c7c04ba732b7883542d06107",
+  "generated_at": "2026-12-28T23:25:13Z"
 }
