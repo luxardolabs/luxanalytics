@@ -1,4 +1,4 @@
-# luxarch:logging-contract asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit logging-contract`.
+# luxarch:logging-contract asset v7 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit logging-contract`.
 """The logging module's contract, asked of your copy of the module.
 
 Save as `tests/test_logging_contract.py` and set the one EDIT THIS line. `configure_logging(trace_ids=)`
@@ -40,11 +40,14 @@ smoke test misses, each against a change to the module that would otherwise go u
   that cannot be written is reported on stderr by logger and error type only, and a stderr that is gone
   never raises out of the log call;
 - `extra=` may use any name; `environment`, a stack and what JSON cannot hold are written;
-- `LOG_LEVEL`, `levels=` and `LOG_MODULE_LEVELS` set the levels, a malformed one is skipped, and an
-  access log the server turned off stays off.
+- `LOG_LEVEL`, `levels=` and `LOG_MODULE_LEVELS` set the levels, and a malformed one is skipped;
+- an HTTP client's error that quotes the server's response is withheld, keeping its type and status,
+  and text already holding the response is written only up to it.
 
-These tests run every line and branch of the module, so your suite needs none of its own for it and its
-coverage floor holds on them alone.
+With `luxarch --emit logging-writer-contract` (what writes a line, and its header values), which
+`--emit logging-contract --update <this file>` writes beside it, these tests run every line
+and branch of the module, so your suite needs none of its own for it and its coverage floor holds on
+the two alone.
 
 The validation cases raise pydantic's own errors where the repo has pydantic. Without it, they raise a
 stand-in that carries pydantic_core's class name and package and gives pydantic's `errors()` entries,
@@ -72,8 +75,9 @@ import pytest
 # --- EDIT THIS: where your copy of the emitted logging module is imported from. ---
 LOGGING_MODULE = "app.core.logging_config"
 
-# The stdlib method the module replaces; named so the restore reads as what it is.
+# The stdlib methods the module replaces; named so the restore reads as what it is.
 _MAKE_RECORD = "makeRecord"
+_CALL_HANDLERS = "callHandlers"
 _TID = "0af7651916cd43dd8448eb211c80319c"
 _SID = "b7ad6b7169203331"
 
@@ -123,6 +127,7 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Rig]:
     root = logging.getLogger()
     handlers, level = list(root.handlers), root.level
     make_record = logging.Logger.makeRecord
+    call_handlers = logging.Logger.callHandlers
     r = _Rig(monkeypatch)
     try:
         yield r
@@ -132,6 +137,7 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Rig]:
         root.handlers[:] = handlers
         root.setLevel(level)
         setattr(logging.Logger, _MAKE_RECORD, make_record)
+        setattr(logging.Logger, _CALL_HANDLERS, call_handlers)
 
 
 def _good() -> tuple[str, str]:
@@ -1362,7 +1368,7 @@ def test_a_recursion_error_is_never_swallowed(rig: _Rig) -> None:
         _unwritable(rig)
 
 
-# ── levels, and the server's own loggers ──
+# ── levels ──
 
 
 @pytest.mark.parametrize(
@@ -1395,15 +1401,56 @@ def test_the_environments_module_levels_are_over_the_codes_and_a_malformed_one_i
     assert logging.getLogger("luxarch.logging_contract.one").level == expected
 
 
-@pytest.mark.parametrize("name", ["uvicorn.access", "gunicorn.access"])
-def test_an_access_log_goes_through_the_module_unless_the_server_turned_it_off(
-    rig: _Rig, name: str
+# ── an HTTP client's error ──
+
+_COOKIE = "session=quoted-from-the-server"
+
+
+class _ApiError(Exception):
+    """An OpenAPI-generated client's error: its message quotes the response."""
+
+    def __init__(self, status: object) -> None:
+        super().__init__()
+        self.status = status
+
+    def __str__(self) -> str:
+        return (
+            f"({self.status})\nReason: down\nHTTP response headers: "
+            f"{{'Set-Cookie': '{_COOKIE}'}}\nHTTP response body: {_COOKIE}\n"
+        )
+
+
+@pytest.mark.parametrize("text", [False, True], ids=["json", "text"])
+def test_a_response_error_is_withheld_keeping_its_status(rig: _Rig, text: bool) -> None:
+    rig.configure(None, text=text)
+    error = _ApiError(503)
+    rig.log.warning("failed: %s", error, extra={"why": [error]})
+    try:
+        raise RuntimeError("wrapped") from error
+    except RuntimeError:
+        rig.log.exception("failed")
+    for line in rig.lines():
+        assert _COOKIE not in line
+    first, second = rig.lines()
+    assert "<_ApiError (HTTP 503): input withheld>" in first
+    assert "RuntimeError (HTTP 503) (message withheld" in second
+
+
+@pytest.mark.parametrize("text", [False, True], ids=["json", "text"])
+def test_text_that_already_holds_a_response_is_written_up_to_it(
+    rig: _Rig, text: bool
 ) -> None:
-    server = logging.getLogger(name)
-    rig.monkeypatch.setattr(server, "handlers", [rig.probe])
-    rig.monkeypatch.setattr(server, "propagate", False)
-    rig.configure(None)
-    assert server.handlers == [] and server.propagate is True
-    server.propagate = False  # no handler and no propagation: `--no-access-log`
-    rig.configure(None)
-    assert server.handlers == [] and server.propagate is False
+    rig.configure(None, text=text)
+    said = str(_ApiError("no status"))
+    built = f"failed: {said}"
+    rig.log.warning(built, extra={"why": said, "kept": "beside"})
+    try:
+        raise ValueError(said)
+    except ValueError:
+        rig.log.exception("failed")
+    for line in rig.lines():
+        assert _COOKIE not in line
+    first, second = rig.lines()
+    assert "failed: (no status)" in first and "beside" in first
+    assert "[server response withheld]" in first
+    assert "ValueError (message withheld" in second

@@ -39,7 +39,7 @@
 </div>
 {% endmacro %}
 
-{# luxarch:pagination-macros macros v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit pagination-macros`. Its slug must equal the --emit name: v1 read `luxarch:pagination macros v1`, which resolved to the WRONG asset, and the claim that fw.template_pagination found it was never true of any code.
+{# luxarch:pagination-macros macros v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit pagination-macros`. Its slug must equal the --emit name: v1 read `luxarch:pagination macros v1`, which resolved to the WRONG asset, and the claim that fw.template_pagination found it was never true of any code.
 
    The canonical sortable-header + pagination-control macros. `luxarch --emit pagination-macros`.
    Drop in at app/templates/web/macros/tables.html (merge with your existing table macros).
@@ -52,23 +52,23 @@
    fw.template_pagination. The control below takes ONE argument for state — the PaginationState from
    build_pagination() — and does no arithmetic at all.
 
-   STYLING (v3): the skin is the two EDIT THIS regions below, and nothing else. `pg` maps each part
+   STYLING: the skin is the two EDIT THIS regions below, and nothing else. `pg` maps each part
    of the control to its classes: put your palette or your design tokens there. `sort_icon` draws the
    sort indicator: call your own icon macro there. The default is inline SVG, so it renders with no
-   icon font loaded (v2 used FontAwesome, which most fleet apps do not load, so the indicator was an
-   empty element). `luxarch --emit pagination-macros --update` carries both regions across. Everything
+   icon font loaded (an icon font most fleet apps do not load, FontAwesome among them, would leave the
+   indicator an empty element). `luxarch --emit pagination-macros --update` carries both regions across. Everything
    else is STRUCTURE (one link per page via paginated_url, page reset on sort, no math in the
    template) and is compared line for line.
 
-   ALIGNMENT (v4): `th_sortable` and `th_static` take `align='left' | 'right' | 'center'` (default
+   ALIGNMENT: `th_sortable` and `th_static` take `align='left' | 'right' | 'center'` (default
    left), so a numeric column's header sits over its right-aligned cells. `pg.align` maps each to its
-   class, and `pg.th` carries no alignment of its own. A `pg` region carried from v3 has no `align`
+   class, and `pg.th` carries no alignment of its own. A `pg` region may have no `align`
    map: the headers then use text-left / text-right / text-center; take `text-left` out of its "th"
    entry, which would otherwise sit beside the alignment asked for.
 
-   FROM v1 (`luxarch:pagination macros v1`, which read as the python asset): v1 had no EDIT THIS
+   FROM `luxarch:pagination macros v1` (which reads as the python asset): that copy has no EDIT THIS
    regions, so a reskinned copy is re-emitted by hand once, its classes going into `pg`; after that,
-   `--update` carries the regions. `default_desc` is false since v2 (v1: true), so a column that
+   `--update` carries the regions. `default_desc` is false, so a column that
    should sort descending on its first click passes `default_desc=true`.
 #}
 
@@ -94,17 +94,17 @@
 {%- endif -%}
 {%- endmacro %}
 
-{#- A header's alignment class: the skin's `pg.align`, or these where the skin maps none (a v3 skin). -#}
+{#- A header's alignment class: the skin's `pg.align`, or these where the skin maps none. -#}
 {%- set pg_align = pg.align if pg.align is defined else {"left": "text-left", "right": "text-right", "center": "text-center"} -%}
 
 {% macro th_sortable(label, key, sort_by, sort_order, base_url, query_params=None, default_desc=false, align='left') -%}
 {%- set is_active = sort_by == key -%}
 {%- if is_active -%}{%- set next_order = 'desc' if sort_order == 'asc' else 'asc' -%}
 {%- else -%}{%- set next_order = 'desc' if default_desc else 'asc' -%}{%- endif -%}
-<th scope="col" class="{{ pg.th }} {{ pg_align[align] }}">
+<th scope="col" class="{{ pg.th }} {{ pg_align[align] }}"
+    aria-sort="{{ 'ascending' if is_active and sort_order == 'asc' else 'descending' if is_active else 'none' }}">
     <a href="{{ paginated_url(base_url, query_params, sort_by=key, sort_order=next_order, page='1') }}"
-       class="{{ pg.th_link }}"
-       aria-sort="{{ 'ascending' if is_active and sort_order == 'asc' else 'descending' if is_active else 'none' }}">
+       class="{{ pg.th_link }}">
         <span>{{ label }}</span>
         {{ sort_icon(sort_order if is_active else none) }}
     </a>

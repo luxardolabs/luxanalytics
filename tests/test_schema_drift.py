@@ -1,4 +1,4 @@
-# luxarch:schema-drift asserter v11 — DO NOT edit the marker line above.
+# luxarch:schema-drift asserter v12 — DO NOT edit the marker line above.
 #
 # WHY THIS FILE EXISTS
 # The guards are STATIC — luxarch/luxlint/luxaudit read files; none of them ever opens your database.
@@ -31,9 +31,9 @@
 # schema from empty. A baseline that omits three tables reports `add_table` — ADDITIVE — which this waves
 # through, so a chain broken on its first revision passes here. And it does NOT run against the
 # create_all-built test DB the suite uses: both sides then derive from the same metadata, so it could
-# only agree with itself. v7 checks that premise: when its database is the one TEST_DATABASE_URL names,
-# it SKIPS with the reason (pytest prints it under -ra). v6 ran inside the emitted test block's gate,
-# whose suite collects all of tests/ with the app's database set to the suite's own, and PASSed there.
+# only agree with itself. That premise is checked: when its database is the one TEST_DATABASE_URL names,
+# it SKIPS with the reason (pytest prints it under -ra). The emitted test block's gate collects all of
+# tests/ with the app's database set to the suite's own, where it would otherwise PASS on nothing.
 # "Does the chain BUILD the models, from empty?" is a different question with a different
 # failure policy (fail on ANY structural diff) — that is `luxarch --emit migration-chain`, gated by
 # repo.migrations_build_schema.
