@@ -4,6 +4,17 @@
       "AppEditForm": {
         "description": "The edit form as the browser posts it: every field optional and unconstrained, because the\nlimits live on AppUpdate, which answers a refused field in the form's own error box. A text\nfield the browser sent empty is \"\" (the person cleared it); one it did not send is None\n(leave it). The Active checkbox is omitted when unchecked, so is_active is None when absent:\nthe view reads that as False only on the browser's form, which always sends the name.",
         "properties": {
+          "allowed_hosts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Hosts"
+          },
           "description": {
             "anyOf": [
               {
@@ -47,6 +58,17 @@
               }
             ],
             "title": "Organization"
+          },
+          "retention_days": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retention Days"
           }
         },
         "title": "AppEditForm",
@@ -75,6 +97,37 @@
           "status"
         ],
         "title": "AppStatsResponse",
+        "type": "object"
+      },
+      "AppStatsStateResponse": {
+        "description": "GET /api/v2/events/stats: the app's event total and whether the app takes events.",
+        "properties": {
+          "app_id": {
+            "title": "App Id",
+            "type": "string"
+          },
+          "is_active": {
+            "description": "False when the app is marked Inactive: its events are refused with a 403. `status` is constant and does not say this.",
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "status": {
+            "const": "active",
+            "title": "Status",
+            "type": "string"
+          },
+          "total_events": {
+            "title": "Total Events",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "app_id",
+          "total_events",
+          "status",
+          "is_active"
+        ],
+        "title": "AppStatsStateResponse",
         "type": "object"
       },
       "BatchEventRequest": {
@@ -119,6 +172,11 @@
       },
       "Body_apps_create_apps__post": {
         "properties": {
+          "allowed_hosts": {
+            "default": "",
+            "title": "Allowed Hosts",
+            "type": "string"
+          },
           "app_id": {
             "default": "",
             "title": "App Id",
@@ -135,6 +193,11 @@
             ],
             "title": "Description"
           },
+          "kind": {
+            "default": "mobile",
+            "title": "Kind",
+            "type": "string"
+          },
           "name": {
             "default": "",
             "title": "Name",
@@ -150,6 +213,11 @@
               }
             ],
             "title": "Organization"
+          },
+          "retention_days": {
+            "default": "",
+            "title": "Retention Days",
+            "type": "string"
           }
         },
         "title": "Body_apps_create_apps__post",
@@ -178,6 +246,51 @@
         "title": "Body_auth_login_login_post",
         "type": "object"
       },
+      "Body_data_erase_data_person_erase_post": {
+        "properties": {
+          "app_id": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "App Id",
+            "type": "string"
+          },
+          "person": {
+            "default": "",
+            "maxLength": 1000,
+            "pattern": "^[^\\x00]*$",
+            "title": "Person",
+            "type": "string"
+          }
+        },
+        "title": "Body_data_erase_data_person_erase_post",
+        "type": "object"
+      },
+      "Body_data_find_data_person_post": {
+        "properties": {
+          "app_id": {
+            "default": "",
+            "pattern": "^[^\\x00]*$",
+            "title": "App Id",
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "person": {
+            "default": "",
+            "maxLength": 1000,
+            "pattern": "^[^\\x00]*$",
+            "title": "Person",
+            "type": "string"
+          }
+        },
+        "title": "Body_data_find_data_person_post",
+        "type": "object"
+      },
       "Body_system_set_app_context_set_app_context_post": {
         "properties": {
           "app_id": {
@@ -190,16 +303,16 @@
         "title": "Body_system_set_app_context_set_app_context_post",
         "type": "object"
       },
-      "DataResponse_AppStatsResponse_": {
+      "DataResponse_AppStatsStateResponse_": {
         "properties": {
           "data": {
-            "$ref": "#/components/schemas/AppStatsResponse"
+            "$ref": "#/components/schemas/AppStatsStateResponse"
           }
         },
         "required": [
           "data"
         ],
-        "title": "DataResponse[AppStatsResponse]",
+        "title": "DataResponse[AppStatsStateResponse]",
         "type": "object"
       },
       "DataResponse_EventResponse_": {
@@ -610,6 +723,35 @@
         "title": "RedisHealth",
         "type": "object"
       },
+      "ScriptErrorType": {
+        "description": "What a script error can be: the errors JavaScript defines, and the browser's own that a page\nmeets in ordinary use (a request, storage, media or a permission that failed).",
+        "enum": [
+          "Error",
+          "AggregateError",
+          "EvalError",
+          "RangeError",
+          "ReferenceError",
+          "SyntaxError",
+          "TypeError",
+          "URIError",
+          "AbortError",
+          "DataCloneError",
+          "HierarchyRequestError",
+          "InvalidAccessError",
+          "InvalidCharacterError",
+          "InvalidStateError",
+          "NetworkError",
+          "NotAllowedError",
+          "NotFoundError",
+          "NotReadableError",
+          "NotSupportedError",
+          "QuotaExceededError",
+          "SecurityError",
+          "TimeoutError"
+        ],
+        "title": "ScriptErrorType",
+        "type": "string"
+      },
       "StatsOverviewResponse": {
         "description": "The last `hours` of events: total, distinct users, and the most frequent event names.",
         "properties": {
@@ -709,13 +851,607 @@
         ],
         "title": "V1Refusal",
         "type": "object"
+      },
+      "WebEvent": {
+        "description": "What happened on one page; `view_id` ties it to the page view it happened in. A page hidden\nmore than once sends a `leave` each time, with the time visible since the last one.",
+        "properties": {
+          "cls": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cls"
+          },
+          "element": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Element"
+          },
+          "error_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScriptErrorType"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "fcp_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Fcp Ms"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "File"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "inp_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Inp Ms"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Label"
+          },
+          "lcp_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Lcp Ms"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "maximum": 10000000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Line"
+          },
+          "link_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Link Host"
+          },
+          "load_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Load Ms"
+          },
+          "path": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "referrer_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Referrer Host"
+          },
+          "scroll_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scroll Pct"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Status"
+          },
+          "timestamp": {
+            "description": "ISO8601 timestamp string",
+            "maxLength": 40,
+            "title": "Timestamp",
+            "type": "string"
+          },
+          "ttfb_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ttfb Ms"
+          },
+          "type": {
+            "enum": [
+              "view",
+              "leave",
+              "link",
+              "download",
+              "form",
+              "action",
+              "rage_click",
+              "error"
+            ],
+            "title": "Type",
+            "type": "string"
+          },
+          "utm_campaign": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Utm Campaign"
+          },
+          "utm_content": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Utm Content"
+          },
+          "utm_medium": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Utm Medium"
+          },
+          "utm_source": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Utm Source"
+          },
+          "utm_term": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Utm Term"
+          },
+          "view_id": {
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "title": "View Id",
+            "type": "string"
+          },
+          "visible_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Visible Ms"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "view_id",
+          "timestamp",
+          "path"
+        ],
+        "title": "WebEvent",
+        "type": "object"
+      },
+      "WebEventBatch": {
+        "description": "No user id: anyone can post here, and a user's profile gathers every app's events by it.",
+        "properties": {
+          "beacon_version": {
+            "anyOf": [
+              {
+                "maximum": 10000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Beacon Version"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/WebEvent"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Events",
+            "type": "array"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "maxLength": 35,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Locale"
+          },
+          "screen_resolution": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Screen Resolution"
+          },
+          "session_id": {
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Timezone"
+          },
+          "visitor_id": {
+            "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "title": "Visitor Id",
+            "type": "string"
+          },
+          "visitor_kept": {
+            "default": false,
+            "title": "Visitor Kept",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "visitor_id",
+          "session_id",
+          "events"
+        ],
+        "title": "WebEventBatch",
+        "type": "object"
+      },
+      "WebQuery": {
+        "description": "Which visits a website's page is about, as its address says: the last `hours`, or the days\n`from` to `to` (UTC, both whole) when either is given, and a filter per dimension of web_crud.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "browser": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser"
+          },
+          "campaign": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Campaign"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "device_type": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device Type"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entry"
+          },
+          "exit": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From"
+          },
+          "hours": {
+            "default": 24,
+            "maximum": 87600.0,
+            "minimum": 0.0,
+            "title": "Hours",
+            "type": "integer"
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
+          },
+          "os": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Os"
+          },
+          "referrer": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referrer"
+          },
+          "saw": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saw"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To"
+          }
+        },
+        "title": "WebQuery",
+        "type": "object"
       }
     }
   },
   "info": {
     "description": "Analytics Event Collector API with Dashboard",
     "title": "LuxAnalytics",
-    "version": "2026.12.0"
+    "version": "2026.12.3"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -1374,7 +2110,7 @@
     },
     "/api/v2/events/stats": {
       "get": {
-        "description": "Get basic analytics stats for the app.",
+        "description": "Get basic analytics stats for the app, and whether it takes events.",
         "operationId": "api_v2_events_stats_api_v2_events_stats_get",
         "parameters": [
           {
@@ -1410,7 +2146,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DataResponse_AppStatsResponse_"
+                  "$ref": "#/components/schemas/DataResponse_AppStatsStateResponse_"
                 }
               }
             },
@@ -1576,6 +2312,105 @@
         "summary": "Api.V2.Stats.Overview",
         "tags": [
           "stats"
+        ]
+      }
+    },
+    "/api/v2/web/{project_id}/events": {
+      "post": {
+        "description": "Store a website visitor's page views and what they did there. Called by the beacon through the site's own domain; the\n`Origin` host must be one of the site's. The site's own server may send it with the website's DSN (its key as the Basic\nuser name) and the visitor's address in `X-Visitor-Address`, which is then believed. The answer has no body: the page does not read it.",
+        "operationId": "api_v2_web_create_events_api_v2_web__project_id__events_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "user-agent",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "User-Agent",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebEventBatch"
+              }
+            }
+          },
+          "description": "One visitor's events, at most 64 KB.",
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Api.V2.Web.Create Events",
+        "tags": [
+          "web"
         ]
       }
     },
@@ -2040,6 +2875,25 @@
       "get": {
         "description": "Apps dropdown for nav — loaded via HTMX on every page.",
         "operationId": "dashboard_apps_dropdown_dashboard_apps_dropdown_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -2389,6 +3243,23 @@
           },
           {
             "in": "query",
+            "name": "search_q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search Q"
+            }
+          },
+          {
+            "in": "query",
             "name": "hours",
             "required": false,
             "schema": {
@@ -2597,6 +3468,23 @@
             "schema": {
               "title": "Event Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
             }
           }
         ],
@@ -3192,18 +4080,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "hours",
-            "required": false,
-            "schema": {
-              "default": 24,
-              "maximum": 87600,
-              "minimum": 0,
-              "title": "Hours",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
             "name": "app_id",
             "required": false,
             "schema": {
@@ -3217,6 +4093,14 @@
                 }
               ],
               "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
             }
           }
         ],
@@ -3264,18 +4148,6 @@
         "parameters": [
           {
             "in": "query",
-            "name": "hours",
-            "required": false,
-            "schema": {
-              "default": 24,
-              "maximum": 87600,
-              "minimum": 0,
-              "title": "Hours",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
             "name": "app_id",
             "required": false,
             "schema": {
@@ -3289,6 +4161,14 @@
                 }
               ],
               "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
             }
           }
         ],
@@ -3973,6 +4853,619 @@
         "summary": "Dashboard.Users.Profile Panel",
         "tags": [
           "dashboard"
+        ]
+      }
+    },
+    "/dashboard/web": {
+      "get": {
+        "description": "A website's visits.",
+        "operationId": "dashboard_web_page_dashboard_web_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Dashboard.Web.Page",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/web/content": {
+      "get": {
+        "operationId": "dashboard_web_content_dashboard_web_content_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Dashboard.Web.Content",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/web/visit/{session_id}": {
+      "get": {
+        "description": "One visit, as a slider panel.",
+        "operationId": "dashboard_web_visits_detail_panel_dashboard_web_visit__session_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[^\\x00]*$",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Dashboard.Web Visits.Detail Panel",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/web/visits": {
+      "get": {
+        "description": "The visits behind a website's figures.",
+        "operationId": "dashboard_web_visits_page_dashboard_web_visits_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Dashboard.Web Visits.Page",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/dashboard/web/visits/content": {
+      "get": {
+        "operationId": "dashboard_web_visits_content_dashboard_web_visits_content_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "App Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WebQuery"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Dashboard.Web Visits.Content",
+        "tags": [
+          "dashboard"
+        ]
+      }
+    },
+    "/data/": {
+      "get": {
+        "operationId": "data_page_data__get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Page",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/data/person": {
+      "post": {
+        "description": "What is held under one id. A POST that changes nothing, so the id stays out of the URL.",
+        "operationId": "data_find_data_person_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_data_find_data_person_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Find",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/data/person/erase": {
+      "post": {
+        "description": "Delete everything held under one id.",
+        "operationId": "data_erase_data_person_erase_post",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_data_erase_data_person_erase_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Erase",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/data/report": {
+      "get": {
+        "description": "What each app holds and how much is past its retention; `days` tries another server setting.",
+        "operationId": "data_report_data_report_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Report",
+        "tags": [
+          "data"
+        ]
+      }
+    },
+    "/data/totals": {
+      "get": {
+        "description": "The stored daily totals, as JSON.",
+        "operationId": "data_totals_data_totals_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Client error"
+          },
+          "5XX": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Server error"
+          }
+        },
+        "summary": "Data.Totals",
+        "tags": [
+          "data"
         ]
       }
     },
