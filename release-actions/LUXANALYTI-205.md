@@ -1,1 +1,0 @@
-Migration 015 adds each app's retention and the daily totals. An upgrade deletes nothing: with `EVENT_RETENTION_DAYS` unset, every event is kept, and the log says so at each start. To limit it, look at the Data page first, make a backup, then set the number (397 is 13 months) in the env file and deploy; the first daily pass runs ten minutes after the start.

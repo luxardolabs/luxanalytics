@@ -1,1 +1,0 @@
-The website beacon also records links to other sites, downloads, forms sent, named actions, rage clicks, script errors, scroll depth and the HTTP status. An operator who describes the beacon in a privacy policy adds these before the script is on a page. What is kept of each, and what never is: `docs/adrs/004-a-website-records-what-visitors-do.md`.
