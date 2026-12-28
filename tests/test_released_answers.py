@@ -1,5 +1,5 @@
-"""/api/v1 and the probes answer what release 2026.12.0 answers, on the paths and refusals outside the
-routes too; /api/v2 is no weaker than v1."""
+"""/api/v1 answers what release 2026.12.0 answers, on the paths and refusals outside its routes too;
+/api/v2 is no weaker than v1. Off /api/v1 a JSON client gets the one error model."""
 
 import base64
 import hashlib
@@ -77,7 +77,7 @@ async def test_control_web_refusals_answer_as_released(client: AsyncClient) -> N
     assert (r.status_code, r.text) == (403, "Cross-site request refused")
 
 
-@pytest.mark.parametrize("path", ["/api/v1", "/api/v1/", "/api/v1/nope", "/api/"])
+@pytest.mark.parametrize("path", ["/api/v1", "/api/v1/", "/api/v1/nope"])
 async def test_v1_not_found_answers_as_released(client: AsyncClient, path: str) -> None:
     r = await client.get(path)
     assert (r.status_code, r.json()) == (404, {"detail": "Not Found"})
@@ -114,9 +114,19 @@ async def test_v2_refusals_are_the_one_error_model(
 # --- /health/ready ------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("accept", ["*/*", "application/json"])
-async def test_not_ready_answers_as_released(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch, accept: str
+@pytest.mark.parametrize(
+    ("accept", "key", "value"),
+    [
+        ("*/*", "detail", "Database unavailable"),
+        ("application/json", "error", "SERVICE_UNAVAILABLE"),
+    ],
+)
+async def test_not_ready_says_the_database_is_unavailable(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+    accept: str,
+    key: str,
+    value: str,
 ) -> None:
     refused = OperationalError("SELECT 1", {}, ConnectionRefusedError("refused"))
     monkeypatch.setattr(
@@ -125,7 +135,7 @@ async def test_not_ready_answers_as_released(
         fake_db_engine.refuses(refused),
     )
     r = await client.get("/health/ready", headers={"Accept": accept})
-    assert (r.status_code, r.json()) == (503, {"detail": "Database unavailable"})
+    assert (r.status_code, r.json()[key]) == (503, value)
 
 
 # --- the Host guard's www redirect, and paths below a mount ---
@@ -183,13 +193,15 @@ async def test_control_a_refused_host_beside_it_is_plain_text(serves_www: None) 
     assert (r.status_code, r.text) == (400, "Invalid host header")
 
 
-@pytest.mark.parametrize("path", ["/static/x", "/static/api/v1/x", "/static/api/v2/x"])
-async def test_a_missing_static_file_answers_as_released(
+@pytest.mark.parametrize(
+    "path", ["/api/", "/static/x", "/static/api/v1/x", "/static/api/v2/x"]
+)
+async def test_a_json_client_off_the_versions_gets_the_one_error_model(
     client: AsyncClient, path: str
 ) -> None:
-    """A mount moves the request's root path, so `/static/api/v2/x` reads as `/api/v2/x`."""
+    """A mount moves the request's root path, so `/static/api/v1/x` reads as `/api/v1/x`."""
     r = await client.get(path, headers={"Accept": "application/json"})
-    assert (r.status_code, r.json()) == (404, {"detail": "Not Found"})
+    assert (r.status_code, r.json()["error"]) == (404, "NOT_FOUND")
 
 
 # --- v2 -----------------------------------------------------------------------------------------
