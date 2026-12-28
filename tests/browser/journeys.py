@@ -96,7 +96,6 @@ def sign_in(page: Page, user: str, password: str) -> None:
 
 # The app the dev stack is seeded with (app/scripts/seed_sdk_app.py).
 SEEDED_APP = "sdk-integration"
-SELECTED = re.compile(r"\bbg-brand-500\b")
 
 
 def test_a_time_pill_is_selected_and_reloads_the_page_for_its_window(
@@ -111,9 +110,19 @@ def test_a_time_pill_is_selected_and_reloads_the_page_for_its_window(
         ) as reload:
             pill.click()
         assert reload.value.status == 200
-        expect(pill).to_have_class(SELECTED)
-        expect(other).not_to_have_class(SELECTED)
+        expect(pill).to_have_attribute("aria-pressed", "true")
+        expect(other).to_have_attribute("aria-pressed", "false")
         expect(user_page).to_have_url(re.compile(rf"[?&]hours={hours}\b"))
+
+
+@pytest.mark.parametrize(
+    "path", ["/dashboard/overview", "/dashboard/events", "/apps/", "/data/"]
+)
+def test_no_page_is_wider_than_a_phone(user_page: Page, path: str) -> None:
+    user_page.set_viewport_size({"width": 375, "height": 800})
+    user_page.goto(path)
+    user_page.wait_for_load_state("networkidle")
+    assert user_page.evaluate("document.documentElement.scrollWidth") <= 375
 
 
 def test_a_websites_filter_is_a_link_and_its_dates_a_form(user_page: Page) -> None:

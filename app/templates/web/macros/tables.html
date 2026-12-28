@@ -25,7 +25,8 @@
    rows come from the call body. A column is a label, or {"label": "Events", "class": "text-right"}.
    Usage: {% call data_table(["Name", {"label": "Events", "class": "text-right"}], bordered=true) %}<tr>…</tr>{% endcall %} #}
 {% macro data_table(columns, bordered=false, class="") %}
-<div class="overflow-x-auto{% if bordered %} rounded-lg border border-surface-20{% endif %}{% if class %} {{ class }}{% endif %}">
+{# `relative`: a screen reader's hidden text in a cell scrolls with the table, and widens no page. #}
+<div class="relative overflow-x-auto{% if bordered %} rounded-lg border border-surface-20{% endif %}{% if class %} {{ class }}{% endif %}">
     <table class="w-full text-sm">
         <thead>
             <tr>

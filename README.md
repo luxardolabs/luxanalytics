@@ -183,7 +183,9 @@ Environment variables, one file per environment (`.env.dev`, `deploy/prod/.env.p
 Each release is published as a public image, `ghcr.io/luxardolabs/luxanalytics:<version>` (from 2026.10.0), and runs from this repository's `compose.yml`. The daily backup service runs `scripts/backup.sh` from the same checkout in the stock `postgres:18-alpine` image. You need Docker with the compose plugin and a TLS reverse proxy.
 
 ```bash
-cp .env.example .env.prod          # fill it in (below)
+# An install that ran 2026.12.3 or earlier does "Moving to Postgres 18" (below) first: this block
+# alone would start it on an empty database.
+cp .env.example .env.prod          # a new install: fill it in (below)
 docker network create luxardolabs  # the stack joins this network; your proxy should too
 docker volume create luxanalytics-postgres18-data
 docker compose --env-file .env.prod stop luxanalytics_app   # an upgrade: the migration takes the app's fixed address
@@ -205,7 +207,7 @@ The app never migrates its database itself: run the `alembic upgrade head` line 
 
 The stack runs Postgres 18. An 18 server cannot read the files of a 16 one, so an install that ran an earlier release (Postgres 16) copies its data into a new volume once. Until `POSTGRES18_VOLUME` is set, compose refuses to start, and nothing is touched. The old volume is only read, and is the way back.
 
-Run it on the machine that runs the stack, in the deploy directory, with the earlier release still in place. `ENV=.env.prod` is the self-hosting name (`.env` on Luxardo Labs' node).
+Run it on the machine that runs the stack, in the deploy directory, with the earlier release still in place. `ENV=.env.prod` is the self-hosting name (`.env` on Luxardo Labs' node, whose `deploy/prod/.env.prod` is copied to `.env.prod.pg16` before it is changed).
 
 ```bash
 ENV=.env.prod
@@ -213,6 +215,7 @@ pg18() { docker run --rm -i --network container:luxanalytics_db -v "$PWD/pg18-up
 counts() { printf '%s\n' "select format('select %L, count(*) from %I', tablename, tablename) from pg_tables where schemaname = 'public' order by tablename \gexec" | pg18 psql -XAt -v ON_ERROR_STOP=1; }
 
 mkdir -m 0700 pg18-upgrade         # it will hold every event
+cp -p "$ENV" "$ENV.pg16"; cp -p compose.yml compose.yml.pg16   # the way back needs both
 docker compose --env-file "$ENV" --profile backup stop luxanalytics_app luxanalytics_backup
 counts > pg18-upgrade/before.txt
 pg18 pg_dump -Fc -f /dump/luxanalytics.dump
@@ -220,7 +223,7 @@ docker compose --env-file "$ENV" stop luxanalytics_db
 docker volume create luxanalytics-postgres18-data
 ```
 
-Now put the new release in place: its `compose.yml`, and in the env file its `TAG`, `POSTGRES18_VOLUME=luxanalytics-postgres18-data` (`POSTGRES_VOLUME` is not read) `@172.28.44.12:5432` as the host in `DATABASE_URL`, and `REDIS_URL=redis://172.28.44.13:6379/0` unless you run a Redis of your own. Then:
+Now put the new release in place: its `compose.yml`, and in the env file its `TAG`, `POSTGRES18_VOLUME=luxanalytics-postgres18-data` (this release does not read `POSTGRES_VOLUME`), `@172.28.44.12:5432` as the host in `DATABASE_URL`, and `REDIS_URL=redis://172.28.44.13:6379/0` unless you run a Redis of your own. Then:
 
 ```bash
 docker compose --env-file "$ENV" up -d --wait luxanalytics_db
@@ -231,7 +234,7 @@ docker compose --env-file "$ENV" run --rm luxanalytics_app alembic upgrade head
 docker compose --env-file "$ENV" up -d
 ```
 
-Go on past the `diff` only when it prints `MATCHES`. To go back at any step, restore the earlier `compose.yml` and env file and run `docker compose --env-file "$ENV" up -d`: the old volume is as it was, without anything written since, and a dump made on 18 does not restore into 16. Remove `pg18-upgrade` once the new stack is verified, and the old volume when you no longer need the way back.
+Go on past the `diff` only when it prints `MATCHES`. To go back at any step, before new events matter, put `compose.yml.pg16` and `$ENV.pg16` back under their own names and run `docker compose --env-file "$ENV" up -d`: the old volume is as it was, without anything written since, and a dump made on 18 does not restore into 16. Remove `pg18-upgrade` once the new stack is verified, and the old volume when you no longer need the way back.
 
 ## Production
 
@@ -244,7 +247,9 @@ make prod-health / prod-ps / prod-logs / prod-version
 
 nginx looks the app's address up again every 10 seconds, so the deploy's live check can meet a 502 in the first seconds after the app restarts. If `make prod-deploy` ends with `DEPLOY NOT LIVE … 502` while every container is healthy, run `make prod-health` again after 10 seconds. The nginx config's source of truth is `conf.d/analytics.luxardolabs.com.conf` in the `nginx-ovh` repository; the file in `deploy/prod/` is a copy, so change `nginx-ovh` first.
 
-**Rolling back.** To a release on the prod-deploy block that knows the database's revision: `make prod-deploy VERSION=<older> PROD_MIGRATE=`. To a release that does not know it, the schema goes down first, because that release cannot start on a revision it lacks (up to 2026.11.1 the app ran `alembic upgrade head` itself at start and exited on any failure). To a 2026.12 release, from this one (migrations 014 to 017): `make prod-backup`, `make prod-migrate-down REV=013_apps_live_unique_keys`, then `make prod-deploy VERSION=<older> PROD_MIGRATE=`. Websites become ordinary apps and lose their host names and their visit rows; their events stay. Note each website's host names before you start: an app's type is set only when it is created, so after upgrading again put each one back in `make prod-shell-db` with `UPDATE apps SET kind = 'web', allowed_hosts = '{example.com,www.example.com}' WHERE app_id = '<app>';`, then `make prod-restart`, and run `python -m app.scripts.rebuild_visits` in `make prod-shell`. Each app's own retention and the stored daily totals are dropped: download the totals from the Data page first, because they are the only record of the days already deleted. **Before you upgrade again**, comment out `EVENT_RETENTION_DAYS`: every app is back on the server's setting, one you had set to keep everything included, and the daily pass would delete its older events ten minutes after the start. Set each app's own number again under Manage Apps, check the Data page, then put `EVENT_RETENTION_DAYS` back. To 2026.11.1 or earlier, whose own `compose.yml` runs Postgres 16: first go back to 2026.12.3 on its Postgres 16 volume ("Moving to Postgres 18", the last paragraph), then follow the 2026.12.3 README. What was written on Postgres 18 is lost, and a dump made on 18 does not restore into 16.
+**Rolling back.** To a release that runs Postgres 18 and knows the database's revision: `git checkout v<older>`, then `make prod-deploy VERSION=<older> PROD_MIGRATE=`.
+
+Every release up to 2026.12.3 runs Postgres 16, so the way back to it is the volume the move left untouched. **What was written since the move is lost,** and a dump made on Postgres 18 does not restore into 16. Put the env file kept before the move back as `deploy/prod/.env.prod`, then `git checkout v2026.12.3` and `make prod-deploy VERSION=2026.12.3 PROD_MIGRATE=`. For a release before that one, go on from there with the 2026.12.3 README, "Rolling back".
 
 The `backup` compose profile (on in prod) runs `scripts/backup.sh` (bind-mounted into `postgres:18-alpine`): a daily gzip `pg_dump` into `backups/` on the node, keeping 14 days of them (a burst of restarts never pushes out the daily history), and the service turns unhealthy when the newest dump is over two days old. `make prod-backup` pulls a copy off-node; run it immediately before any deploy that migrates. A dump holds the events and people deleted since it was taken: a purged day stays in the daily dumps for up to 14 more days, and in a dump `make prod-backup` or `make backup` made until you delete that file yourself. A restore brings back the people erased since the dump, so erase them again, and each app's retention as it was then: if one was set to keep everything since, comment out `EVENT_RETENTION_DAYS` before restoring (in prod, in `deploy/prod/.env.prod`, then `make prod-sync`: the restore starts the app on the node's own copy), set the app's number again, then put `EVENT_RETENTION_DAYS` back and deploy. The daily pass deletes past days again by itself. Dumps leave out the dashboard's session generation, so a restored database signs every session out (the app writes a fresh generation when it starts). Restore with `make prod-restore FILE=backups/<dump>.sql.gz` (prod) or `make restore FILE=…` (dev). It refuses a dump pg_dump did not finish (no closing line; a whole gzip) and a database that is not empty. It then stops the app and restores in one transaction, dropping any session generation an older dump still carries, and reports what it knows. A stream that never reaches the restore's COMMIT keeps nothing. A dump that ends the transaction itself (a stray COMMIT edited in) is caught as it runs and reported as not finished, though it may have left part of itself. Last, it runs `alembic upgrade head` in a throwaway container of the app's image, so a dump from an older release is brought to the current schema, and then starts the app. The database must be empty first: the restore refuses to mix a dump into an existing schema. In dev, `make down`, then `docker volume rm` and `docker volume create` the `POSTGRES18_VOLUME` from `.env.dev` (it is external, so compose never creates it), then `docker compose --env-file .env.dev up -d luxanalytics_db`. In prod, on the node in the deploy directory, stop what connects to the database but leave the database running, with `docker compose -f compose.yml stop luxanalytics_app luxanalytics_backup` (not `make prod-stop`, whose `down` removes `luxanalytics_db` as well). Then run `docker exec luxanalytics_db psql -U luxanalytics -d postgres -c 'DROP DATABASE luxanalytics WITH (FORCE)' -c 'CREATE DATABASE luxanalytics'`. `make prod-restore` starts the app afterwards; bring the backup service back on the node with `docker compose -f compose.yml up -d luxanalytics_backup`. A dump holding large objects is refused up front: pg_dump commits them in a transaction of their own, and the app keeps none. Rolling back below migration 011 (the session generation) also needs `redis-cli DEL dashboard:sessions_valid_after`: the earlier release reads that key, which logouts since 011 never wrote, and a missing key signs everyone out.
 

@@ -123,3 +123,13 @@ def test_hover_glow_reads_its_color_from_a_data_attribute(
     assert rgb not in glowing["onmouseleave"]
     assert "this.dataset.rgb" in glowing["onmouseenter"]
     assert "this.dataset.rgb" in glowing["onmouseleave"]
+
+
+def test_a_table_holds_the_hidden_text_of_its_cells() -> None:
+    """Hidden text is positioned: outside a positioned wrapper it widens the page on a phone."""
+    elements = _elements(
+        '{% from "macros/tables.html" import data_table %}'
+        "{% call data_table(['Name']) %}<tr></tr>{% endcall %}"
+    )
+
+    assert {"relative", "overflow-x-auto"} <= set(elements[0]["class"].split())
