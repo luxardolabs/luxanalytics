@@ -27,8 +27,8 @@
             </div>
 
             {# Right side #}
-            <div class="flex items-center gap-2 shrink-0 md:order-last">
-                {{ nav_links(navigation.groups.manage, label="Manage", class="hidden sm:block") }}
+            <div class="flex flex-wrap items-center gap-2 md:order-last">
+                {{ nav_links(navigation.groups.manage, label="Manage") }}
                 <span class="text-xs text-fg-subtle hidden sm:inline">v{{ version }}</span>
                 {{ post_button(navigation.sign_out.label, action=navigation.sign_out.url, variant='ghost', size='xs') }}
             </div>

@@ -3,7 +3,7 @@
 Every release up to 2026.11.1 runs `alembic upgrade head` itself at start and exits when it fails.
 Its script directory is this one without 013 and what follows it, so on a database at head it cannot
 locate the revision and crash-loops. `make prod-deploy VERSION=<older> PROD_MIGRATE=` therefore cannot bring it
-back. The documented rollback first downgrades with this release (`make prod-migrate-down
+back. The rollback the 2026.12.3 README documents first downgrades with this release (`make prod-migrate-down
 REV=012_drop_chain_only_defaults`), and then the older release starts.
 
 The older release's scripts are rebuilt as this checkout's alembic/ without 013 and later, the

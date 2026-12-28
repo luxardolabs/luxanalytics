@@ -123,6 +123,7 @@ def test_no_page_is_wider_than_a_phone(user_page: Page, path: str) -> None:
     user_page.goto(path)
     user_page.wait_for_load_state("networkidle")
     assert user_page.evaluate("document.documentElement.scrollWidth") <= 375
+    expect(user_page.get_by_role("link", name="Health")).to_be_visible()
 
 
 def test_a_websites_filter_is_a_link_and_its_dates_a_form(user_page: Page) -> None:

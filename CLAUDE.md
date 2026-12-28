@@ -155,12 +155,14 @@ app/
 │   │   ├── event_core_service.py      # EventCoreService: ingest splits metadata → promoted cols + properties
 │   │   └── app_core_service.py        # AppCoreService: app management
 │   └── views/                         # The web seam: shapes template context (*_view_service.py)
+│       ├── navigation_view_service.py # Emitted (luxarch --emit navigation-registry): NAVIGATION, the one list of the bar's links
 │       ├── web_view_service.py        # WebViewService: the Web page, its visits and one visit
 │       └── dashboard_view_service.py  # DashboardViewService
 ├── templates/web/             # The fleet-canonical web template root (Jinja loader dir)
 │   ├── layouts/base.html    # Unified layout (Tailwind, HTMX, Alpine, Chart.js, ECharts)
 │   ├── partials/layout/nav.html  # Top nav with HTMX app dropdown
-│   ├── macros/              # The branded macro library — catalogued in partials/settings/components/index.html
+│   ├── macros/              # The app's own macros, catalogued in partials/settings/components/index.html; tones.html holds every state's colour
+│   │   └── library/         # Emitted: the fleet's fields, buttons, navigation and page structure; edit only the skins
 │   ├── pages/dashboard/     # Full page templates (10 pages)
 │   └── partials/dashboard/  # HTMX content partials + slider panels
 ├── static/
@@ -274,6 +276,7 @@ make prod-release
 - **Orange primary**: `#ffa500` with warm dark surfaces (`#121212`)
 - Colors from colorffy flat palette — all custom in `tailwind.config.js`
 - Neutral foreground is the semantic token `text-fg`, and muted text is `text-fg-subtle`, the faintest text allowed (4.5:1 on every surface) (`--color-fg`, `--color-fg-subtle` in `input.css`, declared in `.luxarch.toml [color_tokens]`), never a bare `text-white`/`text-gray-*`; white stays only on a fixed brand background (luxarch --playbook design-system)
+- **A field, a button or a link list is a call to `macros/library/`**, never raw HTML; a page names a tone (`tone(text, "good")`), never a hue. The decisions and the tokens: `docs/DESIGN.md`
 - Slider panels for all detail views, never modals
 - `info_box` macro for notices (from `macros/badges.html`)
 - `pagination_controls` macro for paged tables (emitted, in `macros/tables.html`; state from `build_pagination()` in the view)

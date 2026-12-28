@@ -81,7 +81,7 @@
             </tr>
             {% endfor %}
 {% endcall %}
-{{ pagination_controls(pagination, pagination_base_url, query_params) }}
+<div class="overflow-x-auto">{{ pagination_controls(pagination, pagination_base_url, query_params) }}</div>
 {% else %}
 {{ empty_state("No events found", description="Try adjusting your filters or time range", icon_name="magnifying-glass") }}
 {% endif %}

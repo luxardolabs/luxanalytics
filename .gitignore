@@ -5,6 +5,9 @@
 # The test suite's compose interpolation values: placeholders only, never a secret
 !.env.test
 deploy/**/.env*
+# README, "Moving to Postgres 18": a dump of every event, and the earlier compose file
+pg18-upgrade/
+compose.yml.pg16
 
 # Local, untracked overrides (private registry host, prod node)
 Makefile.local
