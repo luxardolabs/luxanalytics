@@ -72,6 +72,7 @@ services:
       retries: 5
     networks:
       luxardolabs: {}
+      # As for the database: REDIS_URL in .env.<env> names this address.
       luxanalytics_front:
         ipv4_address: 172.28.44.13
 
@@ -85,9 +86,6 @@ services:
     # prod-deploy block installs deploy/prod/.env.prod under.
     env_file:
       - ${APP_ENV_FILE:?set APP_ENV_FILE in .env.<env> (.env.dev in dev, .env in prod)}
-    environment:
-      # Redis by its address on the stack's own network; it wins over the env file's value.
-      REDIS_URL: redis://172.28.44.13:6379/0
     expose:
       - "4000"
     volumes:

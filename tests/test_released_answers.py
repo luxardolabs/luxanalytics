@@ -111,6 +111,14 @@ async def test_v2_refusals_are_the_one_error_model(
     assert codes == [(404, "NOT_FOUND"), (400, "BAD_REQUEST"), (403, "FORBIDDEN")]
 
 
+@pytest.mark.parametrize("path", ["/api/", "/api/v3/x"])
+async def test_a_path_of_no_version_answers_the_one_error_model(
+    client: AsyncClient, path: str
+) -> None:
+    r = await client.get(path)
+    assert (r.status_code, r.json()["error"]) == (404, "NOT_FOUND")
+
+
 # --- /health/ready ------------------------------------------------------------------------------
 
 

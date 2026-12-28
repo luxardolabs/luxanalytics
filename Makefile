@@ -7558,7 +7558,7 @@ migrate-down:
 migrate-create: test-build ## New alembic revision from the models (autogenerate — READ it)
 	@docker save $(TEST_IMAGE) | $(DEV_DOCKER) load >/dev/null
 	@read -p "Enter migration message: " msg; \
-	$(DEV_DOCKER) run --rm --network luxardolabs --env-file .env.dev -v $(PWD):/app -w /app \
+	$(DEV_DOCKER) run --rm --network luxanalytics_front --env-file .env.dev -v $(PWD):/app -w /app \
 	  $(TEST_IMAGE) alembic revision --autogenerate -m "$$msg"
 
 clean: dev-stack-guard
