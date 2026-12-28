@@ -452,7 +452,7 @@ async def test_the_list_of_visits_is_paged_with_its_filters(
     [following] = {link for link in _links(page) if "page=2" in link}
     assert "country=DE" in following
     second = (await dashboard_client.get(following)).text
-    assert second.count("Show this visit") == 5
+    assert second.count('title="Show this visit"') == 5
 
 
 # ── every website ──

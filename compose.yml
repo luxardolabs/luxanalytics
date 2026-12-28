@@ -17,7 +17,7 @@ x-logging: &logging
 
 services:
   luxanalytics_db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     container_name: luxanalytics_db
     restart: unless-stopped
     oom_score_adj: -500
@@ -43,7 +43,7 @@ services:
       - -c
       - pg_stat_statements.track=top
     volumes:
-      - luxanalytics_postgres_data:/var/lib/postgresql/data
+      - luxanalytics_postgres18_data:/var/lib/postgresql
     healthcheck:
       # Over TCP with the real role: over the socket it answers while initdb's temporary server runs.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "luxanalytics", "-d", "luxanalytics"]
@@ -149,11 +149,11 @@ services:
   luxanalytics_backup:
     # The database's own image, for its pg_dump. The deploy sends the script beside compose.yml
     # (PROD_FILES in the Makefile).
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     entrypoint: ["sh", "/usr/local/bin/backup.sh"]
     # The image declares its data path a volume; this service keeps nothing there.
     tmpfs:
-      - /var/lib/postgresql/data
+      - /var/lib/postgresql
     container_name: luxanalytics_backup
     profiles: ["backup"]
     restart: unless-stopped
@@ -185,7 +185,7 @@ services:
   # project. No container_name, no host port, no named volume, no shared network: they can never
   # touch the dev stack, and every run's teardown removes exactly its own.
   db-test:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     profiles: ["test"]
     oom_score_adj: 500
     logging: *logging
@@ -194,7 +194,7 @@ services:
       POSTGRES_PASSWORD: test
       POSTGRES_DB: test
     tmpfs:
-      - /var/lib/postgresql/data
+      - /var/lib/postgresql
     healthcheck:
       # Over TCP with the real role: over the socket it answers while initdb's temporary server runs.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "test", "-d", "test"]
@@ -217,8 +217,10 @@ services:
 
 volumes:
   # External, named per environment: a typo can never mint an empty database.
-  luxanalytics_postgres_data:
-    name: ${POSTGRES_VOLUME:?set POSTGRES_VOLUME in .env.<env>}
+  # Named for its major version: Postgres 18 given a volume of 16 would start an empty database in it.
+  # Coming from 16: README, "Moving to Postgres 18".
+  luxanalytics_postgres18_data:
+    name: ${POSTGRES18_VOLUME:?set POSTGRES18_VOLUME in .env.<env> (README, Moving to Postgres 18)}
     external: true
   luxanalytics_redis_data:
     name: ${REDIS_VOLUME:?set REDIS_VOLUME in .env.<env>}

@@ -35,7 +35,11 @@
 
             {# The pages: beside the selector on a wide screen, a row of their own on a narrow one #}
             <div class="w-full md:w-auto md:flex-1 min-w-0 overflow-x-auto pb-2 md:pb-0">
-                {{ nav_links(pages, label="Main", class="w-max mx-auto") }}
+                {% if navigation.groups.website %}
+                {{ nav_links(navigation.groups.website, label="Main", class="w-max mx-auto") }}
+                {% else %}
+                {{ nav_links(navigation.groups.main, label="Main", class="w-max mx-auto") }}
+                {% endif %}
             </div>
         </div>
     </div>

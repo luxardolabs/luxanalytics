@@ -9,6 +9,10 @@ class AppKind(StrEnum):
     MOBILE = "mobile"
     WEB = "web"
 
+    @property
+    def is_website(self) -> bool:
+        return self is AppKind.WEB
+
 
 class ScriptErrorType(StrEnum):
     """What a script error can be: the errors JavaScript defines, and the browser's own that a page

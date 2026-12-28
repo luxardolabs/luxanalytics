@@ -51,12 +51,7 @@
 {%- endmacro %}
 
 
-{# A toast's classes by its type, as Alpine's :class object #}
+{# A toast's classes: each applies to the type its element carries in data-type #}
 {% macro toast_tones() -%}
-{
-    'bg-green-900/80 border-green-500/50 text-green-200': toast.type === 'success',
-    'bg-red-900/80 border-red-500/50 text-red-200': toast.type === 'error',
-    'bg-amber-900/80 border-amber-500/50 text-amber-200': toast.type === 'warning',
-    'bg-surface-10/80 border-surface-20 text-slate-300': toast.type === 'info',
-}
+data-[type=success]:bg-green-900/80 data-[type=success]:border-green-500/50 data-[type=success]:text-green-200 data-[type=error]:bg-red-900/80 data-[type=error]:border-red-500/50 data-[type=error]:text-red-200 data-[type=warning]:bg-amber-900/80 data-[type=warning]:border-amber-500/50 data-[type=warning]:text-amber-200 data-[type=info]:bg-surface-10/80 data-[type=info]:border-surface-20 data-[type=info]:text-slate-300
 {%- endmacro %}

@@ -10,9 +10,9 @@ from starlette.requests import Request
 from app.main import app
 from app.services.views.dashboard_view_service import (
     DashboardViewService,
-    distribution_rows,
     transition_heatmap_config,
 )
+from app.web.templates import templates
 
 
 class _Core:
@@ -107,17 +107,12 @@ async def test_performance_with_no_measurements_has_no_threshold_cards(
 
 
 def test_an_unknown_category_bar_falls_back_to_the_surface() -> None:
-    rows = distribution_rows({"odd": {"count": 2, "percentage": 10.0}})
+    bar = templates.env.from_string(
+        '{% from "macros/tones.html" import category_bar %}{{ category_bar(name) }}'
+    )
 
-    assert rows == [
-        {
-            "category": "odd",
-            "count": 2,
-            "percentage": 10.0,
-            "bar_class": "bg-surface-20",
-            "dot_class": "",
-        }
-    ]
+    assert bar.render(name="good") == "bg-green-400"
+    assert bar.render(name="odd") == "bg-surface-20"
 
 
 @pytest.mark.parametrize(

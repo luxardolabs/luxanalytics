@@ -261,7 +261,7 @@ make prod-release
 
 - **Python 3.14** with Poetry
 - **FastAPI** + **uvicorn** (port 4000)
-- **PostgreSQL 16** (async via asyncpg + SQLAlchemy 2.1 — the fleet driver; `pool_pre_ping` stays on, it is what catches stale pooled connections)
+- **PostgreSQL 18** (async via asyncpg + SQLAlchemy 2.1 — the fleet driver; `pool_pre_ping` stays on, it is what catches stale pooled connections)
 - **Redis 7** (rate limiting)
 - **Alembic** (migrations)
 - **Tailwind CSS** (compiled, not CDN) with orange brand palette (#ffa500)
@@ -316,7 +316,7 @@ make prod-release
 - **Registry**: builds go to the private fleet registry `$(REGISTRY)/luxardolabs/luxanalytics` (host in `Makefile.local`); releases are promoted to `ghcr.io/luxardolabs/luxanalytics`, and prod runs `${REGISTRY}/luxardolabs/luxanalytics:${TAG}` with `REGISTRY=ghcr.io` and `TAG` set in `deploy/prod/.env.prod`
 - **Nginx**: the source of truth is `conf.d/analytics.luxardolabs.com.conf` in the `nginx-ovh` repo (its CLAUDE.md is the procedure); `deploy/prod/analytics.luxardolabs.com.conf` is a copy: change `nginx-ovh` first, then copy it here
 - **Compose**: the ONE `compose.yml` (repo root) — `make prod-sync` / `prod-deploy` send it and `deploy/prod/.env.prod` (installed as the node's `.env`) and `PROD_FILES` (`scripts/backup.sh`), checksummed, and nothing else. The app's `env_file` is `${APP_ENV_FILE}` (`.env.dev` in dev, `.env` on the node, `test-suite.env` in the suite); environments differ only by their env file (template `.env.example`), the dev-only nginx is the `dev` profile, compose never builds
-- **Image**: one per release (`IMAGES := app`). The backup service is the stock `postgres:16-alpine` with `scripts/backup.sh` bind-mounted; the deploy sends the script (`PROD_FILES`)
+- **Image**: one per release (`IMAGES := app`). The backup service is the stock `postgres:18-alpine` with `scripts/backup.sh` bind-mounted; the deploy sends the script (`PROD_FILES`)
 - **Migrations**: the deploy runs `alembic upgrade head` once (`DEV_MIGRATE` / `PROD_MIGRATE`); the app's start never migrates (`repo.migrations_run_at_deploy`). The lifespan's first statement is the emitted db-wait (`app/db/db_wait.py`); readiness answers from its `database_ready`
 - **Port mapping**: 4000:4000 (no mental remapping)
 - **Backups**: the `backup` compose profile (on in `.env.prod`) runs `luxanalytics_backup` (`scripts/backup.sh`, bind-mounted): a daily gzip `pg_dump` into `backups/` on the node, 14 days kept (a dump goes only when more than 14 exist and it is 14 days old), unhealthy when the newest is over two days old; `make prod-backup` pulls one off-node. A purged day or an erased person stays in the daily dumps until they expire, and in a hand-made one until it is deleted

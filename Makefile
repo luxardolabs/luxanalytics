@@ -855,7 +855,7 @@ land-check: ## Before `worktree.py ready`: every luxarch rule's sites in the fil
 	@$(GUARD_RUN) -v "$(PATHS_FILE)":/land-check-paths:ro $(LUXARCH) --rule . --path-file /land-check-paths
 
 # db-verify settings (the emitted block below reads these; set ABOVE it, as it says).
-DBV_PG_IMAGE  := postgres:16-alpine
+DBV_PG_IMAGE  := postgres:18-alpine
 DBV_EXTRA_ENV := -e ENVIRONMENT=test -e DASHBOARD_PASSWORD=db-verify-only \
                  -e ALLOWED_HOSTS=db-verify.invalid
 

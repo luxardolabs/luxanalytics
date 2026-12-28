@@ -97,16 +97,14 @@ NAVIGATION: dict[str, tuple[NavEntry, ...]] = {
 
 # --- EDIT THIS: whether this request's viewer is offered the link. The route still refuses them.
 def is_shown(entry: NavEntry, request: Request) -> bool:
-    from app.models.enum_model import AppKind
-
     # Set by selected_app_kind (app/web/app_kind.py); the sign-in page has no app.
     kind = request.scope.get("state", {}).get("app_kind")
     if any(entry is own for own in NAVIGATION["website"]):
-        return kind is AppKind.WEB
+        return kind is not None and bool(kind.is_website)
     if any(entry is own for own in NAVIGATION["main"]):
-        return kind is not AppKind.WEB and not (
-            kind is AppKind.MOBILE and entry.route == "dashboard.web.page"
-        )
+        if kind is None:
+            return True
+        return not kind.is_website and entry.route != "dashboard.web.page"
     return True
 
 
