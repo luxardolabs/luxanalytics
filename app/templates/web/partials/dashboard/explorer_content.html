@@ -3,7 +3,8 @@
 {% from "macros/analytics.html" import analytics_card, value_breakdown %}
 {% from "macros/tables.html" import th, td, data_table %}
 {% from "macros/badges.html" import badge %}
-{% from "macros/buttons.html" import button, copy_button %}
+{% from "macros/buttons.html" import copy_button %}
+{% from "macros/library/buttons.html" import button %}
 
 {# ── Summary ── #}
 {% call stat_grid(columns=4, class="mb-6") %}
@@ -17,7 +18,7 @@
 {% if all_keys %}
 <div class="mb-4">
     <code class="hidden" id="all-keys-list">{{ all_keys | join('\n') }}</code>
-    {{ copy_button("all-keys-list", text="Copy All Keys", size="sm", use_inner_text=true) }}
+    {{ copy_button("all-keys-list", text="Copy All Keys", size="sm") }}
 </div>
 {% endif %}
 
@@ -47,7 +48,7 @@
                     {% endcall %}
                     {% call td() %}
                         {% if row.url %}
-                        {{ button("", variant="icon-square-primary", icon_left="magnifying-glass", title="Deep dive into " ~ row.key,
+                        {{ button(icon=icon("magnifying-glass", "w-4 h-4"), variant="outline", size="icon", title="Deep dive into " ~ row.key,
                                   hx_get=row.url,
                                   hx_target="#panel-container", hx_swap="innerHTML") }}
                         {% endif %}
@@ -80,7 +81,7 @@
                 <div class="flex flex-wrap gap-1">
                     {% for k in pattern["keys"] %}
                     {% if k.url %}
-                    {{ button(k.key, variant='neutral', size='xs', extra_classes='font-mono',
+                    {{ button(k.key, variant='secondary', size='xs', class='font-mono',
                               hx_get=k.url, hx_target='#panel-container', hx_swap='innerHTML') }}
                     {% else %}
                     <span class="px-2 py-1 text-xs font-mono text-fg-subtle">{{ k.key }}</span>

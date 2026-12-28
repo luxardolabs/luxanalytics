@@ -15,6 +15,18 @@
   :root {
     --color-fg: 255 255 255;
     --color-fg-subtle: 148 163 184;
+    /* The macro library's tokens (docs/DESIGN.md). */
+    --color-fg-muted: 203 213 225;
+    --color-surface: 40 40 40;
+    --color-surface-2: 63 63 63;
+    --color-border: 63 63 63;
+    --color-accent: 255 165 0;
+    --color-accent-fg: 15 23 42;
+    --color-success: 74 222 128;
+    --color-warning: 251 191 36;
+    --color-danger: 220 38 38;
+    --color-danger-fg: 255 255 255;
+    --color-danger-text: 248 113 113;
   }
 
   [x-cloak] {

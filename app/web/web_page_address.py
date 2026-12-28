@@ -9,6 +9,7 @@ from fastapi import Request
 
 from app.core.query_params import FIRST_DAY, LAST_DAY, WebQuery
 from app.schemas.web_analytics_schema import WebSelection
+from app.services.views.navigation_view_service import NavItem
 
 Context = dict[str, Any]
 
@@ -134,11 +135,7 @@ def web_page_context(address: WebPageAddress, area: str) -> Context:
             ],
             "clear_url": web_url(address, page, **dict.fromkeys(filters)),
             "views": [
-                {
-                    "label": label,
-                    "url": web_url(address, route),
-                    "active": route == page,
-                }
+                NavItem(label, url=web_url(address, route), active=route == page)
                 for route, label in _VIEWS
             ]
             if address.app_id

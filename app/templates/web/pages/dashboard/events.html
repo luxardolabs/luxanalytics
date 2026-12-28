@@ -2,7 +2,8 @@
 {% extends "layouts/base.html" %}
 
 {% from "macros/layout.html" import page_header, filter_bar %}
-{% from "macros/forms.html" import filter_label, form_group %}
+{% from "macros/forms.html" import filter_label %}
+{% from "macros/library/forms.html" import input %}
 {% from "macros/analytics.html" import time_pills %}
 
 {% block title %}Events — LuxAnalytics{% endblock %}
@@ -22,9 +23,9 @@
     <input type="hidden" name="app_id" value="{{ app_id or '' }}">
     {% call filter_bar() %}
         {{ filter_label('Event:') }}
-        {{ form_group('', 'event_name', value=event_name or '', placeholder='Filter by event name...', class='w-48') }}
+        {{ input('event_name', label='Filter by event name', hide_label=true, value=event_name or '', placeholder='Filter by event name...', class='w-48') }}
         {{ filter_label('Search:') }}
-        {{ form_group('', 'search_q', value=search_q or '', placeholder='Search event names...', class='w-48') }}
+        {{ input('search_q', label='Search event names', hide_label=true, value=search_q or '', placeholder='Search event names...', class='w-48') }}
     {% endcall %}
 </form>
 

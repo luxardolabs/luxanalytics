@@ -11,6 +11,8 @@ Usage:
   {% from "macros/analytics.html" import time_pills, value_breakdown, detail_section, kv_pair, kv_grid, analytics_card %}
 #}
 
+{% from "macros/library/buttons.html" import button %}
+
 {% from "macros/icons.html" import icon %}
 {% from "macros/layout.html" import loading %}
 
@@ -41,20 +43,15 @@ Usage:
     {% endif %}
     {% for hours, label in periods %}
     {% set query = ([('hours', hours)] + (filters | dictsort)) | urlencode %}
-    <button type="button"
-            class="px-2.5 py-1 text-xs font-medium rounded-md transition-all duration-200"
-            data-hours="{{ hours }}"
-            :class="selected === Number($el.dataset.hours)
-                ? 'bg-brand-500 text-slate-900 shadow-glow'
-                : 'bg-surface-10/50 text-fg-subtle hover:bg-surface-20 hover:text-fg'"
-            @click="selected = Number($el.dataset.hours)"
-            hx-get="{{ base_url }}?{{ query }}"
-            {% if page_url %}hx-replace-url="{{ page_url }}?{{ query }}"{% endif %}
-            {% if hx_include %}hx-include="{{ hx_include }}"{% endif %}
-            hx-target="{{ hx_target }}"
-            hx-swap="innerHTML">
-        {{ label }}
-    </button>
+    {{ button(label, variant='ghost', size='xs', class='bg-surface/50 aria-pressed:bg-accent aria-pressed:text-accent-fg',
+              hx_get=base_url ~ '?' ~ query, hx_target=hx_target, hx_swap='innerHTML', attrs={
+        "data-hours": hours,
+        "aria-pressed": 'true' if hours == current_hours else 'false',
+        ":aria-pressed": "selected === Number($el.dataset.hours)",
+        "@click": "selected = Number($el.dataset.hours)",
+        "hx-replace-url": page_url ~ '?' ~ query if page_url else none,
+        "hx-include": hx_include or none,
+    }) }}
     {% endfor %}
 </div>
 {% endmacro %}

@@ -1,4 +1,5 @@
-{% from "macros/buttons.html" import button %}
+{% from "macros/library/buttons.html" import button %}
+{% from "macros/icons.html" import icon %}
 {% from "macros/badges.html" import info_box %}
 <div class="space-y-4">
     {% if held %}
@@ -42,7 +43,7 @@
         <input type="hidden" name="person" value="{{ person }}">
         <input type="hidden" name="app_id" value="{{ app_id }}">
         <p class="text-sm text-slate-300 mb-3">Erasing <span class="font-mono break-all">{{ person }}</span> cannot be undone.</p>
-        {{ button("Erase for good", variant='danger', size='sm', type='submit', icon_left='delete') }}
+        {{ button("Erase for good", variant='danger', size='sm', type='submit', icon=icon('trash', 'w-4 h-4')) }}
     </form>
     {% else %}
     {% call info_box(variant='neutral') %}Nothing is stored under this id{% if app_id %} in this app{% endif %}.{% endcall %}

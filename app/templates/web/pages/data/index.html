@@ -2,15 +2,16 @@
 {% extends "layouts/base.html" %}
 
 {% from "macros/layout.html" import page_header, loading %}
-{% from "macros/buttons.html" import button %}
-{% from "macros/forms.html" import input, select %}
+{% from "macros/library/buttons.html" import button %}
+{% from "macros/icons.html" import icon %}
+{% from "macros/library/forms.html" import input, select %}
 {% from "macros/analytics.html" import analytics_card %}
 
 {% block title %}Data — LuxAnalytics{% endblock %}
 
 {% block content %}
 {% call page_header(title="Data", description="How long events are kept, and erasing one person's data") %}
-    {{ button("Download daily totals", variant='secondary', size='sm', icon_left='download', href=urls.totals) }}
+    {{ button("Download daily totals", variant='secondary', size='sm', icon=icon('arrow-down-tray', 'w-4 h-4'), href=urls.totals) }}
 {% endcall %}
 
 <div class="space-y-6">

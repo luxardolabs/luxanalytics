@@ -2,14 +2,15 @@
 {% extends "layouts/base.html" %}
 
 {% from "macros/layout.html" import page_header, loading %}
-{% from "macros/buttons.html" import button %}
-{% from "macros/forms.html" import input %}
+{% from "macros/library/buttons.html" import button %}
+{% from "macros/icons.html" import icon %}
+{% from "macros/library/forms.html" import input %}
 
 {% block title %}Apps — LuxAnalytics{% endblock %}
 
 {% block content %}
 {% call page_header(title="Applications", description="Manage registered apps and DSN keys") %}
-    {{ button("New App", variant='primary', size='sm', icon_left='plus',
+    {{ button("New App", variant='primary', size='sm', icon=icon('plus', 'w-4 h-4'),
               hx_get=urls.new, hx_target='#panel-container', hx_swap='innerHTML') }}
 {% endcall %}
 

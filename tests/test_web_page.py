@@ -424,8 +424,8 @@ async def test_the_journey_page_speaks_of_pages_or_screens(
 
 
 def _nav(page: str) -> list[str]:
-    links = page.split("{# Mobile nav")[0].split('<div class="hidden md:flex', 1)[1]
-    return re.findall(r">\s*([A-Z][a-z]+)\s*</a>", links.split("</div>")[0])
+    links = page.split('<nav aria-label="Main"', 1)[1].split("</nav>")[0]
+    return re.findall(r">\s*([A-Z][a-z]+)\s*</a>", links)
 
 
 @pytest.mark.parametrize("path", ["/dashboard/events", "/apps/", "/data/"])

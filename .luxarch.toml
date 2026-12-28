@@ -57,9 +57,26 @@ evidence = "Apple's UIDevice.current.model, stored verbatim from the iOS SDK (do
 # The semantic color palette (luxarch --playbook design-system): token -> the Tailwind color it
 # stands for. `text-fg` is the app's neutral foreground and `text-fg-subtle` its muted text
 # (tailwind.config.js, --color-fg and --color-fg-subtle).
+[design]
+doc = "docs/DESIGN.md"
+neutral = "slate"
+hues_in = ["app/templates/web/macros"]
+text_floor = "slate-400"
+
 [color_tokens]
 fg = "white"
 fg-subtle = "slate-400"
+fg-muted = "slate-300"
+surface = "#282828"
+surface-2 = "#3f3f3f"
+border = "#3f3f3f"
+accent = "#ffa500"
+accent-fg = "slate-900"
+success = "green-400"
+warning = "amber-400"
+danger = "red-600"
+danger-fg = "white"
+danger-text = "red-400"
 
 # Templates render; the view computes (luxarch --playbook template-logic). This app's pages are
 # Jinja + HTMX, so the rule applies.

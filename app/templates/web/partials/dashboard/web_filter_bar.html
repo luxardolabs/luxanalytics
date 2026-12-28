@@ -1,23 +1,19 @@
 {# A website's pages: which of them, its dates and its filters. Plain links and a plain form, so the
    address holds them all and Back undoes one. #}
-{% from "macros/buttons.html" import button %}
-{% from "macros/forms.html" import date_input %}
+{% from "macros/library/buttons.html" import button %}
+{% from "macros/library/forms.html" import input %}
+{% from "macros/library/navigation.html" import tabs %}
 {% from "macros/icons.html" import icon %}
 <div class="flex flex-wrap items-center gap-x-6 gap-y-3 mb-4 pb-4 border-b border-surface-20">
     {% if filter_bar.views %}
-    <nav aria-label="Website views" class="flex gap-1">
-        {% for view in filter_bar.views %}
-        <a href="{{ view.url }}" {% if view.active %}aria-current="page"{% endif %}
-           class="px-3 py-1.5 rounded-md text-sm {% if view.active %}bg-surface-20 text-fg font-medium{% else %}text-fg-subtle hover:text-fg{% endif %}">{{ view.label }}</a>
-        {% endfor %}
-    </nav>
+    {{ tabs(filter_bar.views, label="Website views") }}
     {% endif %}
     <form method="get" action="{{ filter_bar.url }}" class="flex flex-wrap items-center gap-2 text-sm text-fg-subtle">
         {% for name, value in filter_bar.kept.items() %}
         <input type="hidden" name="{{ name }}" value="{{ value }}">
         {% endfor %}
-        {{ date_input("From", "from", filter_bar.from_day, filter_bar.first_day, filter_bar.last_day) }}
-        {{ date_input("to", "to", filter_bar.to_day, filter_bar.first_day, filter_bar.last_day) }}
+        {{ input("from", label="From", type="date", value=filter_bar.from_day, min=filter_bar.first_day, max=filter_bar.last_day, id="day-from", class="flex items-center gap-2") }}
+        {{ input("to", label="to", type="date", value=filter_bar.to_day, min=filter_bar.first_day, max=filter_bar.last_day, id="day-to", class="flex items-center gap-2") }}
         {{ button("Show days", variant='secondary', size='xs', type='submit', title='Whole days, UTC') }}
     </form>
     {% if filter_bar.tags %}

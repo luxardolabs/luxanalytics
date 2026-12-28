@@ -5,11 +5,17 @@
     Never hand-roll a button/field/table in a page, and never author a "generic" parallel one.
     Keep this list in sync with the library (luxarch reds an uncatalogued public macro).
 #}
+{# The fleet's library: every field, button, menu and page part. Never edited outside its skins. #}
+{% from "macros/library/forms.html" import checkbox, file_input, form_error, input, radio_group, select, textarea, toggle %}
+{% from "macros/library/buttons.html" import button, confirm_button, post_button %}
+{% from "macros/library/navigation.html" import breadcrumbs, nav_bar, nav_icon, nav_links, side_nav, tabs %}
+{% from "macros/library/layout.html" import collapsible, page_width, section, skip_link %}
+{# The app's own. #}
 {% from "macros/analytics.html" import time_pills, value_breakdown, visit_breakdown, compared_stat, detail_section, kv_pair, kv_grid, analytics_card, chart_area %}
 {% from "macros/badges.html" import badge, info_box %}
-{% from "macros/buttons.html" import button, btn_cancel, btn_close, icon_view, icon_edit, icon_close_modal, copy_button %}
+{% from "macros/buttons.html" import icon_view, icon_edit, close_panel, copy_button %}
 {% from "macros/cards.html" import stat_card, stat_card_compact, stat_grid %}
-{% from "macros/forms.html" import filter_label, input, select, form_group, date_input, textarea, checkbox, toggle %}
+{% from "macros/forms.html" import filter_label %}
 {% from "macros/icons.html" import icon %}
 {% from "macros/layout.html" import page_header, filter_bar, empty_state, empty_state_compact, loading, alert_banner, grid, page_width_class %}
 {% from "macros/modals.html" import panel_wrapper, panel_header, panel_content, panel_footer_close, panel_footer %}

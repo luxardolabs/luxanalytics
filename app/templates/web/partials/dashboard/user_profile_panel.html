@@ -2,7 +2,7 @@
 {% from "macros/cards.html" import stat_card_compact, stat_grid %}
 {% from "macros/badges.html" import badge %}
 {% from "macros/analytics.html" import detail_section, kv_pair, kv_grid %}
-{% from "macros/buttons.html" import button %}
+{% from "macros/library/buttons.html" import button %}
 {% from "macros/tables.html" import th, td %}
 
 {% call panel_wrapper(max_width="max-w-2xl") %}
@@ -63,7 +63,7 @@
                 <div class="py-2 {% if not loop.last %}border-b border-surface-20{% endif %}">
                     <div class="flex items-center justify-between">
                         {% if s.url %}
-                        {{ button(s.session_id | truncate(12), variant='link', size='sm', extra_classes='font-mono',
+                        {{ button(s.session_id | truncate(12), variant='link', size='sm', class='font-mono',
                                   hx_get=s.url, hx_target='#panel-container', hx_swap='innerHTML') }}
                         {% else %}
                         <span class="font-mono text-sm text-fg">{{ s.session_id | truncate(12) }}</span>

@@ -1,7 +1,8 @@
 {% from "macros/tables.html" import td, pagination_controls, data_table %}
 {% from "macros/layout.html" import empty_state %}
 {% from "macros/badges.html" import badge %}
-{% from "macros/buttons.html" import icon_view, button %}
+{% from "macros/buttons.html" import icon_view %}
+{% from "macros/library/buttons.html" import button %}
 
 {% if rows %}
 {% call data_table(columns, bordered=true) %}
@@ -18,7 +19,7 @@
                 {% endcall %}
                 {% call td() %}
                     {% if row.user_url %}
-                    {{ button(event.user_id | truncate(16), variant='link', size='xs', extra_classes='font-mono',
+                    {{ button(event.user_id | truncate(16), variant='link', size='xs', class='font-mono',
                               hx_get=row.user_url, hx_target='#panel-container', hx_swap='innerHTML') }}
                     {% else %}
                     <span class="text-xs font-mono text-fg-subtle">{{ (event.user_id | truncate(16)) if event.user_id else '—' }}</span>
@@ -26,7 +27,7 @@
                 {% endcall %}
                 {% call td() %}
                     {% if row.session_url %}
-                    {{ button(event.session_id | truncate(10), variant='link', size='xs', extra_classes='font-mono',
+                    {{ button(event.session_id | truncate(10), variant='link', size='xs', class='font-mono',
                               hx_get=row.session_url, hx_target='#panel-container', hx_swap='innerHTML') }}
                     {% else %}
                     <span class="text-xs font-mono text-fg-subtle">{{ (event.session_id | truncate(10)) if event.session_id else '—' }}</span>

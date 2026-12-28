@@ -1,4 +1,4 @@
-{% from "macros/buttons.html" import button %}
+{% from "macros/library/buttons.html" import button %}
 <!DOCTYPE html>
 <html lang="en" class="dark">
 <head>
@@ -33,7 +33,7 @@
 
     {# ===== MAIN CONTENT ===== #}
     {% from "macros/layout.html" import page_width_class %}
-    <main class="flex-1 py-6 px-4 sm:px-6 lg:px-8">
+    <main id="main-content" class="flex-1 py-6 px-4 sm:px-6 lg:px-8">
         {# undefined-guards: page_width is an optional per-page override (a page may {% set page_width %}); the layout owns its 'standard' default. #}
         <div class="{{ page_width_class(page_width | default('standard')) }} mx-auto">
             {% block content %}{% endblock %}
@@ -79,7 +79,7 @@
                  }">
                 <div class="flex items-center justify-between">
                     <span x-text="toast.message"></span>
-                    {{ button('×', variant='icon-muted', size='xs', alpine_click='removeToast(toast.id)', title='Dismiss', extra_classes='ml-3') }}
+                    {{ button('×', variant='ghost', size='xs', title='Dismiss', class='ml-3', attrs={"@click": 'removeToast(toast.id)'}) }}
                 </div>
             </div>
         </template>

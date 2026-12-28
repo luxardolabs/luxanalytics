@@ -67,9 +67,17 @@ export default {
         // text color uses, defined by --color-fg in input.css so a light mode flips it there.
         fg: 'rgb(var(--color-fg) / <alpha-value>)',
         'fg-subtle': 'rgb(var(--color-fg-subtle) / <alpha-value>)',
+        'fg-muted': 'rgb(var(--color-fg-muted) / <alpha-value>)',
+        border: 'rgb(var(--color-border) / <alpha-value>)',
+        accent: 'rgb(var(--color-accent) / <alpha-value>)',
+        'accent-fg': 'rgb(var(--color-accent-fg) / <alpha-value>)',
+        'danger-fg': 'rgb(var(--color-danger-fg) / <alpha-value>)',
+        'danger-text': 'rgb(var(--color-danger-text) / <alpha-value>)',
 
         // Dark surfaces — warm-tinted from colorffy
         surface: {
+          DEFAULT: 'rgb(var(--color-surface) / <alpha-value>)',
+          2: 'rgb(var(--color-surface-2) / <alpha-value>)',
           0:   '#121212',        // a0  — deepest background
           10:  '#282828',        // a10 — elevated card
           20:  '#3f3f3f',        // a20 — borders, dividers
@@ -81,18 +89,21 @@ export default {
 
         // Semantic status colors — flat, from colorffy
         success: {
+          DEFAULT: 'rgb(var(--color-success) / <alpha-value>)',
           400: '#47d5a6',        // a10 — text on dark
           500: '#22946e',        // a0  — badges, icons
           600: '#1a7358',        // pressed
           light: '#9ae8ce',      // a20 — light mode text
         },
         warning: {
+          DEFAULT: 'rgb(var(--color-warning) / <alpha-value>)',
           400: '#d7ac61',        // a10
           500: '#a87a2a',        // a0
           600: '#8A6422',
           light: '#ecd7b2',      // a20
         },
         danger: {
+          DEFAULT: 'rgb(var(--color-danger) / <alpha-value>)',
           400: '#d94a4a',        // a10
           500: '#9c2121',        // a0
           600: '#7E1A1A',

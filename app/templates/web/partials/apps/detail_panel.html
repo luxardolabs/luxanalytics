@@ -1,8 +1,8 @@
 {% from "macros/modals.html" import panel_wrapper, panel_header, panel_content, panel_footer_close %}
 {% from "macros/cards.html" import stat_card_compact, stat_grid %}
 {% from "macros/badges.html" import badge %}
-{% from "macros/buttons.html" import button, copy_button %}
-{% from "macros/forms.html" import input %}
+{% from "macros/buttons.html" import copy_button %}
+{% from "macros/library/buttons.html" import button %}
 {% from "macros/analytics.html" import detail_section, kv_pair, kv_grid %}
 
 {% call panel_wrapper(max_width="max-w-lg") %}
@@ -35,20 +35,20 @@
             {% call detail_section("Script tag") %}
                 <div class="flex items-center gap-2">
                     <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="beacon-{{ app.app_id }}">&lt;script defer src="/_lx/b.js"&gt;&lt;/script&gt;</code>
-                    {{ copy_button("beacon-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
+                    {{ copy_button("beacon-" ~ app.app_id, text="Copy", size="xs") }}
                 </div>
             {% endcall %}
             {% call detail_section("DSN (for the site's own server)") %}
                 <div class="flex items-center gap-2">
                     <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="dsn-{{ app.app_id }}">{{ app.dsn }}</code>
-                    {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
+                    {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs") }}
                 </div>
                 <p class="text-xs text-fg-subtle">A secret: a setting of the site's app, never in a page.</p>
             {% endcall %}
             {% call detail_section("Events endpoint (for the site's proxy)") %}
                 <div class="flex items-center gap-2">
                     <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="endpoint-{{ app.app_id }}">{{ app.beacon_endpoint }}</code>
-                    {{ copy_button("endpoint-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
+                    {{ copy_button("endpoint-" ~ app.app_id, text="Copy", size="xs") }}
                 </div>
             {% endcall %}
             {% call detail_section("Website hosts") %}
@@ -59,7 +59,7 @@
             {% call detail_section("DSN (for iOS SDK)") %}
                 <div class="flex items-center gap-2">
                     <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="dsn-{{ app.app_id }}">{{ app.dsn }}</code>
-                    {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs", use_inner_text=true) }}
+                    {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs") }}
                 </div>
             {% endcall %}
             {% endif %}
@@ -86,10 +86,10 @@
 
             {# Actions #}
             <div class="flex items-center gap-2 pt-2">
-                {{ button("Edit", variant='primary', size='sm', icon_left='pencil-square',
+                {{ button("Edit", variant='primary', size='sm', icon=icon('pencil-square', 'w-4 h-4'),
                           hx_get=app.urls.edit,
                           hx_target='#panel-container', hx_swap='innerHTML') }}
-                {{ button("View Dashboard", variant='secondary', size='sm', icon_left='chart-bar',
+                {{ button("View Dashboard", variant='secondary', size='sm', icon=icon('chart-bar', 'w-4 h-4'),
                           href=app.urls.dashboard) }}
             </div>
 

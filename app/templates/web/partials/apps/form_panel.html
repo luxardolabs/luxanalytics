@@ -1,6 +1,8 @@
 {% from "macros/modals.html" import panel_wrapper, panel_header, panel_content, panel_footer %}
-{% from "macros/buttons.html" import button, btn_cancel %}
-{% from "macros/forms.html" import input, select, textarea, toggle %}
+{% from "macros/buttons.html" import close_panel %}
+{% from "macros/icons.html" import icon %}
+{% from "macros/library/buttons.html" import button %}
+{% from "macros/library/forms.html" import input, select, textarea, toggle %}
 
 {% call panel_wrapper(max_width="max-w-lg") %}
 
@@ -21,7 +23,7 @@
                 {{ input("name", label="Display Name", value=app.name if app else '', required=true, placeholder="My Analytics App") }}
 
                 {% if app %}
-                {{ input("app_id_display", label="App ID", value=app.app_id, help="Cannot be changed after creation.", class="opacity-60 cursor-not-allowed") }}
+                {{ input("app_id_display", label="App ID", value=app.app_id, help="Cannot be changed after creation.", disabled=true, class="opacity-60") }}
                 {% else %}
                 {{ input("app_id", label="App ID", required=true, placeholder="my_app_name",
                          help="Lowercase letters, digits, underscores and hyphens. Cannot be changed later.") }}
@@ -48,9 +50,8 @@
     {% endcall %}
 
     {% call panel_footer() %}
-        {{ btn_cancel(alpine_click="show = false; setTimeout(() => document.getElementById('panel-container').innerHTML = '', 300)") }}
-        {{ button("Save" if app else "Create App", variant='primary', size='sm', icon_left='check',
-                  onclick="document.getElementById('app-form').requestSubmit()") }}
+        {{ close_panel('Cancel') }}
+        {{ button("Save" if app else "Create App", type='submit', form='app-form', icon=icon('check', 'w-4 h-4')) }}
     {% endcall %}
 
 {% endcall %}
