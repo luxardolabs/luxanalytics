@@ -201,6 +201,38 @@ The values that matter in `.env.prod`:
 
 The app never migrates its database itself: run the `alembic upgrade head` line above before starting each new version (it is the deploy's step, as `make prod-deploy` does for production). On start the app waits up to 120 s for the database to answer, then exits (code 3) so its restart policy tries again. The app listens on port 4000 inside the `luxardolabs` network (`luxanalytics_app:4000`) and publishes no port: put your proxy on that network and forward `Host` and `X-Forwarded-For`. The app also joins `luxanalytics_front`, a network compose creates with the fixed subnet `172.28.44.0/24` (the proxy, the app, the database and Redis at fixed addresses): if `docker compose up` reports overlapping IPv4 subnets, a network on your host already holds that range (`docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}}{{end}}'` names it). Keep `/health/ready` and `/metrics` off the public internet (`/health` names only the running version and may be public); `deploy/prod/analytics.luxardolabs.com.conf` is a working nginx example. Then sign in at `/dashboard/overview`, register an app under Apps, and give its DSN to the SDK ([docs/event-format.md](docs/event-format.md) is the wire format).
 
+## Moving to Postgres 18
+
+The stack runs Postgres 18. An 18 server cannot read the files of a 16 one, so an install that ran an earlier release (Postgres 16) copies its data into a new volume once. Until `POSTGRES18_VOLUME` is set, compose refuses to start, and nothing is touched. The old volume is only read, and is the way back.
+
+Run it on the machine that runs the stack, in the deploy directory, with the earlier release still in place. `ENV=.env.prod` is the self-hosting name (`.env` on Luxardo Labs' node).
+
+```bash
+ENV=.env.prod
+pg18() { docker run --rm -i --network container:luxanalytics_db -v "$PWD/pg18-upgrade:/dump" -e PGHOST=127.0.0.1 -e PGUSER=luxanalytics -e PGDATABASE=luxanalytics postgres:18-alpine "$@"; }
+counts() { printf '%s\n' "select format('select %L, count(*) from %I', tablename, tablename) from pg_tables where schemaname = 'public' order by tablename \gexec" | pg18 psql -XAt -v ON_ERROR_STOP=1; }
+
+mkdir -m 0700 pg18-upgrade         # it will hold every event
+docker compose --env-file "$ENV" --profile backup stop luxanalytics_app luxanalytics_backup
+counts > pg18-upgrade/before.txt
+pg18 pg_dump -Fc -f /dump/luxanalytics.dump
+docker compose --env-file "$ENV" stop luxanalytics_db
+docker volume create luxanalytics-postgres18-data
+```
+
+Now put the new release in place: its `compose.yml`, and in the env file its `TAG`, `POSTGRES18_VOLUME=luxanalytics-postgres18-data` (`POSTGRES_VOLUME` is not read) and `@172.28.44.12:5432` as the host in `DATABASE_URL`. Then:
+
+```bash
+docker compose --env-file "$ENV" up -d --wait luxanalytics_db
+pg18 pg_restore --exit-on-error -d luxanalytics /dump/luxanalytics.dump
+pg18 vacuumdb --analyze-in-stages --quiet
+counts | diff pg18-upgrade/before.txt - && echo MATCHES
+docker compose --env-file "$ENV" run --rm luxanalytics_app alembic upgrade head
+docker compose --env-file "$ENV" up -d
+```
+
+Go on past the `diff` only when it prints `MATCHES`. To go back at any step, restore the earlier `compose.yml` and env file and run `docker compose --env-file "$ENV" up -d`: the old volume is as it was, without anything written since. Remove `pg18-upgrade` once the new stack is verified, and the old volume when you no longer need the way back.
+
 ## Production
 
 Luxardo Labs' own deployment. Production runs the released image (`make release` cuts `:VERSION`; `make release-public` publishes it to `ghcr.io/luxardolabs/`) from the one `compose.yml` with `deploy/prod/.env.prod`, behind nginx (`deploy/prod/analytics.luxardolabs.com.conf`). `make prod-deploy` is the fleet's prod-deploy block: it pins `TAG`, sends `compose.yml`, `scripts/backup.sh` (`PROD_FILES`) and the env file (as the node's `.env`), pulls, runs `alembic upgrade head` once in a throwaway container of the release, recreates the stack, waits for it to be healthy and checks that `https://analytics.luxardolabs.com/health` names the version. On the node the env file is `.env`, so `deploy/prod/.env.prod` sets `APP_ENV_FILE=.env` (not `.env.prod`, the self-hosting name above: a node may still hold a stale `.env.prod` from before the block).

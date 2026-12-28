@@ -1,0 +1,1 @@
+**Postgres 16 to 18: the data moves before the release is deployed, with the app down.** Follow README, "Moving to Postgres 18"; `make prod-deploy` alone stops at the missing `POSTGRES18_VOLUME`. In the env file: `POSTGRES18_VOLUME`, and the database's address 172.28.44.12 in `DATABASE_URL`. Redis and the database join the stack's own network, so their containers are recreated.
