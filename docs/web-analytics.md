@@ -10,7 +10,7 @@ The site serves the beacon from its own domain, so a `connect-src 'self'` conten
 
 The site's app serves the script and passes the visits on, so nothing in front of it changes. It needs one setting, the website's **DSN** from its panel. It is a secret: it stays on the server, never in a page or a log.
 
-**1. Two routes.** `/_lx/b.js` answers with the script, and `/_lx/e` passes a visitor's post on. For a FastAPI app, with `httpx`:
+**1. Two routes.** `/_lx/b.js` answers with the script, and `/_lx/e` passes a visitor's post on. For a FastAPI app, with `httpx` and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit):
 
 ```python
 """LuxAnalytics: this site's script and visits, through its own domain."""

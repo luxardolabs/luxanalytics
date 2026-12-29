@@ -3,12 +3,14 @@ believed, by what, and the guide's example app, run as it is printed."""
 
 import asyncio
 import base64
+import gc
 import logging
 import os
 import random
 import re
 import runpy
 import time
+import warnings
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -814,6 +816,42 @@ async def test_an_analytics_as_slow_as_the_timeout_costs_no_connection(
         while time.monotonic() < ends:
             await _burst(example, 40)
         assert _held(client) == 0
+    server.close()
+
+
+async def test_connecting_as_slow_as_the_timeout_leaves_no_socket_open(
+    start: Callable[[str], Example],
+) -> None:
+    """A site too busy to notice in time that it is connected, on a faster clock."""
+    timeout = 0.1
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            while await reader.readuntil(b"\r\n\r\n"):
+                await reader.readexactly(2)
+                writer.write(b"HTTP/1.1 204 No Content\r\n\r\n")
+                await writer.drain()
+        except asyncio.IncompleteReadError, ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0, backlog=1000)
+    port = server.sockets[0].getsockname()[1]
+    example = start(f"http://key@127.0.0.1:{port}/api/v2/web/1/events")
+    loop = asyncio.get_running_loop()
+    gc.collect()
+    with warnings.catch_warnings(record=True) as told:
+        warnings.simplefilter("always", ResourceWarning)
+        for n in range(30):
+            async with AsyncClient(timeout=timeout) as client:
+                example["visits"].__globals__["client"] = client
+                for wait in (0.001 * n, 0.001 * n + 0.01):
+                    loop.call_later(wait, time.sleep, timeout)
+                await _burst(example, 40)
+        await asyncio.sleep(0.05)
+        gc.collect()
+    assert [str(w.message) for w in told if w.category is ResourceWarning] == []
     server.close()
 
 
