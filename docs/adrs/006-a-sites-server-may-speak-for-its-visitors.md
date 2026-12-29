@@ -29,7 +29,7 @@ What an operator configures: which of the two a site uses. The website's panel s
 
 - A site is set up in its own app, with one secret setting, and no proxy in front of it changes.
 - A website's DSN is a secret, unlike its project id. Whoever holds it can name any address, and so go around the limits per address for that one website; the limit per website still bounds the events they can store. Its panel replaces it, and the one before it is refused from then on. A mobile app's DSN has no such action: it is inside released builds.
-- A website made while the app runs is known from its first post on, which is counted by its server's address.
+- A website made through one process is known to another within a minute, or from its first accepted post on, which is counted by its server's address.
 - A proxy that logs the Basic user name logs the key: nginx's default format does.
 
 ## Alternatives considered

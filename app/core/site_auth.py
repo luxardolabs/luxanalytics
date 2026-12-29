@@ -34,12 +34,37 @@ def origin_host(origin: str | None) -> str | None:
         return None
 
 
+class _Reads:
+    """Two reads can overlap, and the one that started first may end last: its rows are the older."""
+
+    def __init__(self) -> None:
+        self._started = 0
+        self._applied = 0
+
+    def start(self) -> int:
+        self._started += 1
+        return self._started
+
+    def is_newest(self, read: int) -> bool:
+        """Whether no later read has been applied; this one then counts as applied."""
+        if read < self._applied:
+            return False
+        self._applied = read
+        return True
+
+
+_reads = _Reads()
+
+
 async def know_websites() -> None:
     """Every active website's key, and no other. Known before the first post, a site's server is never
     counted as one visitor while others spend its budget on posts that are refused; a key that was
     replaced, or whose website is off, is believed no more."""
+    read = _reads.start()
     async with get_db_context() as db:
-        know_only(await AppCoreService(db).website_keys())
+        keys = await AppCoreService(db).website_keys()
+    if _reads.is_newest(read):
+        know_only(keys)
 
 
 async def know_websites_again() -> None:

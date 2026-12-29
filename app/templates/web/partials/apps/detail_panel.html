@@ -45,7 +45,7 @@
                     {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs") }}
                 </div>
                 <p class="text-xs text-fg-subtle">A secret: a setting of the site's app, never in a page.
-                    If it leaks, replace it: this one stops working at once, and the site's visits are not counted until its settings hold the new one.</p>
+                    If it leaks, replace it: this one stops working at once, and a site that uses it is not counted until its settings hold the new one.</p>
                 {{ confirm_button("New DSN", confirm_text="Replace this DSN", size='sm', hx_post=app.urls.new_dsn,
                                   hx_target='#panel-container', hx_swap='innerHTML') }}
             {% endcall %}

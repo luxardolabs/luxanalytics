@@ -104,6 +104,7 @@ async def app_detail_panel(
 @router.post("/", response_class=HTMLResponse, name="apps.create")
 async def create_app(
     request: Request,
+    background: BackgroundTasks,
     name: str = Form(""),
     app_id: str = Form(""),
     organization: str | None = Form(None),
@@ -127,6 +128,7 @@ async def create_app(
         )
     except AppFormError as e:
         return view.form_error(str(e))
+    background.add_task(know_websites_again)
     return await view.list_with_toast(message)
 
 
