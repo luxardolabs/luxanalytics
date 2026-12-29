@@ -3,10 +3,12 @@
 
 One server sends every visitor's posts, from one address. With the website's key it names the visitor's
 own, in X-Visitor-Address, and that address is believed. The limit in front of the sign-in checks cannot
-ask the database, so it believes the keys it knows: every active website's when the app starts, then each
-one the endpoint finds right, until it refuses it. Any other post is counted by the address it came from."""
+ask the database, so it believes the keys it knows: every active website's, read when the app starts,
+after a change to an app and once a minute (site_auth.know_websites), and between two reads each one the
+endpoint finds right, until it refuses it. Any other post is counted by the address it came from."""
 
 import hashlib
+from collections.abc import Iterable
 from ipaddress import ip_address
 
 from starlette.requests import Request
@@ -31,6 +33,13 @@ def visitor_address(request: Request) -> str | None:
         return str(ip_address(named[0].strip())) if len(named) == 1 else None
     except ValueError:
         return None
+
+
+def know_only(keys: Iterable[tuple[str, str]]) -> None:
+    """Exactly these (project_id, key): one that is not among them is forgotten."""
+    right = {_digest(project_id, key) for project_id, key in keys}
+    _known.intersection_update(right)
+    _known.update(right)
 
 
 def know_key(project_id: str, key: str) -> None:

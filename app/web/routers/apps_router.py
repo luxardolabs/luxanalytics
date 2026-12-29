@@ -3,13 +3,14 @@
 import io
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Form, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Form, Request
 from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import require_auth
 from app.core.query_params import PathText, TextFilter
 from app.core.route_convertors import APP_ID_PARAM
+from app.core.site_auth import know_websites_again
 from app.db.database import get_db
 from app.schemas.app_schema import AppEditForm
 from app.services.views.apps_view_service import (
@@ -94,6 +95,9 @@ async def app_detail_panel(
     )
 
 
+# After a change is committed and answered, the request limit's memory of the websites' keys is read
+# again (know_websites_again).
+
 # ── Actions ───────────────────────────────────────────────────────────────────
 
 
@@ -136,6 +140,7 @@ async def update_app(
     request: Request,
     app_id: PathText,
     form: Annotated[AppEditForm, Form()],
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
     """Update an app."""
@@ -144,6 +149,7 @@ async def update_app(
         message = await view.update(app_id, form)
     except AppFormError as e:
         return view.form_error(str(e))
+    background.add_task(know_websites_again)
     return await view.list_with_toast(message)
 
 
@@ -151,9 +157,11 @@ async def update_app(
 async def new_dsn(
     request: Request,
     app_id: PathText,
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
     """Replace a website's DSN, then show its panel with the new one."""
+    background.add_task(know_websites_again)
     return await AppsViewService(db, request).new_dsn(app_id)
 
 
@@ -161,11 +169,13 @@ async def new_dsn(
 async def delete_app(
     request: Request,
     app_id: PathText,
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Response:
     """Delete an app."""
     view = AppsViewService(db, request)
     message = await view.delete(app_id)
+    background.add_task(know_websites_again)
     return await view.list_with_toast(message)
 
 

@@ -3,6 +3,7 @@ nothing here proves who a visitor is: the project names the site, and the browse
 the site's own hosts. The site's own server can keep one: with the website's key, the visitor's address it
 names is believed (docs/adrs/006-a-sites-server-may-speak-for-its-visitors.md)."""
 
+import asyncio
 import logging
 import secrets
 from typing import Annotated, NamedTuple
@@ -13,12 +14,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.client_ip import client_ip_from_request
 from app.core.dsn_auth import public_id_of
-from app.core.site_sender import forget_key, know_key, visitor_address
+from app.core.site_sender import forget_key, know_key, know_only, visitor_address
 from app.db.database import get_db, get_db_context
 from app.models.enum_model import AppKind
 from app.services.core.app_core_service import AppCoreService
 
 logger = logging.getLogger(__name__)
+
+# A connection that went silent answers nothing: this ends the wait.
+READ_SECONDS = 20
 
 
 def origin_host(origin: str | None) -> str | None:
@@ -31,11 +35,22 @@ def origin_host(origin: str | None) -> str | None:
 
 
 async def know_websites() -> None:
-    """Every active website's key, known before the first post: a site's server is never counted as one
-    visitor while others spend its budget on posts that are refused."""
+    """Every active website's key, and no other. Known before the first post, a site's server is never
+    counted as one visitor while others spend its budget on posts that are refused; a key that was
+    replaced, or whose website is off, is believed no more."""
     async with get_db_context() as db:
-        for project_id, key in await AppCoreService(db).website_keys():
-            know_key(project_id, key)
+        know_only(await AppCoreService(db).website_keys())
+
+
+async def know_websites_again() -> None:
+    """The same while the app runs: the keys known stay as they are when the database cannot say."""
+    try:
+        async with asyncio.timeout(READ_SECONDS):
+            await know_websites()
+    except (
+        Exception
+    ):  # swallow: logged, and read again within the minute (added 2026-12-28)
+        logger.exception("The websites' keys could not be read")
 
 
 class SitePost(NamedTuple):

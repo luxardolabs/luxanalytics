@@ -132,7 +132,8 @@ app/
 │   ├── enum_model.py        # AppKind: mobile or web
 │   └── app_model.py         # App registration (public_id, project_id, kind, a website's hosts)
 ├── jobs/
-│   └── retention_job.py     # The daily retention pass, started by the lifespan
+│   ├── retention_job.py     # The daily retention pass, started by the lifespan
+│   └── website_keys_job.py  # Every minute: the websites' keys the request limit believes (ADR-006)
 ├── schemas/
 │   ├── envelope_schema.py   # Emitted (luxarch --emit api-envelope): DataResponse, ErrorResponse
 │   ├── event_schema.py      # Event Pydantic schemas

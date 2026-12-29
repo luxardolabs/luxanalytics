@@ -40,6 +40,7 @@ from app.crud.dashboard_session_crud import ensure_session_generation
 from app.db.database import AsyncSessionLocal, async_engine
 from app.db.db_wait import wait_for_database
 from app.jobs.retention_job import start_retention, stop_retention
+from app.jobs.website_keys_job import start_website_keys, stop_website_keys
 
 # Every model registered on Base.metadata before anything migrates or queries.
 from app.models import App, Device, Event  # noqa: F401
@@ -98,6 +99,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await ensure_session_generation()
     await know_websites()
     retention = start_retention()
+    website_keys = start_website_keys()
     logger.info("✅ Application startup completed successfully!")
 
     yield
@@ -105,9 +107,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("Shutting down Analytics Collector API")
     try:
         # A database that stopped answering holds each connection's close; past the bound the
-        # process exits with them open, and the server drops them. The retention pass ends first: it
-        # may hold one.
+        # process exits with them open, and the server drops them. The jobs end first: each may
+        # hold one.
         async with asyncio.timeout(ENGINE_DISPOSE_TIMEOUT_SECONDS):
+            await stop_website_keys(website_keys)
             await stop_retention(retention)
             await async_engine.dispose()
         logger.info("Database connections closed")
