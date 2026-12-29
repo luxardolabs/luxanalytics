@@ -1,3 +1,0 @@
-**Postgres 16 to 18: the data moves before the release is deployed, with the app down.** Follow README, "Moving to Postgres 18"; `make prod-deploy` alone stops at the missing `POSTGRES18_VOLUME`. In the env file: `POSTGRES18_VOLUME`, the database's address 172.28.44.12 in `DATABASE_URL`, and `REDIS_URL=redis://172.28.44.13:6379/0`. Redis and the database join the stack's own network, so their containers are recreated.
-
-The one error model (`{"error", "message", "errors", "request_id"}`) replaces `{"detail"}` for an `/api/` path of no version, and, for a client that asks for JSON, for a missing static file and `/health/ready` while the database is down. The status codes and every `/api/v1` answer are unchanged.
