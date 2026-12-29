@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.client_ip import client_ip_from_request
 from app.core.dsn_auth import public_id_of
 from app.core.site_sender import forget_key, know_key, know_only, visitor_address
+from app.core.telemetry import create_service_span, record_exception_in_span
 from app.db.database import get_db, get_db_context
 from app.models.enum_model import AppKind
 from app.services.core.app_core_service import AppCoreService
@@ -68,14 +69,15 @@ async def know_websites() -> None:
 
 
 async def know_websites_again() -> None:
-    """The same while the app runs: the keys known stay as they are when the database cannot say."""
-    try:
-        async with asyncio.timeout(READ_SECONDS):
-            await know_websites()
-    except (
-        Exception
-    ):  # swallow: logged, and read again within the minute (added 2026-12-28)
-        logger.exception("The websites' keys could not be read")
+    """The same while the app runs: the keys known stay as they are when the database cannot say. A
+    trace of its own: the request it may follow is answered, and does not fail with it."""
+    with create_service_span("Jobs", "website_keys", root=True):
+        try:
+            async with asyncio.timeout(READ_SECONDS):
+                await know_websites()
+        except Exception as exc:  # swallow: logged, and read again within the minute (added 2026-12-28)
+            record_exception_in_span(exc)
+            logger.exception("The websites' keys could not be read")
 
 
 class SitePost(NamedTuple):

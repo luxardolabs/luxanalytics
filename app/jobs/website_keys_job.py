@@ -4,7 +4,6 @@ switched off through another process is believed by the request limit for no lon
 import asyncio
 
 from app.core.site_auth import know_websites_again
-from app.core.telemetry import create_service_span
 
 PASS_SECONDS = 60
 
@@ -12,8 +11,7 @@ PASS_SECONDS = 60
 async def _run_forever() -> None:
     while True:
         await asyncio.sleep(PASS_SECONDS)
-        with create_service_span("Jobs", "website_keys", root=True):
-            await know_websites_again()
+        await know_websites_again()
 
 
 def start_website_keys() -> asyncio.Task[None]:
