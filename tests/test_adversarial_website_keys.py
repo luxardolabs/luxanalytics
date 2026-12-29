@@ -583,5 +583,4 @@ def test_a_stop_with_everything_silent_fits_the_grace(
                 server.process.send_signal(signal.SIGTERM)
                 server.process.wait(60)
                 seconds = time.monotonic() - started
-                log = server.log
     assert seconds < process.STOP_GRACE_SECONDS, f"{seconds:.2f} s"
