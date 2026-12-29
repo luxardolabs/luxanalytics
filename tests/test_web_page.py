@@ -395,6 +395,62 @@ async def test_a_websites_journey_ends_where_its_visits_end(
     assert journey["visit_metrics"].visits == 1
 
 
+async def test_a_websites_flow_ends_in_the_pages_its_visits_left_from(
+    db: AsyncSession, site: App
+) -> None:
+    """A page named like either end of the chart is a page of its own beside it."""
+    await _view(db, "/", visit="a1", visitor="a")
+    await _view(db, "Left the site", visit="a1", visitor="a", after=5)
+    await _view(db, "Visit Start", visit="a1", visitor="a", after=10)
+    await _view(db, "/", visit="b1", visitor="b")
+    await _view(db, "/", visit="c1", visitor="c")
+
+    journey = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
+
+    nodes, links = (journey["sankey_data"][part] for part in ("nodes", "links"))
+    ends = [n for n in nodes if n.get("id") == "Left the site\x00"]
+    assert [n["name"] for n in ends] == ["Left the site"]
+    assert [n["name"] for n in nodes].count("Left the site") == 2
+    assert [n["name"] for n in nodes].count("Visit Start") == 2
+    left = [
+        (link["source"], link["value"])
+        for link in links
+        if link["target"] == ends[0]["id"]
+    ]
+    assert left == [("/", 2), ("Visit Start", 1)]
+    assert all(link["source"] != ends[0]["id"] for link in links)
+    # ECharts names both ends of a link by their ids when the pointer is on it.
+    assert links[0]["source"] == "Visit Start\x00"
+    ids = [n.get("id", n["name"]) for n in nodes]
+    assert len(ids) == len(set(ids))
+    assert {link[end] for link in links for end in ("source", "target")} <= set(ids)
+
+
+async def test_a_page_the_flow_shows_only_as_an_exit_is_a_node(
+    db: AsyncSession, site: App, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The commonest moves are drawn, so a page can be left whose moves are not among them."""
+    monkeypatch.setattr("app.crud.web_crud.TRANSITIONS_SHOWN", 0)
+    await _view(db, "/", visit="a1")
+    await _view(db, "/last", visit="a1", after=5)
+
+    journey = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
+
+    assert {"name": "/last"} in journey["sankey_data"]["nodes"]
+
+
+async def test_an_apps_flow_has_no_end_node(db: AsyncSession, sample_app: App) -> None:
+    await _view(db, "home", app_id="test_app")
+    journey = await AnalyticsCoreService(db).get_user_journey_analytics("test_app", 24)
+
+    assert [n["name"] for n in journey["sankey_data"]["nodes"]] == ["App Start", "home"]
+    assert len(journey["sankey_data"]["links"]) == 1
+
+
 @pytest.mark.parametrize(
     ("app_id", "words", "others"),
     [

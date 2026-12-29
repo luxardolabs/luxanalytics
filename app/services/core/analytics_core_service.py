@@ -47,10 +47,17 @@ EXAMPLES_SHOWN = 3
 EXAMPLE_KEYS_SHOWN = 25
 COPIED_KEYS = 1000
 
-# The Sankey's start node. Its id is one no screen can have (ingest refuses a NUL byte): a screen
-# named "App Start" would otherwise be linked to itself, and ECharts draws no chart with a cycle.
-SANKEY_START = {"id": "App Start\x00", "name": "App Start"}
-WEBSITE_SANKEY_START = {**SANKEY_START, "name": "Visit Start"}
+
+def _sankey_end(name: str) -> dict[str, str]:
+    """A node at either end of the Sankey. Its id is one no screen can have (ingest refuses a NUL
+    byte): a screen of the same name would otherwise be linked to itself, and ECharts draws no
+    chart with a cycle. The id reads as the name, because a link's tooltip shows it."""
+    return {"id": f"{name}\x00", "name": name}
+
+
+SANKEY_START = _sankey_end("App Start")
+WEBSITE_SANKEY_START = _sankey_end("Visit Start")
+WEBSITE_SANKEY_END = _sankey_end("Left the site")
 
 
 def _as_text(value: object) -> str:
@@ -724,6 +731,7 @@ class AnalyticsCoreService:
                         screen_col[to_s] = screen_col[from_s] + 1
                         placed = True
 
+            sankey_start = WEBSITE_SANKEY_START if website else SANKEY_START
             sankey_nodes = set()
             sankey_links = []
             back_navigations = []
@@ -732,7 +740,7 @@ class AnalyticsCoreService:
                 sankey_nodes.add(screen)
                 sankey_links.append(
                     {
-                        "source": SANKEY_START["id"],
+                        "source": sankey_start["id"],
                         "target": screen,
                         "value": count,
                     }
@@ -756,10 +764,19 @@ class AnalyticsCoreService:
                         {"source": from_s, "target": to_s, "value": count}
                     )
 
+            # Nothing leaves the end node, so its links make no cycle.
+            exits = website.exit_pages if website else []
+            for page, count in exits:
+                sankey_nodes.add(page)
+                sankey_links.append(
+                    {"source": page, "target": WEBSITE_SANKEY_END["id"], "value": count}
+                )
+
             sankey_data = {
                 "nodes": [
-                    WEBSITE_SANKEY_START if website else SANKEY_START,
+                    sankey_start,
                     *({"name": n} for n in sorted(sankey_nodes)),
+                    *([WEBSITE_SANKEY_END] if exits else []),
                 ],
                 "links": sankey_links,
             }

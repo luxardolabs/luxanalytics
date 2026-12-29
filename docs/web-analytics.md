@@ -251,6 +251,7 @@ Select the website in the dashboard's app menu. The **Web** page shows its visit
 - **All websites.** With All Apps selected, the Web page lists every website with its visits.
 - **Filters.** Click a referrer, page, country or any other row to see only the visits it counts; click it again, or its tag at the top, to undo it. Filters add up, and a filter picks **whole visits**: filtering on `/pricing` shows everything those visitors looked at.
 - **Days.** Pick a time range, or whole days (UTC) with **From** and **to**. Clicking the chart picks the days under the pointer.
+- **Where visitors leave.** The flow chart on Journey ends in **Left the site**: the band from a page is the visits that ended there. A link followed to another site is recorded as an action of the visit; closing the tab is not told apart from it.
 - **Visits.** The visits behind the figures are listed below them, and each opens to its pages and actions in order. **Visits** at the top lists them all.
 - **Links.** The address holds the website, the range and the filters, so any view can be bookmarked. A web server's access log keeps addresses too, a filtered page path among them.
 
