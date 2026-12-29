@@ -19,7 +19,7 @@
    ============================================================================ #}
 
 {# Stat card for dashboard metrics #}
-{% macro stat_card(title, value, icon_name="chart", color="brand", htmx_url=none, htmx_trigger="load") %}
+{% macro stat_card(title, value, icon_name="chart-bar", color="brand", htmx_url=none, htmx_trigger="load") %}
 {% set color_map = {
     'brand': {'rgb': '255, 165, 0', 'icon_bg': 'bg-brand-500/15', 'text': 'text-brand-500'},
     'green': {'rgb': '34, 197, 94', 'icon_bg': 'bg-green-500/15', 'text': 'text-green-400'},

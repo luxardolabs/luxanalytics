@@ -132,9 +132,9 @@
 {# Alert banner - full-width notification banner #}
 {% macro alert_banner(message, variant="info", icon_name=none, action_text=none, action_url=none, class="") %}
 {% set variants = {
-    'info': {'bg': 'bg-blue-900/30', 'border': 'border-blue-500/30', 'text': 'text-blue-300', 'icon': 'info-circle', 'icon_color': 'text-blue-400'},
+    'info': {'bg': 'bg-blue-900/30', 'border': 'border-blue-500/30', 'text': 'text-blue-300', 'icon': 'information-circle', 'icon_color': 'text-blue-400'},
     'success': {'bg': 'bg-green-900/30', 'border': 'border-green-500/30', 'text': 'text-green-300', 'icon': 'check-circle', 'icon_color': 'text-green-400'},
-    'warning': {'bg': 'bg-yellow-900/30', 'border': 'border-yellow-500/30', 'text': 'text-yellow-300', 'icon': 'warning', 'icon_color': 'text-yellow-400'},
+    'warning': {'bg': 'bg-yellow-900/30', 'border': 'border-yellow-500/30', 'text': 'text-yellow-300', 'icon': 'exclamation-triangle', 'icon_color': 'text-yellow-400'},
     'danger': {'bg': 'bg-red-900/30', 'border': 'border-red-500/30', 'text': 'text-red-300', 'icon': 'x-circle', 'icon_color': 'text-red-400'}
 } %}
 {% set config = variants.get(variant, variants.info) %}
