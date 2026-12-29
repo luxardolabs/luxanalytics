@@ -1,6 +1,7 @@
 """The error answers of /api/v1, in the shapes its released clients (the iOS SDK) already receive, and
 the models its OpenAPI document gives them. /api/v2 is answered by the emitted handler, in the one
-error model; so are the web routes' 422 and 500 (a page or a partial)."""
+error model; so are the web routes' 422 and 500 (a page or a partial), and app.utils.web_errors
+answers their 404 and 429."""
 
 import json
 from typing import Any
@@ -16,6 +17,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.rate_limiter import AppRateLimitExceeded
 from app.utils.exception_handlers import http_exception_handler
+from app.utils.web_errors import web_refusal
 
 V2_PREFIX = "/api/v2"
 CLIENT_CLOSED_REQUEST = 499
@@ -75,8 +77,9 @@ async def refuse(
     headers: dict[str, str] | None = None,
 ) -> Response:
     """A refusal answered from a middleware, where a raised HTTPException reaches no exception
-    handler. `/api/v2` gets the one error model, every other path `{"error": message}` with a
-    limit's wait beside it as `retry_after`, or no body when the client has gone."""
+    handler. `/api/v2` gets the one error model; off the API a browser gets a page or a notice;
+    anything else `{"error": message}` with a limit's wait beside it as `retry_after`, or no body
+    when the client has gone."""
     if _is_v2(request.scope):
         return await http_exception_handler(
             request,
@@ -84,6 +87,10 @@ async def refuse(
         )
     if status_code == CLIENT_CLOSED_REQUEST:
         return Response(status_code=status_code)
+    if not _is_released_api(request.scope):
+        web = web_refusal(request, status_code, headers)
+        if web is not None:
+            return web
     body: dict[str, object] = {"error": message}
     if headers and "Retry-After" in headers:
         body["retry_after"] = int(headers["Retry-After"])

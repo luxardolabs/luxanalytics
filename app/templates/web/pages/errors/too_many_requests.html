@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Too many tries — LuxAnalytics</title>
+    <link rel="stylesheet" href="/static/css/app.css?v={{ static_version }}">
+</head>
+<body class="bg-surface-0 min-h-screen flex items-center justify-center px-4">
+    {% from "macros/layout.html" import alert_banner %}
+    <div class="w-full max-w-md">
+        {{ alert_banner("Too many tries in a short time. Wait a little, then try again.", variant="warning", action_text="Try again", action_url=home_url) }}
+    </div>
+</body>
+</html>

@@ -16,7 +16,7 @@
    Right-side slide-over panel for detail views, forms, and settings
    ============================================================================ #}
 
-{# Slide-over panel wrapper #}
+{# Slide-over panel wrapper. The server closes it with the `closepanel` event (HX-Trigger), after a save. #}
 {% macro panel_wrapper(max_width="max-w-2xl") %}
 <div class="fixed inset-0 overflow-hidden z-50"
      role="dialog"
@@ -24,6 +24,7 @@
      aria-labelledby="panel-title"
      x-data="{ show: false }"
      x-init="setTimeout(() => show = true, 10)"
+     @closepanel.window="show = false; setTimeout(() => document.getElementById('panel-container').innerHTML = '', 300)"
      @keydown.escape.window="show = false; setTimeout(() => document.getElementById('panel-container').innerHTML = '', 300)">
 
     {# Background overlay #}

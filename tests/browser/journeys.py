@@ -19,7 +19,7 @@ import pytest
 from playwright.sync_api import expect
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from typing import Any, Literal
 
     from playwright.sync_api import Browser, Page, Route
@@ -167,6 +167,39 @@ def test_the_copy_button_copies_the_dsn_then_resets(user_page: Page) -> None:
     copied = user_page.evaluate("navigator.clipboard.readText()")
     assert copied.startswith("https://")
     expect(user_page.get_by_text(copied, exact=True)).to_be_visible()
+
+
+def test_saving_an_app_closes_its_panel(user_page: Page) -> None:
+    """Saved as it is: nothing about the app changes."""
+    user_page.goto("/apps/")
+    row = user_page.get_by_role("row").filter(has_text=SEEDED_APP)
+    row.get_by_role("button", name="Edit").click()
+    panel = user_page.get_by_role("dialog")
+    panel.get_by_role("button", name="Save").click()
+    expect(user_page.get_by_text("updated", exact=False).first).to_be_visible()
+    expect(panel).to_have_count(0)
+
+
+def test_a_refusal_is_a_notice_the_next_request_takes_away(
+    unwatched_operator: Page,
+) -> None:
+    page = unwatched_operator
+    page.goto("/apps/")
+    row = page.get_by_role("row").filter(has_text=SEEDED_APP)
+    expect(row).to_be_visible()
+    region = page.locator("#htmx-error-region")
+    page.evaluate("htmx.ajax('GET', '/apps/no_such_app/edit', '#panel-container')")
+    expect(region).to_contain_text("no longer here")
+    row.get_by_role("button", name="Edit").click()
+    expect(page.get_by_role("dialog")).to_be_visible()
+    expect(region).to_be_empty()
+
+
+def test_an_address_with_no_page_says_so(unwatched_operator: Page) -> None:
+    page = unwatched_operator
+    page.goto("/no-such-page")
+    page.get_by_role("link", name="Back to dashboard").click()
+    expect(page.get_by_role("navigation", name="Main")).to_be_visible()
 
 
 def test_a_button_brightens_under_the_pointer(user_page: Page) -> None:
@@ -349,6 +382,18 @@ def test_consent_withdrawn_in_one_tab_ends_the_counting_in_the_others(
 def unwatched_page(browser: Browser) -> Iterator[Page]:
     """For a page that fails on purpose: the runner fails its own pages for any error on them."""
     context = browser.new_context(base_url=os.environ["SMOKE_URL"].strip())
+    yield context.new_page()
+    context.close()
+
+
+@pytest.fixture
+def unwatched_operator(
+    browser: Browser, auth_state: Callable[[str], str]
+) -> Iterator[Page]:
+    """The same, signed in."""
+    context = browser.new_context(
+        base_url=os.environ["SMOKE_URL"].strip(), storage_state=auth_state("operator")
+    )
     yield context.new_page()
     context.close()
 

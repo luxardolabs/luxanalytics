@@ -16,6 +16,11 @@ document.body.addEventListener('htmx:responseError', function(event) {
     console.error('HTMX Error:', event.detail);
 });
 
+// A notice in the error region is about the last request: the next one takes it away
+document.body.addEventListener('htmx:beforeRequest', function() {
+    document.getElementById('htmx-error-region').replaceChildren();
+});
+
 // Close modal utility
 window.closeModal = function(containerId) {
     containerId = containerId || 'panel-container';

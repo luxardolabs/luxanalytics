@@ -180,7 +180,9 @@ logger = logging.getLogger(__name__)
 # page, the sign-in redirect on a 401, an HTMX toast); None keeps the default below. A plain `def`:
 # slowapi calls the 429 handler synchronously, and install_error_handlers refuses an `async def`.
 def web_error(request: Request, exc: Exception, status: int) -> Response | None:
-    return None
+    from app.utils.web_errors import web_refusal
+
+    return web_refusal(request, status)
 
 
 # --- EDIT THIS: the API versions the app froze, each served beside a later one and held to its
