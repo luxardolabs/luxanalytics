@@ -25,8 +25,8 @@
                 {% if app %}
                 {{ input("app_id_display", label="App ID", value=app.app_id, help="Cannot be changed after creation.", disabled=true, class="opacity-60") }}
                 {% else %}
-                {{ input("app_id", label="App ID", required=true, placeholder="my_app_name",
-                         help="Lowercase letters, digits, underscores and hyphens. Cannot be changed later.") }}
+                {{ input("app_id", label="App ID", required=true, placeholder="acme or acme-web",
+                         help="Lowercase letters, digits, underscores and hyphens. We suggest the product's name, with -web for its website. Cannot be changed later.") }}
                 {{ select("kind", kind_options, label="Type", value="mobile", help="Cannot be changed later.") }}
                 {% endif %}
 

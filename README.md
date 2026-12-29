@@ -39,6 +39,24 @@ make format      # the fleet formatter
 
 Architecture, conventions and the full command list are in `CLAUDE.md`.
 
+## Naming your apps
+
+An **App ID** cannot be changed, and the ID of a deleted app cannot be used again, so agree on a pattern before the first one. We suggest the product's name for its mobile app, and the same with `-web` for its website:
+
+| What                     | App ID          | Name         |
+| ------------------------ | --------------- | ------------ |
+| A mobile app             | `acme`          | Acme         |
+| Its website              | `acme-web`      | Acme website |
+| A second site for it     | `acme-docs-web` | Acme docs    |
+| A website without an app | `blog-web`      | The blog     |
+
+- **Always add `-web` to a website**, also when there is no app: one may come later, and it needs the plain name.
+- **Use lowercase letters, digits and hyphens.** An app and its website then sort side by side.
+- **Use the same ID on every LuxAnalytics server**, development and production. The DSN is what differs.
+- **Leave out what can change:** a domain or `www`, an environment, a version, a team.
+
+The **Name** is what people read in the dashboard, and it can change at any time. Nothing enforces this pattern, and IDs that do not follow it work the same.
+
 ## API Endpoints
 
 Websites are counted too, by a small script each site serves from its own domain, set up with one DSN in the site's app: [docs/web-analytics.md](docs/web-analytics.md). What is collected, what never is, and what you can configure is recorded in the [architecture decisions](docs/adrs/README.md).

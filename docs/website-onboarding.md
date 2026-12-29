@@ -23,6 +23,7 @@ One small module in the site's app, a plugin: an operator sets one secret, and t
 ## Before you start
 
 - [ ] The operator has made the website in LuxAnalytics (Manage Apps, New App, type **Website**) with every host its pages are served from. Development is a website of its own, with its own DSN.
+- [ ] Its App ID was chosen with care, because it cannot be changed: the product's name and `-web`, the same in development and production ([Naming your apps](../README.md#naming-your-apps)).
 - [ ] The DSN is in the site's env file, one for each environment. It is a secret, so it is not in the repository, a page, a log or a chat.
 - [ ] The site's `httpx` brings `anyio` 4.16.0 or later.
 - [ ] You know where the site records consent, and what it shows a visitor who has not answered.
