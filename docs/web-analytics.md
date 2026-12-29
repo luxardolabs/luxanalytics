@@ -101,6 +101,7 @@ async def visits(request: Request) -> Response:
 - **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors.
 - **The key must stay out of access logs too.** It travels as the Basic user name, which nginx's default log format writes (`$remote_user`): leave that out in front of LuxAnalytics.
 - **Leave both routes out** of anything that counts the site's visits on its server, and out of a cross-site request check that asks for a token: the beacon has none.
+- **A DSN that leaked is replaced from the website's panel** (New DSN). The one before it stops working at once: visits are not counted until the site's settings hold the new one. The website keeps its history.
 - **Development is a website of its own,** with its own hosts and DSN, so its visits are never among the real ones.
 
 **2. Which pages.** Let the server decide, once per page: the DSN is set, the page may be counted, and the visitor agreed. Print the tag only then, and mark a page that may be counted, so that the code behind "accept" knows it too. Steps 2 to 5 below are the same for every site.

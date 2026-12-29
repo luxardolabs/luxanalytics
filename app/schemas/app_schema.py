@@ -182,6 +182,7 @@ class AppUrls(BaseModel):
     detail: str
     edit: str
     update: str
+    new_dsn: str
     dashboard: str
 
 

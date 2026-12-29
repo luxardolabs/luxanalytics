@@ -202,6 +202,7 @@ class AppsViewService:
             detail=path_for("apps.detail_panel", app_id=encoded),
             edit=path_for("apps.edit_panel", app_id=encoded),
             update=path_for("apps.update", app_id=encoded),
+            new_dsn=path_for("apps.new_dsn", app_id=encoded),
             dashboard=f"{dashboard}?{urlencode({'app_id': app_id})}",
         )
 
@@ -317,6 +318,24 @@ class AppsViewService:
             if app is None:
                 raise HTTPException(404, "App not found")
             return f"App '{app.name}' updated"
+
+    async def new_dsn(self, app_id: str) -> Response:
+        """Replace a website's DSN; its panel again, with the new one."""
+        with create_service_span("AppsViewService", "new_dsn", app_id=app_id):
+            app = await self._core.replace_website_key(app_id)
+            if app is None:
+                raise HTTPException(404, "Website not found")
+            response = templates.TemplateResponse(
+                self._request,
+                "partials/apps/detail_panel.html",
+                await self.detail_panel_context(app_id),
+            )
+            toast = {
+                "message": f"New DSN for '{app.name}': copy it to the site's settings",
+                "type": "success",
+            }
+            response.headers["HX-Trigger"] = json.dumps({"showtoast": toast})
+            return response
 
     async def delete(self, app_id: str) -> str:
         """Delete the app; returns the toast message."""

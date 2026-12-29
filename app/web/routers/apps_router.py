@@ -147,6 +147,16 @@ async def update_app(
     return await view.list_with_toast(message)
 
 
+@router.post(f"/{APP_ID_PARAM}/dsn", response_class=HTMLResponse, name="apps.new_dsn")
+async def new_dsn(
+    request: Request,
+    app_id: PathText,
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> Response:
+    """Replace a website's DSN, then show its panel with the new one."""
+    return await AppsViewService(db, request).new_dsn(app_id)
+
+
 @router.delete(f"/{APP_ID_PARAM}", response_class=HTMLResponse, name="apps.delete")
 async def delete_app(
     request: Request,

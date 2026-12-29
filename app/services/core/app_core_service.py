@@ -1,5 +1,6 @@
 """App service — business logic for app management. Calls app_crud for DB access."""
 
+import logging
 import secrets
 import string
 
@@ -12,6 +13,8 @@ from app.crud.visit_crud import visit_crud
 from app.models.app_model import App
 from app.models.enum_model import AppKind
 from app.schemas.app_schema import AppCreate, AppRow, AppStats, AppUpdate
+
+logger = logging.getLogger(__name__)
 
 
 class AppCoreService:
@@ -122,15 +125,20 @@ class AppCoreService:
                 setattr(app, field, value)
             return AppRow.model_validate(await app_crud.update(self.db, app))
 
-    async def regenerate_public_id(self, app_id: str) -> App | None:
+    async def replace_website_key(self, app_id: str) -> AppRow | None:
+        """Give the website a new key; the one before it is refused from then on. None when no website
+        has this app_id: a mobile app's key is inside its released builds, and a new one would
+        silence every install."""
         with create_service_span(
-            "AppCoreService", "regenerate_public_id", app_id=app_id
+            "AppCoreService", "replace_website_key", app_id=app_id
         ):
             app = await app_crud.get_by_app_id(self.db, app_id)
-            if not app:
+            if app is None or app.kind != AppKind.WEB:
                 return None
             app.public_id = self.generate_public_id()
-            return await app_crud.update(self.db, app)
+            replaced = AppRow.model_validate(await app_crud.update(self.db, app))
+            logger.info("Website DSN replaced", extra={"app_id": app_id})
+            return replaced
 
     async def delete_app(self, app_id: str) -> bool:
         with create_service_span("AppCoreService", "delete_app", app_id=app_id):

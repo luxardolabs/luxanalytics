@@ -3,7 +3,7 @@
 {% from "macros/cards.html" import stat_card_compact, stat_grid %}
 {% from "macros/badges.html" import badge %}
 {% from "macros/buttons.html" import copy_button %}
-{% from "macros/library/buttons.html" import button %}
+{% from "macros/library/buttons.html" import button, confirm_button %}
 {% from "macros/analytics.html" import detail_section, kv_pair, kv_grid %}
 
 {% call panel_wrapper(max_width="max-w-lg") %}
@@ -44,7 +44,10 @@
                     <code tabindex="0" class="flex-1 text-xs text-slate-300 font-mono bg-surface-0 rounded px-3 py-2 overflow-x-auto" id="dsn-{{ app.app_id }}">{{ app.dsn }}</code>
                     {{ copy_button("dsn-" ~ app.app_id, text="Copy", size="xs") }}
                 </div>
-                <p class="text-xs text-fg-subtle">A secret: a setting of the site's app, never in a page.</p>
+                <p class="text-xs text-fg-subtle">A secret: a setting of the site's app, never in a page.
+                    If it leaks, replace it: this one stops working at once, and the site's visits are not counted until its settings hold the new one.</p>
+                {{ confirm_button("New DSN", confirm_text="Replace this DSN", size='sm', hx_post=app.urls.new_dsn,
+                                  hx_target='#panel-container', hx_swap='innerHTML') }}
             {% endcall %}
             {% call detail_section("Events endpoint (for the site's proxy)") %}
                 <div class="flex items-center gap-2">
