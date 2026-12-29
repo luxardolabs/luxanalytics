@@ -169,14 +169,25 @@ def test_the_copy_button_copies_the_dsn_then_resets(user_page: Page) -> None:
     expect(user_page.get_by_text(copied, exact=True)).to_be_visible()
 
 
-def test_a_button_glows_under_the_pointer(user_page: Page) -> None:
+def test_a_button_brightens_under_the_pointer(user_page: Page) -> None:
     user_page.goto("/apps/")
-    row = user_page.get_by_role("row").filter(has_text=SEEDED_APP)
-    row.get_by_role("button").first.click()
-    copy = user_page.get_by_role("button", name="Copy", exact=True)
-    expect(copy).to_have_css("box-shadow", re.compile(r"rgba\(255, 165, 0, 0\.3\)"))
-    copy.hover()
-    expect(copy).to_have_css("box-shadow", re.compile(r"rgba\(255, 165, 0, 0\.6\)"))
+    button = user_page.get_by_role("button", name="New App")
+    expect(button).to_have_css("filter", "none")
+    button.hover()
+    expect(button).to_have_css("filter", "brightness(1.1)")
+
+
+@pytest.mark.parametrize("width", [1024, 1280, 1440, 1920])
+def test_every_page_link_is_in_sight_on_a_computer(user_page: Page, width: int) -> None:
+    user_page.set_viewport_size({"width": width, "height": 900})
+    user_page.goto("/dashboard/overview?app_id=")
+    bar = user_page.get_by_role("navigation", name="Main")
+    for label in ("Overview", "Explorer"):
+        link = bar.get_by_role("link", name=label)
+        box, outer = link.bounding_box(), bar.locator("..").bounding_box()
+        assert box is not None and outer is not None
+        assert box["x"] >= outer["x"] - 1
+        assert box["x"] + box["width"] <= outer["x"] + outer["width"] + 1
 
 
 def test_the_data_page_tries_a_retention_and_looks_up_an_id(user_page: Page) -> None:

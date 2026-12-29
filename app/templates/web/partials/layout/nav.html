@@ -27,18 +27,18 @@
             </div>
 
             {# Right side #}
-            <div class="flex flex-wrap items-center gap-2 md:order-last">
+            <div class="flex flex-wrap items-center gap-2 min-[1700px]:order-last">
                 {{ nav_links(navigation.groups.manage, label="Manage") }}
                 <span class="text-xs text-fg-subtle hidden sm:inline">v{{ version }}</span>
                 {{ post_button(navigation.sign_out.label, action=navigation.sign_out.url, variant='ghost', size='xs') }}
             </div>
 
-            {# The pages: beside the selector on a wide screen, a row of their own on a narrow one #}
-            <div class="w-full md:w-auto md:flex-1 min-w-0 overflow-x-auto pb-2 md:pb-0">
+            {# The pages: ten links fit beside the selector from 1700 px; below that they have a row of their own #}
+            <div class="w-full min-[1700px]:w-auto min-[1700px]:flex-1 min-w-0 overflow-x-auto pb-2 min-[1700px]:pb-0">
                 {% if navigation.groups.website %}
-                {{ nav_links(navigation.groups.website, label="Main", class="w-max mx-auto") }}
+                {{ nav_links(navigation.groups.website, label="Main", class="w-max min-[1700px]:mx-auto") }}
                 {% else %}
-                {{ nav_links(navigation.groups.main, label="Main", class="w-max mx-auto") }}
+                {{ nav_links(navigation.groups.main, label="Main", class="w-max min-[1700px]:mx-auto") }}
                 {% endif %}
             </div>
         </div>

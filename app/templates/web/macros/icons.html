@@ -51,5 +51,5 @@
 {%- set resolved_name = icon_aliases.get(base_name, base_name) -%}
 {%- set icon_dir = 'solid' if is_solid else 'outline' -%}
 {%- set icon_path = 'icons/hero/' ~ icon_dir ~ '/' ~ resolved_name ~ '.svg' -%}
-<span class="inline-flex items-center justify-center shrink-0 [&>svg]:w-full [&>svg]:h-full {{ class }}" aria-hidden="true">{%- include icon_path ignore missing -%}</span>
+<span class="inline-flex items-center justify-center align-middle shrink-0 [&>svg]:w-full [&>svg]:h-full {{ class }}" aria-hidden="true">{%- include icon_path ignore missing -%}</span>
 {%- endmacro %}
