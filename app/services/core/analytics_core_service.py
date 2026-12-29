@@ -764,8 +764,14 @@ class AnalyticsCoreService:
                         {"source": from_s, "target": to_s, "value": count}
                     )
 
-            # Nothing leaves the end node, so its links make no cycle.
+            # Nothing leaves the end node, so its links make no cycle. It stands past every page:
+            # ECharts draws a page in its column here, and would put the end beside the pages
+            # that follow the last exit page.
             exits = website.exit_pages if website else []
+            sankey_end = {
+                **WEBSITE_SANKEY_END,
+                "depth": max(screen_col.values(), default=0) + 1,
+            }
             for page, count in exits:
                 sankey_nodes.add(page)
                 sankey_links.append(
@@ -776,7 +782,7 @@ class AnalyticsCoreService:
                 "nodes": [
                     sankey_start,
                     *({"name": n} for n in sorted(sankey_nodes)),
-                    *([WEBSITE_SANKEY_END] if exits else []),
+                    *([sankey_end] if exits else []),
                 ],
                 "links": sankey_links,
             }

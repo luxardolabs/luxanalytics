@@ -240,7 +240,7 @@ def top_screens_chart_config(labels: list[str], totals: list[int]) -> Context:
 
 
 def sankey_chart_config(
-    nodes: list[dict[str, str]],
+    nodes: list[dict[str, str | int]],
     links: list[dict[str, str | int]],
     cut_names: bool = False,
 ) -> Context:

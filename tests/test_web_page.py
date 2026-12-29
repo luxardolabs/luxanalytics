@@ -443,6 +443,23 @@ async def test_a_page_the_flow_shows_only_as_an_exit_is_a_node(
     assert {"name": "/last"} in journey["sankey_data"]["nodes"]
 
 
+async def test_the_flow_ends_in_the_last_column(db: AsyncSession, site: App) -> None:
+    """The visit goes back to "/" and leaves from there, before the pages furthest along."""
+    for step, page in enumerate(("/", "/a", "/b", "/")):
+        await _view(db, page, visit="a1", after=step * 5)
+
+    journey = await AnalyticsCoreService(db).get_user_journey_analytics(
+        SITE, 24, last_hours(SITE, 24)
+    )
+
+    # Visit Start, "/", "/a", "/b", and then the end.
+    assert journey["sankey_data"]["nodes"][-1] == {
+        "id": "Left the site\x00",
+        "name": "Left the site",
+        "depth": 4,
+    }
+
+
 async def test_an_apps_flow_has_no_end_node(db: AsyncSession, sample_app: App) -> None:
     await _view(db, "home", app_id="test_app")
     journey = await AnalyticsCoreService(db).get_user_journey_analytics("test_app", 24)
