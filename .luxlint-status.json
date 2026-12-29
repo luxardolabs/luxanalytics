@@ -183,16 +183,10 @@
     },
     {
       "rule": "docs.markdown_format",
-      "status": "FAIL",
+      "status": "PASS",
       "since": "0.10.0",
-      "violations": 1,
-      "sites": [
-        {
-          "path": "app/change_logs/2026.12.4.md",
-          "line": null,
-          "detail": "hard-wrapped / not canonically formatted"
-        }
-      ],
+      "violations": 0,
+      "sites": [],
       "deferred": false
     },
     {
@@ -205,13 +199,13 @@
     }
   ],
   "summary": {
-    "PASS": 20,
-    "FAIL": 1,
+    "PASS": 21,
+    "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
     "INERT": 2
   },
   "mypy": "separate: `luxlint --mypy` ([mypy].baseline ratchet)",
-  "commit": "12b60d78078e0952b91151b36d99ba0a113cabfc",
-  "generated_at": "2026-12-29T07:31:29Z"
+  "commit": "2a5d1e9deebad9f7d4a92768538ec9e5701095ed",
+  "generated_at": "2026-12-29T07:43:42Z"
 }
