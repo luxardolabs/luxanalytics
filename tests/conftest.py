@@ -509,7 +509,7 @@ EXEMPT: frozenset[str] = frozenset(
 # file shows the total.
 UNRENDERED: dict[str, int] = {
     # Recorded by `luxarch --record-unrendered`: a number only goes down.
-    "app/templates/web/partials/apps/detail_panel.html": 2,
+    "app/templates/web/partials/apps/detail_panel.html": 1,
     "app/templates/web/partials/dashboard/devices_content.html": 1,
     "app/templates/web/partials/dashboard/errors_content.html": 2,
     "app/templates/web/partials/dashboard/events_content.html": 6,
