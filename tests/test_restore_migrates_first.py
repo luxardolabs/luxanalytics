@@ -39,7 +39,7 @@ def _migrate_with(service: str) -> str:
 
 
 def _start_with(service: str) -> str:
-    return f"up -d {service}"
+    return f"up -d {service}'" if service == PROD else f"up -d {service}\n"
 
 
 def _recipe(target: str) -> str:

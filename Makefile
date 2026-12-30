@@ -8390,7 +8390,7 @@ prod-nginx:
 prod-backup:
 	@echo "Backing up production database..."
 	@# pg_dump streams back over both ssh hops into backups/ (gitignored): no staging file on any host.
-	@set -e; mkdir -p backups; f=backups/luxanalytics-backup-$$(date +%Y%m%d).sql.gz; \
+	@set -e; mkdir -p backups; f=$(or $(BACKUP_FILE),backups/luxanalytics-backup-$$(date +%Y%m%d).sql.gz); \
 	$(NODE_SSH) 'set -o pipefail; docker exec luxanalytics_db pg_dump -U luxanalytics $(DUMP_EXCLUDE) luxanalytics | gzip'" > "$$f.part"; \
 	mv "$$f.part" "$$f"
 	@echo "✅ Backup saved to backups/"
@@ -8419,12 +8419,15 @@ prod-version:
 # A rollback BELOW a release that added migrations: the older release cannot start on a schema it
 # does not know (up to 2026.11.1 it ran `alembic upgrade head` at start), so the running release
 # downgrades first, in a throwaway container of its own image, with the app stopped (the container
-# takes the app's fixed address). The app stays stopped: deploy the older release next (README,
-# Production, "Rolling back").
+# takes the app's fixed address). Each revision commits by itself, so a downgrade that fails has undone
+# some of them: a dump of its own is taken first, once nothing writes. The app stays stopped: deploy the
+# older release next (README, Production, "Rolling back").
 prod-migrate-down: ## Stop prod's app and run `alembic downgrade REV` in a throwaway container of the running release
 	@test -n "$(REV)" || { echo "prod-migrate-down: give REV=<the revision to go down to>"; exit 2; }
 	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) stop luxanalytics_app'"
-	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic downgrade $(REV)'"
+	@$(MAKE) prod-backup BACKUP_FILE=backups/luxanalytics-before-downgrade-$(shell date +%Y%m%d-%H%M%S).sql.gz
+	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic downgrade $(REV)'" \
+	  || { echo "The downgrade stopped partway: the revisions it undid stay undone, and the app is stopped. README, \"Rolling back\", says how to go on"; exit 1; }
 	@echo "✅ Production database at $(REV); the app is stopped: deploy the older release now"
 
 prod-release: ## Cut VERSION, publish it to GHCR and deploy it to production

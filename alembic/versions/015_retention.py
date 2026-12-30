@@ -4,8 +4,8 @@
 applies, and with that unset too every event is kept. `daily_totals` starts empty; a day is written to it
 in the transaction that deletes the day's events.
 
-Adding a nullable column rewrites no table. The ALTER needs an exclusive lock on `apps`, so its wait is
-bounded: past LOCK_TIMEOUT the migration fails, changes nothing, and is safe to run again.
+Adding a nullable column rewrites no table. The ALTER needs an exclusive lock on `apps`, and env.py
+bounds the wait for it (app/db/migration_locks.py).
 
 Downgrade drops both, and with `daily_totals` the only record of the days already deleted.
 
@@ -24,11 +24,8 @@ down_revision = "014_app_kind_and_hosts"
 branch_labels = None
 depends_on = None
 
-LOCK_TIMEOUT = "5s"
-
 
 def upgrade() -> None:
-    op.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
     op.add_column("apps", sa.Column("retention_days", sa.Integer(), nullable=True))
     op.create_table(
         "daily_totals",
@@ -44,6 +41,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
     op.drop_table("daily_totals")
     op.drop_column("apps", "retention_days")

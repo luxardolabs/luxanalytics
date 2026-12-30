@@ -10,6 +10,9 @@ either. (`platform` comes back on every row, from the column, where some rows ne
 Some prod rows store `properties` as a JSON null rather than SQL NULL; the merge treats any
 non-object as empty, since `jsonb null || object` would make an array.
 
+008 commits by itself, so the build it runs beside may store an event between the two, with those six
+keys in event_metadata alone. They are copied here too, once no other event can arrive.
+
 Revision ID: 009_drop_event_metadata
 Revises: 008_event_device_context
 Create Date: 2026-10-08 19:00:00.000000
@@ -27,6 +30,22 @@ depends_on = None
 
 
 def upgrade() -> None:
+    op.execute("LOCK TABLE events IN ACCESS EXCLUSIVE MODE")
+    op.execute(
+        """
+        UPDATE events SET
+            device_type = event_metadata->>'device_type',
+            build_number = event_metadata->>'build_number',
+            screen_resolution = event_metadata->>'screen_resolution',
+            locale = event_metadata->>'locale',
+            timezone = event_metadata->>'timezone',
+            is_testflight = event_metadata->>'is_testflight' = 'true'
+        WHERE num_nonnulls(device_type, build_number, screen_resolution, locale, timezone,
+                           is_testflight) = 0
+          AND event_metadata::jsonb ?| ARRAY['device_type', 'build_number', 'screen_resolution', 'locale',
+                                      'timezone', 'is_testflight']
+        """
+    )
     op.drop_column("events", "event_metadata")
 
 

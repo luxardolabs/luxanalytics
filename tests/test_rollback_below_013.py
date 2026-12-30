@@ -96,8 +96,10 @@ def test_prod_migrate_down_stops_the_app_before_a_throwaway_downgrade() -> None:
     found = re.search(r"^prod-migrate-down:.*\n((?:\t.*\n)*)", makefile, re.M)
     assert found, "no prod-migrate-down target"
     recipe = found.group(1)
-    stop = "stop luxanalytics_app"
+    stop = "stop luxanalytics_app'"
+    dump = "$(MAKE) prod-backup BACKUP_FILE=backups/luxanalytics-before-downgrade-"
     down = "run --rm --no-deps -T luxanalytics_app alembic downgrade $(REV)"
     assert 'test -n "$(REV)"' in recipe
-    assert stop in recipe and down in recipe
-    assert recipe.index(stop) < recipe.index(down)
+    assert stop in recipe and dump in recipe and down in recipe
+    # Each revision commits by itself, and 015's downgrade drops the only record of deleted days.
+    assert recipe.index(stop) < recipe.index(dump) < recipe.index(down)
