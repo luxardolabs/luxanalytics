@@ -8426,7 +8426,7 @@ prod-migrate-down: ## Stop prod's app and run `alembic downgrade REV` in a throw
 	@test -n "$(REV)" || { echo "prod-migrate-down: give REV=<the revision to go down to>"; exit 2; }
 	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) stop luxanalytics_app'"
 	@$(MAKE) prod-backup BACKUP_FILE=backups/luxanalytics-before-downgrade-$(shell date +%Y%m%d-%H%M%S).sql.gz \
-	  || { echo "No dump, so nothing was undone. The app is stopped: make prod-restart starts it again"; exit 1; }
+	  || { echo "No dump, so this run undid nothing. The app is stopped: make prod-restart starts it again, unless an earlier run stopped partway"; exit 1; }
 	@$(NODE_SSH) 'cd $(PROD_DIR) && $(NODE_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic downgrade $(REV)'" \
 	  || { echo "The downgrade stopped partway: the revisions it undid stay undone, and the app is stopped. README, \"Rolling back\", says how to go on"; exit 1; }
 	@echo "✅ Production database at $(REV); the app is stopped: deploy the older release now"
