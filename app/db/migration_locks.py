@@ -37,10 +37,9 @@ import re
 import time
 from collections.abc import Callable
 
+from alembic import context
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import DBAPIError
-
-from alembic import context
 
 logger = logging.getLogger(__name__)
 
