@@ -1,6 +1,6 @@
 {
   "guard": "luxarch",
-  "guard_version": "0.392.0",
+  "guard_version": "0.393.0",
   "repo": "/repo",
   "targets": [
     {
@@ -3650,6 +3650,21 @@
         "example": ""
       },
       {
+        "rule": "repo.database_backed_up",
+        "status": "INERT",
+        "since": "0.393.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": true,
+        "inert_reason": "judged nothing at 1 site(s) it could not read, and found no violation where it could: compose.yml: NOT JUDGED: production database `luxanalytics_db` has no space off its server: `.luxarch.toml` declares none. Ask infra for one (--doc FLEET-BACKUP-STANDARD, 'What infra makes'), then declare it: `[backup]` `space = \"<app>-prod-backups\"`",
+        "unjudged": [
+          "compose.yml"
+        ],
+        "fix": "",
+        "example": ""
+      },
+      {
         "rule": "repo.compose_no_source_mounts",
         "status": "PASS",
         "since": "0.376.0",
@@ -3731,6 +3746,19 @@
         "rule": "repo.stack_smoke_wired",
         "status": "PASS",
         "since": "0.268.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "unjudged": [],
+        "fix": "",
+        "example": ""
+      },
+      {
+        "rule": "repo.browser_smoke_wired",
+        "status": "PASS",
+        "since": "0.393.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
@@ -3871,6 +3899,19 @@
         "example": ""
       },
       {
+        "rule": "repo.migration_lock_waits_bounded",
+        "status": "PASS",
+        "since": "0.393.0",
+        "violations": 0,
+        "crashed": false,
+        "deferred": false,
+        "inert": false,
+        "inert_reason": "",
+        "unjudged": [],
+        "fix": "",
+        "example": ""
+      },
+      {
         "rule": "repo.migrations_run_at_deploy",
         "status": "PASS",
         "since": "0.378.0",
@@ -3989,20 +4030,20 @@
       }
     ],
     "summary": {
-      "PASS": 85,
+      "PASS": 87,
       "FAIL": 0,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 6
+      "INERT": 7
     }
   },
   "summary": {
-    "PASS": 270,
+    "PASS": 272,
     "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 35
+    "INERT": 36
   },
-  "commit": "80099852e6d773322e76332f06a51e7da23127cd",
-  "generated_at": "2026-12-29T21:58:53Z"
+  "commit": "792e64ed5a1c9e1e55ed02fa05236a41c0e7523f",
+  "generated_at": "2026-12-30T14:43:18Z"
 }
