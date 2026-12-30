@@ -268,9 +268,9 @@ nginx looks the app's address up again every 10 seconds, so the deploy's live ch
 
 Every release up to 2026.12.3 runs Postgres 16, so the way back to it is the volume the move left untouched. **What was written since the move is lost,** and a dump made on Postgres 18 does not restore into 16. Copy `deploy/prod/.env.prod.pg16` back over `deploy/prod/.env.prod`, then `git checkout v2026.12.3` and `make prod-deploy VERSION=2026.12.3 PROD_MIGRATE=`. For a release before that one, go on from there with the 2026.12.3 README, "Rolling back".
 
-To a release that runs Postgres 18 but does not know the database's revision, first run `make prod-migrate-down REV=<the last revision it knows>`, from a checkout of the running release. It stops the app, writes a dump to `backups/luxanalytics-before-downgrade-<time>.sql.gz` and undoes one revision at a time, each committed by itself. What an undone revision added is lost, and upgrading later brings it back empty: read each one's note on its downgrade in `alembic/versions` first.
+To a release that runs Postgres 18 but does not know the database's revision, first run `make prod-migrate-down REV=<the last revision it knows>`, from a checkout of the running release. It stops the app, writes a dump to `backups/luxanalytics-before-downgrade-<time>.sql.gz` and undoes the revisions in one transaction. What an undone revision added is lost, and upgrading later brings it back empty: read each one's note on its downgrade in `alembic/versions` first.
 
-- If it stops partway, leave the app stopped and restore that dump into an empty database (below), which brings the running release back as it was.
+- If it fails, nothing is undone: `make prod-restart` starts the running release again.
 - Once the older release has served, that dump no longer holds everything: restoring it loses what was received since.
 - Delete the dump when you no longer need it: it holds events the retention would have deleted.
 

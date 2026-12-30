@@ -101,5 +101,5 @@ def test_prod_migrate_down_stops_the_app_before_a_throwaway_downgrade() -> None:
     down = "run --rm --no-deps -T luxanalytics_app alembic downgrade $(REV)"
     assert 'test -n "$(REV)"' in recipe
     assert stop in recipe and dump in recipe and down in recipe
-    # Each revision commits by itself, and 015's downgrade drops the only record of deleted days.
+    # 015's downgrade drops the only record of deleted days.
     assert recipe.index(stop) < recipe.index(dump) < recipe.index(down)

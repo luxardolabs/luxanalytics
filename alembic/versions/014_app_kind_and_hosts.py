@@ -5,7 +5,8 @@ hosts whose pages may post a website's events. Every app stored before this is a
 defaults are needed only to fill the existing rows, so the server defaults go in the same migration.
 
 Adding a column with a constant default rewrites no table. The ALTER needs an exclusive lock on
-`apps`, and env.py bounds the wait for it (app/db/migration_locks.py).
+`apps`, so its wait is bounded: past LOCK_TIMEOUT the migration fails, changes nothing, and is safe
+to run again.
 
 Downgrade drops both columns; a website is then an app like any other.
 
@@ -24,8 +25,11 @@ down_revision = "013_apps_live_unique_keys"
 branch_labels = None
 depends_on = None
 
+LOCK_TIMEOUT = "5s"
+
 
 def upgrade() -> None:
+    op.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
     op.add_column(
         "apps",
         sa.Column("kind", sa.String(20), nullable=False, server_default="mobile"),
@@ -44,5 +48,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
     op.drop_column("apps", "allowed_hosts")
     op.drop_column("apps", "kind")
