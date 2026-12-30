@@ -1,7 +1,7 @@
 # ONE stack for every environment (luxarch --doc FLEET-BUILD-DEPLOY-STANDARD, "Compose: one way,
 # known"):   docker compose --env-file .env.<env> up -d
-# Environments differ only by .env.<env> (template: .env.example). The dev-only nginx runs under the
-# `dev` profile (COMPOSE_PROFILES=dev in .env.dev); prod sits behind the host's nginx instead.
+# Environments differ only by .env.<env> (template: .env.example), whose COMPOSE_PROFILES starts the
+# app: `dev` behind the stack's own nginx, `prod` behind the host's.
 # Compose never builds: the app is the immutable image `make dev-deploy` / `make release` pushed,
 # pinned as TAG in .env.<env>. Logs are JSON on stdout (the fleet logging module).
 name: luxanalytics
@@ -14,6 +14,35 @@ x-logging: &logging
   options:
     max-size: "10m"
     max-file: "5"
+
+# The app, the same in every environment but for the networks it joins (the two services below).
+x-app: &app
+  image: ${REGISTRY:?set REGISTRY in .env.<env>}/luxardolabs/luxanalytics:${TAG:?make dev-deploy / make prod-deploy pins TAG in .env.<env>}
+  container_name: luxanalytics_app
+  restart: unless-stopped
+  oom_score_adj: -500
+  logging: *logging
+  # The env file compose was given, by name: `.env.dev` in dev; on the prod node `.env`, the name the
+  # prod-deploy block installs deploy/prod/.env.prod under.
+  env_file:
+    - ${APP_ENV_FILE:?set APP_ENV_FILE in .env.<env> (.env.dev in dev, .env in prod)}
+  expose:
+    - "4000"
+  volumes:
+    # Website visitors' places: `make geoip` / `make prod-geoip` fill it, GEOIP_DB_PATH names the file.
+    - luxanalytics_geoip:/geoip:ro
+  depends_on:
+    luxanalytics_db:
+      condition: service_healthy
+    luxanalytics_redis:
+      condition: service_healthy
+  healthcheck:
+    # Readiness (the emitted probe): unhealthy while the database does not answer.
+    test: ["CMD", "python", "-I", "-S", "/app/scripts/healthcheck.py", "http", "/health/ready", "4000"]
+    interval: 30s
+    timeout: 10s
+    retries: 3
+    start_period: 40s
 
 services:
   luxanalytics_db:
@@ -51,9 +80,9 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      luxardolabs: {}
-      # The app reaches the database here (DATABASE_URL in .env.<env>), never by name: a container of
-      # another project on the shared network could claim the name and be handed the password.
+      # The app reaches the database at this address (DATABASE_URL in .env.<env>), never by name: a
+      # container of another project on a network the app shares could claim the name and be handed the
+      # password.
       luxanalytics_front:
         ipv4_address: 172.28.44.12
 
@@ -71,42 +100,28 @@ services:
       timeout: 5s
       retries: 5
     networks:
-      luxardolabs: {}
       # As for the database: REDIS_URL in .env.<env> names this address.
       luxanalytics_front:
         ipv4_address: 172.28.44.13
 
+  # Production and self-hosting (COMPOSE_PROFILES=prod): the host's reverse proxy reaches the app by
+  # this name on the shared network.
   luxanalytics_app:
-    image: ${REGISTRY:?set REGISTRY in .env.<env>}/luxardolabs/luxanalytics:${TAG:?make dev-deploy / make prod-deploy pins TAG in .env.<env>}
-    container_name: luxanalytics_app
-    restart: unless-stopped
-    oom_score_adj: -500
-    logging: *logging
-    # The env file compose was given, by name: `.env.dev` in dev; on the prod node `.env`, the name the
-    # prod-deploy block installs deploy/prod/.env.prod under.
-    env_file:
-      - ${APP_ENV_FILE:?set APP_ENV_FILE in .env.<env> (.env.dev in dev, .env in prod)}
-    expose:
-      - "4000"
-    volumes:
-      # Website visitors' places: `make geoip` / `make prod-geoip` fill it, GEOIP_DB_PATH names the file.
-      - luxanalytics_geoip:/geoip:ro
-    depends_on:
-      luxanalytics_db:
-        condition: service_healthy
-      luxanalytics_redis:
-        condition: service_healthy
-    healthcheck:
-      # Readiness (the emitted probe): unhealthy while the database does not answer.
-      test: ["CMD", "python", "-I", "-S", "/app/scripts/healthcheck.py", "http", "/health/ready", "4000"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+    <<: *app
+    profiles: ["prod"]
     networks:
       luxardolabs: {}
-      # The dev nginx proxies to this address, never to a name: Docker's DNS answers a name from
-      # every network nginx is on, and any container on the shared dev-edge network could take it.
+      luxanalytics_front:
+        ipv4_address: 172.28.44.20
+
+  # Dev (COMPOSE_PROFILES=dev): behind the stack's own nginx, so it joins the stack's own network and
+  # no shared one, where another project's container could reach it past its front. nginx proxies to
+  # this address, never to a name: Docker's DNS answers a name from every network nginx is on, and any
+  # container on the shared dev-edge network could take it.
+  luxanalytics_app_dev:
+    <<: *app
+    profiles: ["dev"]
+    networks:
       luxanalytics_front:
         ipv4_address: 172.28.44.20
 
@@ -131,7 +146,7 @@ services:
       # TLS certificates from the host: TLS_CERTS_DIR in .env.dev
       - ${TLS_CERTS_DIR:-./nginx/ssl}:/etc/nginx/ssl:ro
     depends_on:
-      luxanalytics_app:
+      luxanalytics_app_dev:
         condition: service_healthy
     networks:
       # Its fixed address here is the one proxy the app believes (TRUSTED_PROXIES in .env.dev).
@@ -177,7 +192,7 @@ services:
       interval: 1h
       start_period: 30m
     networks:
-      - luxardolabs
+      - luxanalytics_front
 
   # `make test` only (luxarch --emit test-block): throwaway services in an isolated per-run compose
   # project. No container_name, no host port, no named volume, no shared network: they can never
@@ -227,11 +242,11 @@ volumes:
     name: ${GEOIP_VOLUME:-luxanalytics_geoip}
 
 networks:
-  # The fleet's shared network (make network creates it on a fresh host).
+  # The network the host's reverse proxy and the app share in production (README, "Self-hosting").
   luxardolabs:
     name: luxardolabs
     external: true
-  # The dev nginx, the app, the database and Redis. The subnet is pinned so nginx's address, the one the app trusts, is
+  # The dev nginx, the app, the database, Redis and the backup. The subnet is pinned so nginx's address, the one the app trusts, is
   # fixed; infra assigned it outside every other stack's range, with unpinned containers above .128.
   luxanalytics_front:
     name: luxanalytics_front

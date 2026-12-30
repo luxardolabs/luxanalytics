@@ -29,3 +29,28 @@ def test_a_new_migration_is_made_where_the_database_answers() -> None:
     assert re.findall(r"--network (\S+)", recipe.split("\n\n", 1)[0]) == [
         "luxanalytics_front"
     ]
+
+
+def test_only_the_production_app_joins_a_network_other_projects_join() -> None:
+    """A container on a shared network reaches every service there past the stack's front. In
+    production the host's proxy needs the app there; nothing else of the stack does."""
+    compose = yaml.safe_load((ROOT / "compose.yml").read_text())
+    shared = {name for name, net in compose["networks"].items() if net.get("external")}
+    joined = {
+        name: shared & set(service["networks"])
+        for name, service in compose["services"].items()
+        if shared & set(service.get("networks", ()))
+    }
+    assert joined == {
+        "luxanalytics_app": {"luxardolabs"},
+        "luxanalytics_nginx": {"dev-edge"},
+    }
+
+
+def test_dev_and_production_run_one_app_that_differs_by_network_and_profile() -> None:
+    services = yaml.safe_load((ROOT / "compose.yml").read_text())["services"]
+    dev, prod = services["luxanalytics_app_dev"], services["luxanalytics_app"]
+    assert (dev.pop("profiles"), prod.pop("profiles")) == (["dev"], ["prod"])
+    front = dev.pop("networks")
+    assert prod.pop("networks") == {**front, "luxardolabs": {}}
+    assert dev == prod

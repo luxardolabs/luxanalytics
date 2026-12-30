@@ -31,8 +31,15 @@ from tests.test_apps_web import _login
 
 MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 SCHEMA = "restore_migrates_first"
-MIGRATE = "run --rm --no-deps -T luxanalytics_app alembic upgrade head"
-START = "up -d luxanalytics_app"
+DEV, PROD = "luxanalytics_app_dev", "luxanalytics_app"
+
+
+def _migrate_with(service: str) -> str:
+    return f"run --rm --no-deps -T {service} alembic upgrade head"
+
+
+def _start_with(service: str) -> str:
+    return f"up -d {service}"
 
 
 def _recipe(target: str) -> str:
@@ -45,16 +52,19 @@ def _recipe(target: str) -> str:
     return found.group(1)
 
 
-@pytest.mark.parametrize("target", ["restore", "prod-restore"])
-def test_a_restore_migrates_before_it_starts_the_app(target: str) -> None:
+@pytest.mark.parametrize(
+    ("target", "service"), [("restore", DEV), ("prod-restore", PROD)]
+)
+def test_a_restore_migrates_before_it_starts_the_app(target: str, service: str) -> None:
     recipe = _recipe(target)
+    migrate, start = _migrate_with(service), _start_with(service)
 
-    assert MIGRATE in recipe, f"{target} does not migrate in a throwaway container"
-    assert START in recipe
-    assert recipe.index(MIGRATE) < recipe.index(START), (
+    assert migrate in recipe, f"{target} does not migrate in a throwaway container"
+    assert start in recipe
+    assert recipe.index(migrate) < recipe.index(start), (
         f"{target} starts the app before migrating the restored dump"
     )
-    assert "exec -T luxanalytics_app alembic" not in recipe
+    assert f"exec -T {service} alembic" not in recipe
 
 
 def test_make_migrate_stops_the_app_before_its_throwaway_migration() -> None:
@@ -62,10 +72,10 @@ def test_make_migrate_stops_the_app_before_its_throwaway_migration() -> None:
     luxanalytics_front, which a running app holds ("Address already in use"); a stopped one frees
     it. So `make migrate` stops the app, migrates, then starts it."""
     recipe = _recipe("migrate")
-    stop = "stop luxanalytics_app"
+    stop, migrate, start = f"stop {DEV}", _migrate_with(DEV), _start_with(DEV)
 
-    assert stop in recipe and MIGRATE in recipe and START in recipe
-    assert recipe.index(stop) < recipe.index(MIGRATE) < recipe.index(START)
+    assert stop in recipe and migrate in recipe and start in recipe
+    assert recipe.index(stop) < recipe.index(migrate) < recipe.index(start)
 
 
 def test_the_repos_prod_targets_log_in_as_prod_user() -> None:

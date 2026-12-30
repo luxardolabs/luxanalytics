@@ -7712,14 +7712,11 @@ dev-stack-guard:
 	@$(require_main_checkout)
 	@( set -e; set -f; $(if $(filter-out local,$(IB_DEV_HOST)),DOCKER_HOST=ssh://$(call sq,$(IB_DEV_HOST)); export DOCKER_HOST; )ib_dm=; for m in GNUmakefile makefile Makefile; do if [ -f "$$m" ]; then ib_dm=$$m; break; fi; done; [ -n "$$ib_dm" ] || { echo "REFUSING: this directory has no default makefile"; exit 1; }; $(require_dev_env_file); $(require_dev_host); $(dev_host_same_files) ) || exit 1
 
-network: | dev-stack-guard ## Create the fleet's shared docker network on the dev host (once per host)
-	@$(DEV_DOCKER) network inspect luxardolabs >/dev/null 2>&1 || $(DEV_DOCKER) network create luxardolabs
-
-up: dev-stack-guard network ## Start the dev stack (the TAG pinned in .env.dev)
+up: dev-stack-guard ## Start the dev stack (the TAG pinned in .env.dev)
 	$(DEV_COMPOSE) up -d
 	@echo "✅ LuxAnalytics is running at $(SMOKE_URL)"
 
-dev: dev-stack-guard network ## Start the dev stack in the foreground
+dev: dev-stack-guard ## Start the dev stack in the foreground
 	$(DEV_COMPOSE) up
 
 down:
@@ -7736,19 +7733,19 @@ GEOIP_FETCH := python -m app.scripts.fetch_geoip /geoip/city.mmdb
 geoip: dev-stack-guard ## Fetch the month's DB-IP city file into the dev stack and restart its app
 	@image=$$($(DEV_DOCKER) inspect luxanalytics_app --format '{{.Config.Image}}') \
 	  && $(DEV_DOCKER) run --rm --user 0 -v luxanalytics_geoip:/geoip "$$image" $(GEOIP_FETCH)
-	$(DEV_COMPOSE) restart luxanalytics_app
+	$(DEV_COMPOSE) restart luxanalytics_app_dev
 
 logs:
 	$(DEV_COMPOSE) logs -f
 
 logs-app:
-	$(DEV_COMPOSE) logs -f luxanalytics_app
+	$(DEV_COMPOSE) logs -f luxanalytics_app_dev
 
 logs-db:
 	$(DEV_COMPOSE) logs -f luxanalytics_db
 
 shell:
-	$(DEV_COMPOSE) exec luxanalytics_app /bin/bash
+	$(DEV_COMPOSE) exec luxanalytics_app_dev /bin/bash
 
 shell-db:
 	$(DEV_COMPOSE) exec luxanalytics_db psql -U luxanalytics -d luxanalytics
@@ -7758,12 +7755,12 @@ shell-db:
 # throwaway container takes the app service's fixed address on luxanalytics_front, which a running
 # app holds ("Address already in use"); a stopped one frees it.
 migrate:
-	$(DEV_COMPOSE) stop luxanalytics_app
-	$(DEV_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic upgrade head
-	$(DEV_COMPOSE) up -d luxanalytics_app
+	$(DEV_COMPOSE) stop luxanalytics_app_dev
+	$(DEV_COMPOSE) run --rm --no-deps -T luxanalytics_app_dev alembic upgrade head
+	$(DEV_COMPOSE) up -d luxanalytics_app_dev
 
 migrate-down:
-	$(DEV_COMPOSE) exec luxanalytics_app alembic downgrade -1
+	$(DEV_COMPOSE) exec luxanalytics_app_dev alembic downgrade -1
 
 # Autogenerate runs in the test image with the checkout mounted, so the revision lands in
 # alembic/versions/ (the app container has no source mount). Against the dev DB, on the dev host:
@@ -7783,10 +7780,10 @@ stack-status: ## Container status + health of the dev stack on the dev host (the
 	@echo "🔍 LuxAnalytics v$(BUILD_VERSION)"
 	@$(DEV_COMPOSE) ps
 	@echo ""
-	@$(DEV_COMPOSE) exec -T luxanalytics_app python -I -S -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health', timeout=5).read().decode())" | python3 -m json.tool 2>/dev/null || echo "❌ API not responding"
+	@$(DEV_COMPOSE) exec -T luxanalytics_app_dev python -I -S -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health', timeout=5).read().decode())" | python3 -m json.tool 2>/dev/null || echo "❌ API not responding"
 
 health:
-	@$(DEV_COMPOSE) exec -T luxanalytics_app python -I -S -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health', timeout=5).read().decode())" | python3 -m json.tool || echo "❌ Service not responding"
+	@$(DEV_COMPOSE) exec -T luxanalytics_app_dev python -I -S -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:4000/health', timeout=5).read().decode())" | python3 -m json.tool || echo "❌ Service not responding"
 
 ps:
 	$(DEV_COMPOSE) ps
@@ -7850,7 +7847,7 @@ restore: dev-stack-guard ## Restore FILE (plain or .gz) into the dev stack's EMP
 	$(check_dump)
 	@# The app is down until the restore has committed (or failed and changed nothing).
 	@n=$$($(count_tables) | $(DEV_COMPOSE) exec -T luxanalytics_db $(COUNT_PSQL)) || n=; $(call refuse_unless_empty,dev)
-	@$(DEV_COMPOSE) stop luxanalytics_app
+	@$(DEV_COMPOSE) stop luxanalytics_app_dev
 	@$(restore_token); $(restore_stream) | $(DEV_COMPOSE) exec -T luxanalytics_db $(RESTORE_PSQL); s=$$?; \
 	c=$$($(read_comment) | $(DEV_COMPOSE) exec -T luxanalytics_db $(COUNT_PSQL)) || { echo "Could not read back whether the restore of $(FILE) committed; the app is stopped. Check the database before anything else"; exit 1; }; \
 	[ "$$c" = "$$token" ] || { $(restore_unconfirmed); exit 1; }; \
@@ -7858,8 +7855,8 @@ restore: dev-stack-guard ## Restore FILE (plain or .gz) into the dev stack's EMP
 	@# The start never migrates (repo.migrations_run_at_deploy), and an older dump can lack a table
 	@# the start needs (before 011: dashboard_session_state): migrate in a throwaway container of
 	@# the app's image first, as the deploy does, then start the app.
-	@$(DEV_COMPOSE) run --rm --no-deps -T luxanalytics_app alembic upgrade head
-	@$(DEV_COMPOSE) up -d luxanalytics_app
+	@$(DEV_COMPOSE) run --rm --no-deps -T luxanalytics_app_dev alembic upgrade head
+	@$(DEV_COMPOSE) up -d luxanalytics_app_dev
 	@echo "✅ Database restored from $(FILE), migrated to head, app started"
 
 work: ## Publish this commit, migrate (dev-deploy's DEV_MIGRATE), pin it in .env.dev, restart, tail logs
@@ -7867,11 +7864,11 @@ work: ## Publish this commit, migrate (dev-deploy's DEV_MIGRATE), pin it in .env
 	$(MAKE) logs
 
 seed-sdk-app: ## Dev only: ensure the Swift SDK's integration-test app exists and print its DSN (LUXANALYTI-73)
-	@$(DEV_COMPOSE) exec -T luxanalytics_app python -m app.scripts.seed_sdk_app
+	@$(DEV_COMPOSE) exec -T luxanalytics_app_dev python -m app.scripts.seed_sdk_app
 
 quick:
-	$(DEV_COMPOSE) restart luxanalytics_app
-	$(DEV_COMPOSE) logs -f luxanalytics_app
+	$(DEV_COMPOSE) restart luxanalytics_app_dev
+	$(DEV_COMPOSE) logs -f luxanalytics_app_dev
 
 # luxarch:css-watch asset v2 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit css-watch`.
 # Live stylesheet rebuilds for local development, with Node in a throwaway container: nothing is

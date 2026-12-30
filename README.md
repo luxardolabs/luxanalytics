@@ -19,12 +19,11 @@ Everything runs in containers through `make`; `make help` lists the targets.
 ```bash
 cp .env.example .env.dev            # then set APP_ENV_FILE=.env.dev, DASHBOARD_PASSWORD, HMAC_KEYS, ...
 cp Makefile.local.example Makefile.local   # registry host, prod node (gitignored)
-make network                        # the shared docker network, once per host
 make dev-deploy                     # build + push this commit, migrate (DEV_MIGRATE), pin it in .env.dev, start, smoke
 make migrate                        # alembic upgrade head, in a throwaway container (the app never migrates itself)
 ```
 
-The dev stack runs on the fleet's dev host (`DEV_HOST` in the Makefile, an ssh alias) and is reached at its dev name, `https://dev-analytics.luxardolabs.com` (`SMOKE_URL`), through that host's edge; the dashboard is `/dashboard/overview`. The app itself listens on port 4000 inside the `luxardolabs` network, which the examples below call `localhost:4000`.
+The dev stack runs on the fleet's dev host (`DEV_HOST` in the Makefile, an ssh alias) and is reached at its dev name, `https://dev-analytics.luxardolabs.com` (`SMOKE_URL`), through that host's edge; the dashboard is `/dashboard/overview`. The app itself listens on port 4000 inside the stack's own network, `luxanalytics_front`, which the examples below call `localhost:4000`; on dev only the stack's nginx reaches it (`luxanalytics_app_dev` in `compose.yml`).
 
 ## Development
 
@@ -204,7 +203,7 @@ Each release is published as a public image, `ghcr.io/luxardolabs/luxanalytics:<
 # An install that ran 2026.12.3 or earlier does "Moving to Postgres 18" (below) first: this block
 # alone would start it on an empty database.
 cp .env.example .env.prod          # a new install: fill it in (below)
-docker network create luxardolabs  # the stack joins this network; your proxy should too
+docker network create luxardolabs  # the app joins this network; your proxy should too
 docker volume create luxanalytics-postgres18-data
 docker compose --env-file .env.prod stop luxanalytics_app   # an upgrade: the migration takes the app's fixed address
 docker compose --env-file .env.prod run --rm luxanalytics_app alembic upgrade head   # every install and upgrade
@@ -214,7 +213,7 @@ docker compose --env-file .env.prod up -d
 The values that matter in `.env.prod`:
 
 - `REGISTRY=ghcr.io` and `TAG=<a released version>`; never `latest`.
-- `APP_ENV_FILE=.env.prod` (the app's env file, by the name compose finds it), `POSTGRES18_VOLUME=luxanalytics-postgres18-data`, `REDIS_VOLUME=luxanalytics-redis-data`; `COMPOSE_PROFILES=backup` adds the daily database dump into `./backups`.
+- `APP_ENV_FILE=.env.prod` (the app's env file, by the name compose finds it), `POSTGRES18_VOLUME=luxanalytics-postgres18-data`, `REDIS_VOLUME=luxanalytics-redis-data`; `COMPOSE_PROFILES=prod` starts the app, and without it `up -d` starts only the database and Redis (releases up to 2026.12.4 did not read it: set it before upgrading); `COMPOSE_PROFILES=prod,backup` adds the daily database dump into `./backups`.
 - `POSTGRES_PASSWORD`, and `DATABASE_URL=postgresql+asyncpg://luxanalytics:<that password, percent-encoded>@172.28.44.12:5432/luxanalytics` (the database's fixed address in `compose.yml`; a name could be claimed by another container on the shared network). Encode `@` as `%40` and a literal `%` as `%25` (also `:`, `/`, `?` and `#`); a raw `%40` is read as `@`, which differs from `POSTGRES_PASSWORD`.
 - `ENVIRONMENT=production`, `DASHBOARD_PASSWORD` (12+ characters, not a default), `DASHBOARD_SESSION_SECRET` (required, 32+ characters), `EXTERNAL_URL=https://<your host>`. `TRUSTED_PROXIES` (required): `127.0.0.1,::1` and your proxy's own IP address on the `luxardolabs` network. You provide that address and keep it fixed (for example a subnet you pin for the network and an `ipv4_address` for the proxy); never a range or the network's gateway. Production refuses to start unless at least one address beyond loopback is named. Startup refuses an unsafe production configuration and says which setting is wrong.
 - Leave the commented keys commented unless you change one: a blank value overrides the default.
@@ -241,7 +240,7 @@ docker compose --env-file "$ENV" stop luxanalytics_db
 docker volume create luxanalytics-postgres18-data
 ```
 
-Now put the new release in place: its `compose.yml`, and in the env file its `TAG`, `POSTGRES18_VOLUME=luxanalytics-postgres18-data` (this release does not read `POSTGRES_VOLUME`), `@172.28.44.12:5432` as the host in `DATABASE_URL`, and `REDIS_URL=redis://172.28.44.13:6379/0` unless you run a Redis of your own. Then:
+Now put the new release in place: its `compose.yml`, and in the env file its `TAG`, `POSTGRES18_VOLUME=luxanalytics-postgres18-data` (this release does not read `POSTGRES_VOLUME`), `COMPOSE_PROFILES=prod` (`prod,backup` with the daily dump), `@172.28.44.12:5432` as the host in `DATABASE_URL`, and `REDIS_URL=redis://172.28.44.13:6379/0` unless you run a Redis of your own. Then:
 
 ```bash
 docker compose --env-file "$ENV" up -d --wait luxanalytics_db
