@@ -77,16 +77,10 @@
     },
     {
       "rule": "lint.ruff",
-      "status": "FAIL",
+      "status": "PASS",
       "since": "0.1.0",
-      "violations": 1,
-      "sites": [
-        {
-          "path": "app/db/migration_locks.py",
-          "line": 35,
-          "detail": "I001 Import block is un-sorted or un-formatted"
-        }
-      ],
+      "violations": 0,
+      "sites": [],
       "deferred": false
     },
     {
@@ -205,13 +199,13 @@
     }
   ],
   "summary": {
-    "PASS": 20,
-    "FAIL": 1,
+    "PASS": 21,
+    "FAIL": 0,
     "XFAIL": 0,
     "XPASS": 0,
     "INERT": 2
   },
   "mypy": "separate: `luxlint --mypy` ([mypy].baseline ratchet)",
-  "commit": "792e64ed5a1c9e1e55ed02fa05236a41c0e7523f",
-  "generated_at": "2026-12-30T14:43:18Z"
+  "commit": "22c274a90999cd52405c54bb64120430e94f2b71",
+  "generated_at": "2026-12-30T18:31:16Z"
 }
