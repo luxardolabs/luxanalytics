@@ -121,6 +121,7 @@ app/
 ├── db/
 │   ├── database.py          # Async SQLAlchemy engine + the two session owners (get_db, get_db_context); soft delete installed on the factory
 │   ├── db_wait.py           # Emitted (luxarch --emit db-wait): the startup wait (lifespan's first statement) and readiness's database_ready
+│   ├── migration_locks.py   # Emitted (luxarch --emit migration-locks): alembic/env.py's run, each lock wait 2 s at most and tried again
 │   └── soft_delete.py       # Emitted (luxarch --emit soft-delete): SoftDeleteMixin, live_unique, the hook that hides deleted rows (`include_deleted` opts in)
 ├── models/
 │   ├── base_model.py        # Base (canonical naming_convention), UUIDMixin, TimestampMixin; UUIDBaseModel takes the emitted SoftDeleteMixin

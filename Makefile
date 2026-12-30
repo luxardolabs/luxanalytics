@@ -47,13 +47,13 @@ endif
 # =============================================================================
 # Fleet guards — pinned (`:=`, a committed fact); see luxarch --doc FLEET-MAKEFILE-STANDARD
 # =============================================================================
-LUXARCH_VERSION  := 0.392.0
-LUXLINT_VERSION  := 0.90.0
+LUXARCH_VERSION  := 0.393.0
+LUXLINT_VERSION  := 0.91.0
 LUXAUDIT_VERSION := 0.25.0
 LUXARCH  := $(REGISTRY)/luxardolabs/luxarch:$(LUXARCH_VERSION)
 LUXLINT  := $(REGISTRY)/luxardolabs/luxlint:$(LUXLINT_VERSION)
 LUXAUDIT := $(REGISTRY)/luxardolabs/luxaudit:$(LUXAUDIT_VERSION)
-# luxarch:guard-run asset v21 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-run`.
+# luxarch:guard-run asset v22 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit guard-run`.
 # ── GUARD_RUN: how every guard sees this checkout ───────────────────────────────────────────────────
 # Emitted by `luxarch --emit guard-run`; paste it above the targets that run the guards (`status:`, and
 # `arch:` / `lint:` / `audit:` where they run a guard image).
@@ -109,11 +109,12 @@ override GUARD_RUN = docker run --rm $(guard_caps) $${LUXARCH_LAND_RUN:+--label 
 # ── Caps: every guard and test container runs bounded ─────────────────────────────────────────────
 # Each container a guard block starts is capped at HEAVY_MEMORY, memory and swap alike, with its OOM
 # score raised to 500, so a run that grows is the one the kernel kills, never an app or its database.
-# HEAVY_MEMORY defaults to half the memory docker reports (6g when docker gives no answer); HEAVY_CPUS
-# adds a CPU quota (unset, a suite sizes its workers from the host's cores). Both are set in
-# Makefile.local, never from the environment or the command line. A HEAVY_MEMORY past 85% of the
-# memory docker reports says so once on stderr: one run that grows to it takes the memory the app
-# and its database need.
+# HEAVY_MEMORY defaults to half the memory docker reports (6g when docker gives no answer), or to what
+# the machine's slice (below) has free, where that is less: a run that grows past it has the kernel
+# throttle every run in the slice. HEAVY_CPUS adds a CPU quota (unset, a suite sizes its workers from
+# the host's cores). Both are set in Makefile.local, never from the environment or the command line,
+# and a HEAVY_MEMORY set there is taken as it is. One past 85% of the memory docker reports says so
+# once on stderr: one run that grows to it takes the memory the app and its database need.
 #
 # Nothing counts jobs and nothing waits for a turn: every gate, leg and suite starts at once. The
 # machine-wide bound is the kernel's. On a machine with a `fleet-ci.slice` systemd slice
@@ -128,7 +129,15 @@ override guard_machine = $(eval override guard_machine := $(shell docker info --
 # A size of 0 is refused like any size docker cannot read: docker takes `--memory=0` as no limit.
 override guard_size_mib = $(shell printf '%s\n' '$(subst ','\'',$($(1)))' | awk '{ v = tolower($$0); sub(/b$$/, "", v); sub(/i$$/, "", v); u = substr(v, length(v)); if (u ~ /^[kmgtp]$$/) v = substr(v, 1, length(v) - 1); else u = ""; sub(/ $$/, "", v); if (v !~ /^[0-9]+(\.[0-9]+)?$$/) { print "x"; exit } n = v + 0; if (u == "p") n *= 1073741824; else if (u == "t") n *= 1048576; else if (u == "g") n *= 1024; else if (u == "k") n /= 1024; else if (u == "") n /= 1048576; if (n <= 0) { print "x"; exit } if (n < 1) n = 1; printf "%d\n", n; exit }')
 override guard_memory_mib = $(eval override guard_memory_mib := $(call guard_size_mib,HEAVY_MEMORY))$(if $(filter-out x,$(guard_memory_mib)),,$(error REFUSING: HEAVY_MEMORY is "$(HEAVY_MEMORY)", not a size docker reads (a number with k, m, g or t, as in 24g, 24GiB or 24576m): set it in Makefile.local))$(guard_memory_mib)
-override guard_default_memory = $(or $(shell set -- $(guard_machine); [ $$# = 2 ] || exit 0; awk -v m="$$2" 'BEGIN { k = int(m / 2); if (k < 1024) k = 1024; print k "m" }'),6g)
+# The slice has free its memory.high, where the kernel starts to throttle (memory.max where that is lower
+# or the only one set), less what it holds that the kernel cannot take back: memory.current without the
+# page cache and the reclaimable slab. Each make reads it once, so a job that splits its cap does its
+# sums on one figure; a sub-make is a run of its own and reads its own. A dry run starts nothing and is
+# compared with another (the remote runner, the land queue), so it names half the machine.
+# Never under 8192m (or half the machine, where that is less), saying so on stderr: a luxarch
+# scan of a large repository holds near 6 GiB, and a suite whose services take half of it still has
+# room for one worker of the most TEST_WORKER_MIB allows (4096).
+override guard_default_memory = $(eval override guard_default_memory := $(or $(shell set -- $(guard_machine); [ $$# = 2 ] || exit 0; g='$(if $(guard_dry),,$(subst ','\'',$(guard_slice_cgroup)))'; { [ -z "$$g" ] || { g="/sys/fs/cgroup$$g"; for f in high max current; do echo "$$f $$(cat "$$g/memory.$$f")"; done; cat "$$g/memory.stat"; }; } 2>/dev/null | awk -v m="$$2" 'function n(k) { return v[k] ~ /^[0-9]+$$/ } { v[$$1] = $$2 } END { k = int(m / 2); if (k < 1024) k = 1024; b = n("high") ? v["high"] + 0 : -1; if (n("max") && (b < 0 || v["max"] + 0 < b)) b = v["max"] + 0; if (b >= 0 && n("current") && n("inactive_file")) { f = int((b - v["current"] + v["inactive_file"] + v["active_file"] + v["slab_reclaimable"]) / 1048576); if (f < 0) f = 0; l = k < 8192 ? k : 8192; if (f < l) { k = l; printf "guard-run: this machine has little memory free (%d MiB in its slice), so each container of this run is capped at %dm, the least a run is given\n", f, k | "cat 1>&2" } else if (f < k) k = f } printf "%dm\n", k }'),6g))$(guard_default_memory)
 HEAVY_MEMORY ?= $(guard_default_memory)
 override guard_over = $(eval override guard_over := $(shell set -- $(guard_machine); [ $$# = 2 ] || exit 0; awk -v p='$(guard_memory_mib)' -v m="$$2" 'BEGIN { if (p > m * 0.85) print m }'))$(if $(guard_over),$(warning HEAVY_MEMORY $(HEAVY_MEMORY) is more than 85% of the $(guard_over) MiB docker has: one run that grows to it takes the memory the app and its database need; lower it in Makefile.local))$(guard_over)
 HEAVY_CPUS ?=
@@ -165,7 +174,7 @@ export TLS_CERTS_DIR
 # The gate's legs: the emitted gate's own, and this app's JSON API contract (the api-contract block).
 CHECK_LEGS := lint mypy test arch audit gitleaks db-verify api-contract
 
-# luxarch:check-gate asset v18 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
+# luxarch:check-gate asset v19 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit check-gate`.
 # ── The fleet gate: every leg runs, then the gate fails naming each red leg ───────────────────────
 # Emitted by `luxarch --emit check-gate`; it replaces a hand-written `check:` line. A gate written as a
 # prerequisite list (`check: … lint mypy test arch …`) stops at the FIRST failing leg: one ruff finding
@@ -339,7 +348,9 @@ CHECK_LEGS := lint mypy test arch audit gitleaks db-verify api-contract
 #     where make reads it for every leg. The four must be plain files on both commits;
 #     where the repo's Python names one, `test-affected` runs, with LUXARCH_LAND_BASE and LUXARCH_GATE_PASSED_AT set
 #     to the commit that passed (never from the caller): the tests those files reach, or the whole suite where the
-#     selector cannot tell. In every other repo the leg runs, and the gate names the reason. A GATE_FIRST leg's
+#     selector cannot tell. So it does with a `test-affected` of the repo's own that GATE_PASS_SINCE names.
+#     In every other repo the leg runs, and the gate names the reason. Such a run renews no pass: 24 hours
+#     after the whole suite ran, it runs again. A GATE_FIRST leg's
 #     pass stands with the tests', for the test leg holds what it checks;
 #   - a leg that only runs luxlint runs in a copy of the commit's files WITHOUT those four, in the gate's
 #     temporary directory, so it cannot have read one: its pass is kept for the commit's other files. Make's
@@ -385,6 +396,13 @@ GATE_FIRST ?=
 unexport GATE_FIRST
 override gate_first = $(if $(filter environment% command,$(origin GATE_FIRST)),,$(filter-out lint mypy arch audit,$(GATE_FIRST)))
 unexport gate_first
+# Setting: `override GATE_PASS_SINCE := 1`, beside a `test-affected` of the repo's own, says that it picks the
+# tests of the change since the commit in LUXARCH_GATE_PASSED_AT whenever the gate hands it one. One that
+# picks from anywhere else finds no change on the base and runs nothing, and no text of its recipe shows
+# which it does, so the repo says it. Read from the makefile alone, by an `override`.
+unexport GATE_PASS_SINCE
+override gate_takes_since = $(if $(and $(filter override,$(origin GATE_PASS_SINCE)),$(filter 1,$(GATE_PASS_SINCE))),1)
+unexport gate_takes_since
 # Setting: legs to run in the copy beside the ones that only run luxlint: each reads none of the guards'
 # status files, the receipt, git's history or an untracked file, and names nothing after its directory.
 # Read from the makefile alone ---------------------------------------------------------------------
@@ -406,7 +424,7 @@ override gate_state_names = lux(arch|lint|audit)-status|-status.{0,2}json|luxpm-
 unexport gate_state_names
 # The test block this gate knows: how many lines it has, and their hash, its TEST_ settings' values left out. A
 # copy that differs by another byte is not it.
-override gate_test_block = 1315 e84ee24108e0c8dec56e19eda4df78039ea3a364
+override gate_test_block = 1500 0f8b363aeb387855be6ac782851ef45b9079b4a7
 unexport gate_test_block
 # What each suite is built and run from, as the test block says: its images (build context|Dockerfile), the
 # directories it mounts, and the compose command and services beside it.
@@ -562,7 +580,7 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	endings() { git -c core.fsmonitor=false ls-files --eol "$$@" 2>/dev/null 8<&- 9<&- | awk '{ i = $$1; w = $$2; sub(/^i\//, "", i); sub(/^w\//, "", w); if (w != "" && i != w && !(w == "crlf" && $$0 ~ /eol=crlf/)) { sub(/^[^\t]*\t/, ""); print; exit } }'; }; \
 	veil_in() { h=$$(hid); [ -z "$$h" ] || { printf 'git is told to hide changes to %s (assume-unchanged or skip-worktree). Undo it: git update-index --no-skip-worktree --no-assume-unchanged -- %s\n' "$$h" "$$h"; return; }; \
 	  if [ "$$(git config --bool core.fileMode)" = false ] || [ "$$(git config --bool core.symlinks)" = false ]; then h=$$(differs); [ -z "$$h" ] || { printf 'the mode of %s is not the commit'"'"'s, and core.fileMode or core.symlinks hides it\n' "$$h"; return; }; fi; \
-	  for a in "$$(git rev-parse --git-path info/attributes 2>/dev/null)" "$$(git config --path core.attributesFile || printf '%s' "$${XDG_CONFIG_HOME:-$${HOME:-}/.config}/git/attributes")" /etc/gitattributes; do ! grep -qsE '^[^#]*[[:space:]-](filter|text|eol|crlf|ident|binary|working-tree-encoding)([=[:space:]]|$$)' "$$a" || { printf '%s, outside the commit, has git change files as it compares them\n' "$$a"; return; }; done; \
+	  for a in "$$(git rev-parse --git-path info/attributes 2>/dev/null)" "$$(git config --path core.attributesFile || printf '%s' "$${XDG_CONFIG_HOME:-$${HOME:-}/.config}/git/attributes")" "$$(git var GIT_ATTR_SYSTEM 2>/dev/null || [ $$? -ne 129 ] || printf /etc/gitattributes)"; do ! grep -qsE '^[^#]*[[:space:]-](filter|text|eol|crlf|ident|binary|working-tree-encoding)([=[:space:]]|$$)' "$$a" || { printf '%s, outside the commit, has git change files as it compares them\n' "$$a"; return; }; done; \
 	  for a in $$(git grep -hoE 'filter=[A-Za-z0-9_.-]+' HEAD -- '*.gitattributes' 2>/dev/null | sort -u); do a=$${a#filter=}; [ "$$a" = lfs ] || [ -z "$$(git config "filter.$$a.clean")$$(git config "filter.$$a.process")" ] || { printf 'the filter %s, set outside the commit, changes files as git compares them\n' "$$a"; return; }; done; \
 	  h=; case "$$(git config core.autocrlf)" in ''|false|no|off|0) ! git grep -qE '(text|eol|crlf)' HEAD -- '*.gitattributes' 2>/dev/null || h=$$(endings ':(attr:text)' ':(attr:text=auto)');; *) h=$$(endings);; esac; [ -z "$$h" ] || printf 'the line endings of %s are not the commit'"'"'s, and git calls it clean\n' "$$h"; }; \
 	veiled() { v=$$(veil_in); [ -n "$$v" ] || v=$$(subs | while IFS= read -r d; do w=$$(cd "$$d" && veil_in); [ -z "$$w" ] || { printf 'in %s, %s\n' "$$d" "$$w"; break; }; done); printf '%s' "$$v"; }; \
@@ -600,10 +618,12 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	t_marks() { case "$$1" in test) find "$$T/whole" -mmin -1440 2>/dev/null;; test-affected) find "$$T/test" -mmin -1440 2>/dev/null;; esac; [ "$$1" != test-affected ] || [ -z "$$P" ] || find "$$T/$$P" -mmin -1440 2>/dev/null; }; \
 	reads() { [ -s "$$D/reads" ] || { reads_of > "$$D/reads.new" && [ -s "$$D/reads.new" ] || echo 'other git or make cannot say what the tests read' > "$$D/reads.new"; mv "$$D/reads.new" "$$D/reads"; }; cat "$$D/reads"; }; \
 	reads_of() { [ -z "$$(git rev-parse --show-prefix 2>&1)" ] || { echo 'other the makefile is below the top of the repository'; return 0; }; \
-	  block_is || { echo 'other make test is not the emitted test block, unedited (luxarch --emit test-block)'; return 0; }; \
+	  o=; block_is || { takes_since && o=1; } || { echo 'other make test is not the emitted test block, unedited (luxarch --emit test-block)'; return 0; }; \
 	  f=$$(gm_names='$(gate_state_names)' awk '$(gate_makefile)' $(foreach f,$(MAKEFILE_LIST),'$(subst ','\'',$(f))')) || return 1; [ -z "$$f" ] || { printf 'other %s names one of them where make reads it for every leg\n' "$$f"; return 0; }; \
+	  [ -z "$$o" ] || { echo named; return 0; }; \
 	  g=0; git grep -qIE '$(gate_state_names)' HEAD -- ':(top)*.py' ':(exclude,top).claude/*' 2>/dev/null || g=$$?; case "$$g" in 0) echo named; return 0;; 1) ;; *) return 1;; esac; \
 	  if h=$$(hidden); then echo hidden; else printf 'other %s\n' "$$h"; fi; }; \
+	takes_since() { [ -n '$(and $(gate_narrows),$(gate_takes_since))' ] && db && LC_ALL=C awk '/^test-affected:/ { f = 1; next } $$0 == "" { f = 0 } f && /^\t/ && /LUXARCH_GATE_PASSED_AT/ { x = 1 } END { exit !x }' "$$D/db"; }; \
 	block_is() { set -- $(gate_test_block); awk -v n="$$1" '/^# luxarch:test-block asset /{ m++; k = n } k > 0 { print; k-- } END { exit m != 1 }' $(foreach f,$(MAKEFILE_LIST),'$(subst ','\'',$(f))') > "$$D/block" && [ "$$(sed 's/^\(TEST_[A-Z_]*\) *[:?]*=.*/\1/' "$$D/block" | git hash-object --stdin)" = "$$2" ] && db && LC_ALL=C awk '$(gate_block)' "$$D/block" "$$D/db"; }; \
 	shown() { h=$$(pwd -P); q=$$(CDPATH= cd -P -- "$$1" 2>/dev/null && pwd -P) || { case "$$1" in */*) q=$${1%/*};; *) q=.;; esac; [ -e "$${q:-/}" ] || return 1; q=$$(CDPATH= cd -P -- "$${q:-/}" 2>/dev/null && pwd -P) || return 0; q=$${q%/}/$${1##*/}; }; case "$$h/" in "$${q%/}"/*) return 0;; esac; case "$$q/" in $(foreach f,.git $(gate_state_files),"$$h/$(f)/"*|)"$$h//"*) return 0;; esac; return 1; }; \
 	hidden() { for w in $(foreach w,$(filter -f% --file% --target% --secret%,$(BUILD_ARGS)),'$(subst ','\'',$(w))'); do printf 'BUILD_ARGS holds %s\n' "$$w"; return 1; done; \
@@ -620,7 +640,8 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	t_at() { c=$$(head -n 1 "$$1" 2>/dev/null) && case "$$c" in ''|-*) return 1;; esac && c=$$(git rev-parse -q --verify "$$c^{commit}" 2>/dev/null) && d=$$(git -c core.quotepath=on diff --name-only --no-renames --no-ext-diff --no-textconv --no-relative "$$c" HEAD -- 2>/dev/null) && [ -z "$$(printf '%s\n' "$$d" | grep -vxE '$(gate_state)' | sed '/^$$/d')" ] && printf '%s %s\n' "$$c" "$$(printf '%s' "$$d" | grep -c . || :)"; }; \
 	t_same() { a=$$(t_at "$$2") || return 1; [ "$${a#* }" != 0 ] || return 0; [ "$$(reads)" = hidden ] && a=$$(git diff --raw --no-renames --no-ext-diff "$${a% *}" HEAD -- $(foreach f,$(gate_state_files),':(top)$(f)') 2>/dev/null) && ! printf '%s\n' "$$a" | grep -qvE '^:100(644|755) 100(644|755) .* M	'; }; \
 	t_past() { for m in $$(t_marks "$$1"); do ! t_at "$$m" > /dev/null || return 0; done; return 1; }; \
-	t_since() { [ -n '$(gate_narrows)' ] && [ -n "$$T" ] && [ -n "$$(t_marks "$$1")" ] && [ "$$(reads)" = named ] || return 1; for m in $$(t_marks "$$1"); do a=$$(t_at "$$m") || continue; printf '%s\n' "$${a% *}"; return 0; done; return 1; }; \
+	t_since() { [ -n '$(gate_narrows)' ] && [ -n "$$T" ] && [ -n "$$(t_marks "$$1")" ] && [ "$$(reads)" = named ] || return 1; for m in $$(t_marks "$$1"); do a=$$(t_at "$$m") || continue; touch -r "$$m" "$$D/aged.$$1" || return 1; printf '%s\n' "$${a% *}"; return 0; done; return 1; }; \
+	whole_ran() { awk '/^── make test(-affected)?: / { next } !/^test-affected: / { exit } /^test-affected: the whole suite/ { f = 1; exit } END { exit !f }' "$$1"; }; \
 	f_at() { { [ -n "$$T" ] && m=$$(find "$$T/first.$$1" -mmin -1440 2>/dev/null) && [ -n "$$m" ] && t_at "$$m" >/dev/null; } || return 0; printf '%s' "$${m:-}"; }; \
 	from() { c=$$(head -n 1 "$$1" 2>/dev/null) || c=; w=$$(date -r "$$1" '+%F %T' 2>/dev/null) || w='an earlier run'; if [ "$$c" = "$$gc" ] || { a=$$(git rev-parse -q --verify "$$c^{tree}" 2>/dev/null) && [ "$$a" = "$$(git rev-parse -q --verify "$$gc^{tree}" 2>/dev/null)" ]; }; then printf 'passed on this tree at %s (commit %.12s), not run again' "$$w" "$$c"; else printf 'passed at commit %.12s (%s), and no file it reads has changed since: not run again' "$$c" "$$w"; fi; }; \
 	G=check; S=; W=; J=; lj=$${LUXARCH_LAND_JUDGED:-}; unset LUXARCH_LAND_JUDGED; if [ '$(if $(and $(land_gate_alone),$(filter override,$(origin LUXARCH_LAND_GATE_RUN))),$(LUXARCH_LAND_GATE_RUN))' = 1 ]; then G=land-gate; lg_b='$(subst ','\'',$(LAND_GATE_BASE))'; lg_v=; lg_mb=; \
@@ -654,7 +675,7 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	lg_alive() { [ ! -f "$$D/$$1.rc" ] || return 1; if [ -r "/proc/$$2/stat" ]; then [ "$$(sed 's/.*) [A-Za-z] //' "/proc/$$2/stat" 2>/dev/null | cut -d ' ' -f 1)" = "$$$$" ]; else kill -0 "$$2" 2>/dev/null; fi; }; \
 	progress() { now=$$(date +%s); for e in $$running; do ei=$${e%%:*}; ep=$${e#*:}; el=$${ep#*:}; ep=$${ep%%:*}; lg_alive "$$ei" "$$ep" || continue; et=$$((now - gs)); last=$$(tail -n 40 "$$D/$$ei.log" 2>/dev/null | tr -d '\r' | sed '/^[[:space:]]*$$/d' | tail -n 1 | cut -c 1-160); printf '── make %s: running %sm %ss · %s\n' "$$el" "$$((et / 60))" "$$((et % 60))" "$${last:-(no output yet)}"; done; }; \
 	if [ "$$gp" -gt 0 ] && [ -n "$$running" ]; then for e in $$running; do ei=$${e%%:*}; el=$${e#*:}; el=$${el#*:}; printf '── %s runs; its output so far: tail -f %s/%s.log\n' "$$el" "$$D" "$$ei"; done; fi; \
-	set -- $$slots; failed=$$first; passed=; cpassed=; tpassed=; reused=; skipped=; judged=; ran=$$fran; i=0; for leg in $(check_legs); do [ -z "$$first" ] || break; \
+	set -- $$slots; failed=$$first; passed=; cpassed=; tpassed=; aged=; reused=; skipped=; judged=; ran=$$fran; i=0; for leg in $(check_legs); do [ -z "$$first" ] || break; \
 	  i=$$((i + 1)); n=$$(printf '%s' "$$leg" | tr -c 'A-Za-z0-9_.-' '_'); p=$$1; shift; \
 	  case "$$p" in +|-) ;; *) if [ "$$gp" -gt 0 ]; then while lg_alive "$$i" "$$p"; do w=0; while [ "$$w" -lt "$$gp" ] && lg_alive "$$i" "$$p"; do sleep 1; w=$$((w + 1)); done; ! lg_alive "$$i" "$$p" || progress; done; fi;; esac; \
 	  printf '\n── make %s\n' "$$leg"; \
@@ -664,14 +685,14 @@ check: ## THE fleet gate: runs every leg, then fails naming each red one
 	  cat "$$D/$$i.log" 2>/dev/null || :; \
 	  if [ "$$rc" != 0 ] && [ "$$Y" = yes ] && copied "$$leg"; then printf 'gate: %s ran in a copy of this commit that holds no untracked file and none of $(gate_state_files). If it failed for want of one, set GATE_CHECKOUT_LEGS to %s in the makefile: it then runs in the checkout\n' "$$leg" "$$leg"; fi; \
 	  if [ "$$rc" != 0 ]; then failed="$$failed $$leg"; elif [ "$$leg" != audit ] && [ "$$leg" != gitleaks ] && [ "$$leg" != test ] && [ "$$leg" != test-affected ]; then if copied "$$leg" && [ "$$Y" = yes ]; then cpassed="$$cpassed $$n"; else passed="$$passed $$n"; fi; fi; \
-	  if [ "$$rc" = 0 ]; then case "$$leg" in test) tpassed="test whole";; test-affected) tpassed=$$P; ! awk '/^── make test-affected: / { next } !/^test-affected: / { exit } /^test-affected: the whole suite/ { f = 1; exit } END { exit !f }' "$$D/$$i.log" || tpassed=test;; esac; fi; \
+	  if [ "$$rc" = 0 ]; then case "$$leg" in test) tpassed="test whole";; test-affected) tpassed=$$P; ! whole_ran "$$D/$$i.log" || tpassed=test;; esac; case "$$leg" in test|test-affected) aged=; [ ! -e "$$D/aged.$$leg" ] || whole_ran "$$D/$$i.log" || aged="$$D/aged.$$leg";; esac; fi; \
 	  printf '── make %s: %ss\n' "$$leg" "$${secs:-?}"; \
 	done; pids=; \
 	if [ -n "$$R" ] && [ -n "$$passed" ] && [ "$$(gate_key)" = "$$R" ] && mkdir -p "$$R"; then for n in $$passed; do printf '%s\n' "$$gc" > "$$R/$$n"; done; fi; \
 	if [ -n "$$B" ] && [ -n "$$cpassed" ] && [ "$$(gate_key)" = "$$R" ] && [ "$$(copy_key)" = "$$B" ] && mkdir -p "$$B"; then for n in $$cpassed; do printf '%s\n' "$$gc" > "$$B/$$n.$$(git hash-object --stdin < "$$D/rule.$$n")"; done; fi; \
 	if [ -n "$$R" ] && [ -n "$$fpassed$$tpassed" ]; then nk=; [ -n "$$T" ] || nk=$$(cat "$$D/why.first" 2>/dev/null); if [ -z "$$nk" ] && [ -n "$$T" ] && [ "$$(gate_key)" = "$$R" ]; then t=$$(test_key) || t=; \
 	  if [ "$$t" != "$$T" ]; then nk=$$(cat "$$D/why" 2>/dev/null); [ -n "$$nk" ] || nk='a file git ignores changed while the legs ran (a cache is left out by its CACHEDIR.TAG)'; \
-	  elif mkdir -p "$$T"; then for n in $$fpassed; do printf '%s\n' "$$gc" > "$$T/first.$$n"; done; case "$$tpassed" in ''|test|"test whole") ;; *) [ "$$(pick_key)" = "$$tpassed" ] || tpassed=;; esac; for m in $$tpassed; do printf '%s\n' "$$gc" > "$$T/$$m"; done; fi; fi; \
+	  elif mkdir -p "$$T"; then for n in $$fpassed; do printf '%s\n' "$$gc" > "$$T/first.$$n"; done; case "$$tpassed" in ''|test|"test whole") ;; *) [ "$$(pick_key)" = "$$tpassed" ] || tpassed=;; esac; for m in $$tpassed; do printf '%s\n' "$$gc" > "$$T/$$m"; [ -z "$$aged" ] || touch -r "$$aged" "$$T/$$m"; done; fi; fi; \
 	  [ -z "$$nk" ] || printf '\ngate: the pass of the tests is not kept: %s\n' "$$nk"; fi; \
 	case '$(filter-out -%,$(firstword $(MAKEFLAGS)))' in *n*) ;; *) gw=; gk=; if [ -z "$$R" ]; then gw=$$(veiled); [ -n "$$gw" ] || gw='the checkout had uncommitted changes when it started'; elif [ -n '$(gate_narrowed)' ]; then gw='$(gate_narrowed) from the environment narrowed it: unset it'; elif [ "$$(git rev-parse -q --verify HEAD 2>/dev/null)" != "$$gc" ]; then gw='HEAD moved while it ran'; elif ! gk=$$(gate_key) || [ -z "$$gk" ]; then gw="a leg left files git sees as changes (remove them, or add them to .gitignore): $$({ veiled; unclean; } | head -n 5 | tr '\n' ';')"; elif ! { mkdir -p "$$gk" && printf 'commit %s\nran%s\nfailed%s\n' "$$gc" "$$ran$$judged" "$$failed$$judged" > "$$gk/.gate.$$$$" && mv -f "$$gk/.gate.$$$$" "$$gk/.gate"; }; then gw='its record could not be written'; fi; [ -z "$$gw" ] || printf '\ngate: NOT RECORDED: %s. worktree.py ready and land will ask for this gate again\n' "$$gw" >&2; [ -z "$$R" ] || [ -z "$$gk" ] || [ "$$gk" = "$$R" ] || printf '\ngate: its passes were not kept, so the next gate on this tree runs every leg again: a guard image it found by its tag was removed or re-tagged while it ran\n' >&2;; esac; \
 	if [ -n "$$R" ]; then for d in "$${R%/*}"/*/; do [ ! -d "$$d" ] || [ -n "$$(find "$$d" -type f -mmin -1440 2>/dev/null)" ] || find "$$d" -depth -delete 2>/dev/null || :; done; fi; \
@@ -3481,7 +3502,7 @@ override sq = $(if $(findstring $(IB_NL),$(1)),$(error REFUSING: a value a block
 override sqw = $(foreach w,$(1),$(call sq,$(w)))
 # luxarch:build-core end - DO NOT edit this marker line: the image block's runtime guard reads its range.
 
-# luxarch:api-contract asset v4 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit api-contract`.
+# luxarch:api-contract asset v5 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit api-contract`.
 # ── The JSON API's contract: a committed OpenAPI spec the code generates, and no break within a version ──
 # Emitted by `luxarch --emit api-contract`; paste it below the build core (`luxarch --emit build-core`,
 # whose `img_context`, `img_dockerfile` and `sq` it uses) and the guard-run block, and add
@@ -3541,15 +3562,22 @@ override api_img = $(if $(filter -,$(1)),,$(1))
 override api_dir = $(or $(if $(filter -,$(1)),$(API_DIR),$($(1)_API_DIR)),$(call img_context,$(call api_img,$(1))))
 override api_app = $(or $(if $(filter -,$(1)),$(API_APP),$($(1)_API_APP)),app.main:app)
 override api_need_core = $(if $(value img_context),,echo 'REFUSING: paste the build core (luxarch --emit build-core) above the api-contract block'; exit 2;)
-# Writes the spec the code generates for API $(1) to "$$D/$(1)/openapi.json".
+# Writes the spec the code generates for API $(1) to "$$D/$(1)/openapi.json". The image has a name of
+# this run's own, and a container that never starts holds it until the recipe ends: any
+# `docker image prune` on a shared machine takes an image with neither. One taken before it is held is
+# built again, once.
 override api_gen = mkdir -p "$$D/$(1)"; chmod 777 "$$D/$(1)"; \
-	docker build --load -q --iidfile "$$D/$(1).iid" $(BUILD_ARGS) --build-arg OS_UPGRADE_DATE=$(OS_UPGRADE_DATE) -f $(call sq,$(call img_dockerfile,$(call api_img,$(1)))) $(call sq,$(call img_context,$(call api_img,$(1)))) >/dev/null \
+	img=luxarch-api-$$(basename "$$D" | tr '[:upper:].' '[:lower:]-'):run-$(1); imgs="$$imgs $$img"; held=; \
+	for try in 1 2; do \
+	docker build --load -q -t "$$img" $(BUILD_ARGS) --build-arg OS_UPGRADE_DATE=$(OS_UPGRADE_DATE) -f $(call sq,$(call img_dockerfile,$(call api_img,$(1)))) $(call sq,$(call img_context,$(call api_img,$(1)))) >/dev/null \
 	  || { echo "FAIL  the image of API $(1) did not build"; exit 1; }; \
-	img=$$(cat "$$D/$(1).iid"); imgs="$$imgs $$img"; \
+	held=$$(docker create $${LUXARCH_LAND_RUN:+--label "fleet.land-run=$$LUXARCH_LAND_RUN"} --network none $(if $(value guard_caps),$(guard_caps)) "$$img" true) || held=; \
+	[ -z "$$held" ] || break; done; holds="$$holds $$held"; \
+	[ -n "$$held" ] || { echo "FAIL  docker built the image of API $(1) twice and could not hold it (above): it was removed at once, or docker does not answer. This says nothing of the app: run the target again"; exit 1; }; \
 	docker run --rm --init $${LUXARCH_LAND_RUN:+--label "fleet.land-run=$$LUXARCH_LAND_RUN"} --network none $(if $(value guard_caps),$(guard_caps)) $(call sqw,$(API_ENV)) -e PYTHONPATH=$(call sq,$(API_IMPORT_ROOT)) -w $(call sq,$(API_IMPORT_ROOT)) -v "$$D/$(1)":/out "$$img" \
 	  python -c 'import importlib, json, sys; m, _, a = sys.argv[1].partition(":"); app = getattr(importlib.import_module(m), a); open(sys.argv[2], "w", encoding="utf-8").write(json.dumps(app.openapi(), indent=2, sort_keys=True, ensure_ascii=False) + "\n")' $(call sq,$(call api_app,$(1))) /out/openapi.json \
-	  || { echo "FAIL  the app of API $(1) ($(call api_app,$(1))) did not import, or app.openapi() raised"; exit 1; };
-override api_clean = trap 'trap "" HUP INT TERM; for i in $$imgs; do docker image rm "$$i" >/dev/null 2>&1 || true; done; rm -rf "$$D"' EXIT; trap 'exit 1' HUP INT TERM;
+	  || { [ $$? != 125 ] || { echo "FAIL  docker could not start the container of API $(1) (exit 125, above): the app never ran"; exit 1; }; echo "FAIL  the app of API $(1) ($(call api_app,$(1))) did not import, or app.openapi() raised"; exit 1; };
+override api_clean = holds=; trap 'trap "" HUP INT TERM; for i in $$holds; do docker rm -f "$$i" >/dev/null 2>&1 || true; done; for i in $$imgs; do docker image rm "$$i" >/dev/null 2>&1 || true; done; rm -rf "$$D"' EXIT; trap 'exit 1' HUP INT TERM;
 # The breaking check's tools, defined in the recipe's shell:
 #   od BASE REVISION VERSION   oasdiff breaking over /api/VERSION/, failing on ERR, with the levels
 #                              file below: an optional response field removed (a client that reads it
@@ -6022,11 +6050,11 @@ smoke: ## Probe the deployed dev stack: build commit, static asset, forged Host 
 	@$(if $(strip $(SMOKE_CHECKS)),$(call smoke_checks,$(MAKE_COMMAND)),:)
 	@$(if $(value smoke_browser_block),$(if $(filter undefined,$(origin IB_AMBIENT_DOCKER_HOST)),,$(if $(IB_AMBIENT_DOCKER_HOST),DOCKER_HOST=$(call sq,$(IB_AMBIENT_DOCKER_HOST)),env -u DOCKER_HOST) )$(MAKE) --no-print-directory smoke-browser,:)
 
-# luxarch:browser-smoke asset v6 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit browser-smoke`.
+# luxarch:browser-smoke asset v7 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit browser-smoke`.
 # ── Browser smoke: a real browser over every page of the DEPLOYED dev stack, signed in ─────────────
 # Emitted by `luxarch --emit browser-smoke`; paste it directly below the smoke block (luxarch --emit
 # smoke, v15 or later), whose `make smoke` runs `smoke-browser` after its own probes pass, so a FAIL
-# here fails `make dev-deploy`. OPT-IN: no rule judges whether a repo carries it. The Python suite
+# here fails `make dev-deploy`. A deployed web app carries it (`repo.browser_smoke_wired`). The Python suite
 # asserts what the server SENDS; it is blind to what a browser then does with it: an attribute a
 # fragment inherits, a cached document asking for a stale asset, an uncaught TypeError, a request the
 # page makes that 404s. This drives Chromium over each page, signed out and as each signed-in role,
@@ -6099,7 +6127,7 @@ smoke-browser: ## Drive Chromium over every page of the deployed dev stack, sign
 	D=$$(mktemp -d); trap 'trap "" HUP INT TERM; rm -rf "$$D"' EXIT; trap 'trap "" HUP INT TERM; exit 1' HUP INT TERM; \
 	dk=$$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) || dk=; [ -n "$$dk" ] || dk=$${DOCKER_HOST:-$${DOCKER_CONTEXT:+docker context $$DOCKER_CONTEXT}}; dk=$${dk:-the default socket}; \
 	other="when that is not this machine's docker, unset DOCKER_HOST and DOCKER_CONTEXT: the runner mounts this machine's directories (the pages, the suite, the traces), so it runs on this machine's docker"; \
-	url=$(call sq,$(strip $(SMOKE_URL))); [ -n "$$url" ] || { echo "NOT RUN  browser smoke: SMOKE_URL is empty, so there is no deployed stack to drive (set it in Makefile.local)"; exit 1; }; \
+	url=$(call sq,$(strip $(SMOKE_URL))); [ -n "$$url" ] || { echo "NOT RUN  browser smoke: SMOKE_URL is empty, so there is no deployed stack to drive (commit SMOKE_URL := https://<its dev name>, or SMOKE_DEV_NAME, in the Makefile)"; exit 1; }; \
 	case "$$url" in http://?*|https://?*) ;; *) echo "NOT RUN  browser smoke: SMOKE_URL ($$url) is not an http(s) address"; exit 1;; esac; \
 	rest=$${url#*://}; hostport=$${rest%%/*}; case "$$rest" in "$$hostport"|"$$hostport/") ;; *) echo "NOT RUN  browser smoke: SMOKE_URL ($$url) holds a path: the pages are paths from the stack's root, so SMOKE_URL is its origin alone"; exit 1;; esac; \
 	case "$$hostport" in *[@?\#]*) echo "NOT RUN  browser smoke: SMOKE_URL ($$url) is not a plain origin"; exit 1;; \[*) host=$${hostport%%]*}]; ;; *) host=$${hostport%%:*};; esac; \
@@ -6164,7 +6192,7 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
             -e DASHBOARD_SESSION_SECRET=test-only-test-only-test-only-test-only -e DASHBOARD_PASSWORD=test-only-dashboard-password \
             --env-file test-suite.env
 
-# luxarch:test-block asset v24 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
+# luxarch:test-block asset v25 - DO NOT edit this marker line; it is how repo.emitted_assets_current knows your copy is current. Re-emit with `luxarch --emit test-block`.
 # ── Test: THE suite, in the test image, against an isolated stack of real services ───────────────
 # Emitted by `luxarch --emit test-block`; paste below the build core (`luxarch --emit build-core`:
 # it builds with the core's `img_*` helpers and TEST_IMAGE, and the repo's BUILD_ARGS, and quotes every
@@ -6246,6 +6274,21 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     anything else is listed and left alone (`make test-reap FORCE=1` also removes this checkout's
 #     leftovers that cannot be proved dead, never a run proved alive). Teardown is retried until no network or volume of the run's project
 #     remains, the image goes only then, and a stack that will not come down fails the suite.
+#   - THE SERVICES' LOGS OF A FAILED SUITE. When the suite fails, its services do not start, or the run
+#     is stopped, the last 2000 lines of each test service's log go to one file before the stack comes
+#     down, and its path is printed under the FAIL line: why a database ended a connection is said
+#     nowhere else. A suite that passed leaves none. THE FILE MAY HOLD SECRETS AND TEST ROWS, and is
+#     readable by this user alone: do not paste it or attach it. It is `luxarch-test-log.<random>` in
+#     $TMPDIR/luxarch-test-logs-<uid> (/tmp), outside every checkout, one file to a suite, so runs side by
+#     side never share one. The run makes that folder for this user alone (700); one that is a link,
+#     another account's or open to others keeps no logs, and the run says so and touches nothing in it. So
+#     does a $TMPDIR where another account can put its own in the folder's place: it is this user's or
+#     root's, and sticky (as /tmp is) or closed to other writers.
+#     A file is 4 MiB at most; a failed run keeps the newest 50 and none older than a week. Collecting
+#     never changes the run's exit, and the clean-up waits 20 seconds for it at the longest. A value the
+#     services or TEST_ENV were given under a secret's name (a password, token or key), or as a URL's
+#     login, is masked where it appears as written; anything else a service logs stays. On another
+#     machine (ELSEWHERE) the runner brings the file back to the same folder here and prints its path.
 #   - THE TEST IMAGE built from this source, the image's `test` stage (its `--with dev` stage), once
 #     PER RUN under a tag of the run's own: `<TEST_IMAGE>-<run token>`, removed when the run
 #     ends. Under a shared `<repo>:test`, another checkout of the same repo building it between
@@ -6291,8 +6334,9 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     migration tests).
 #   - ELSEWHERE: where this host has a runner (`.luxarch-remote/remote_run.py` in the directory that
 #     holds the repositories), the whole suite, and `make test-one` with TEST_REMOTE_FILES files or more,
-#     run on a machine rented for the run: the checkout's files go there as they are, uncommitted ones too
-#     and none that git ignores, with each private image the test services name, and this recipe runs
+#     run on a server of our own or a machine rented for the run. With TEST_OURS_FILES or more it runs on
+#     a server of our own that has a free place, and with none free it runs here. The checkout's files go
+#     there as they are, uncommitted ones too and none that git ignores, with each private image the test services name, and this recipe runs
 #     there unchanged. Its exit 0 or 2 is the verdict. Exit 75 means nothing is known (no machine to be had,
 #     the month's hours used, a lost connection, a test image that did not build there or services that
 #     did not start), 1 a runner that broke, and the suite runs here. A host
@@ -6320,6 +6364,9 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     reads coverage's own report file, never the suite's output (a printed `TOTAL … 100%` or
 #     pytest's `[100%]` would otherwise pass for a measurement), and a report that measured nothing
 #     fails.
+#   - EVERY COLLECTED TEST REPORTS, in every run: pytest-xdist exits 0 over a test whose report a
+#     worker could not send (INTERNALERROR, a lone surrogate in a log line), failing or not. The
+#     plugin `luxarch_test_map` names each such test, and the run fails.
 #   - SEVERAL SUITES, for a monorepo whose apps cannot share one pytest run (each its own
 #     package root, dependency lock and image): `TEST_SUITES := backend agent` runs each in turn, in
 #     its own image, stack and coverage floor, and `make test` fails when any one fails (all of them
@@ -6407,13 +6454,14 @@ TEST_ENV := -e TEST_DATABASE_URL=$(TEST_DB_URL) -e DATABASE_URL=$(TEST_DB_URL) \
 #     source file whose every changed line (old side and new) is inside a function or method body,
 #     the tests the map names for it and for each file that imports it directly (or through a package
 #     `__init__` that re-exports it), and each test file that imports one of them; for a file under a
-#     tests/ directory, the tests that name it. Each suite's picks run through `make test-one` (its
+#     tests/ directory, the tests that name it, where no other Python there does. Each suite's picks run through `make test-one` (its
 #     image, stack and isolation, no coverage verdict). It runs the WHOLE `make test` when it cannot
 #     read the reach: no map from this commit or an ancestor (or one from other suites); Python
 #     changed outside a function body (a module-level value, an import, a class body, a decorator or
 #     signature reaches tests through edges neither the imports nor the map show: a re-export by a
-#     plain module, `importlib`), a new, deleted or unparsable Python file, or Python the map has not
-#     seen or that runs in no test; any other file that is not documentation or under tests/ (a
+#     plain module, `importlib`), a function the map saw run as a module was imported, or one whose
+#     decorator is named for a cache (what it made is kept, and read by tests that never ran it), a new,
+#     deleted or unparsable Python file, or Python the map has not seen or that runs in no test; any other file that is not documentation or under tests/ (a
 #     template, a prompt, data: code reads it by a computed path); a changed Makefile, Dockerfile,
 #     compose file, lockfile, pyproject, conftest, `.ini`/`.cfg`, env file, `.luxlint.toml`, anything
 #     under `fixtures/`, `migrations/` or a suite's TEST_MIGRATIONS; a pick outside the suites; no
@@ -6475,6 +6523,9 @@ TEST_WORKERS ?= auto
 TEST_WORKER_MIB ?= 800
 # Setting: how many test files make `make test-one` a heavy run, one that goes to a rented machine -
 TEST_REMOTE_FILES ?= 10
+# Setting: how many make it worth sending to a server of our own, where the host has one with a free
+# place: too few to rent for, so with none free it runs here -----------------------------------------
+TEST_OURS_FILES ?= 5
 # Setting: the tests `make test-affected` runs for every change, as `make test-one` takes them
 # (`tests/test_layers.py`, a node id too): a test that reads the source as text runs none of what it
 # judges, so the map never picks it. A listed suite's is `<suite>_TEST_ALWAYS`. Each must exist
@@ -6618,22 +6669,36 @@ _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def function_bodies(text):
-    """The line spans of every function and method body (not its decorators or signature): a body
-    that starts on its `def` line has none."""
-    spans = []
-    for item in ast.walk(ast.parse(text)):
-        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.body:
-            first = item.body[0].lineno
-            if first > item.lineno and first > max([d.end_lineno for d in item.decorator_list] or [0]):
-                spans.append((first, item.body[-1].end_lineno))
-    return spans
+    """Every function and method body (not its decorators or signature): its first and last line, its
+    name as Python qualifies it, and whether a decorator named for a cache keeps its answer. A body that
+    starts on its `def` line has none."""
+    found, todo = [], [(ast.parse(text), "")]
+    while todo:
+        node, prefix = todo.pop()
+        for item in ast.iter_child_nodes(node):
+            inner = prefix
+            if isinstance(item, ast.ClassDef):
+                inner = prefix + item.name + "."
+            elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name, first = prefix + item.name, item.body[0].lineno
+                inner = name + ".<locals>."
+                if first > item.lineno and first > max([d.end_lineno for d in item.decorator_list] or [0]):
+                    found.append((first, item.body[-1].end_lineno, name, any(map(caches, item.decorator_list))))
+            todo.append((item, inner))
+    return found
 
 
-def body_only(root, start, path):
-    """True when every line the change touches in `path`, on its old side (at `start`) and its new
-    side (the working tree), is inside a function or method body. A module-level or class-body line
-    (a constant, an import, a decorator, a signature) reaches the importers' module-level values in
-    ways neither the imports nor the map show. A new, deleted or unparsable file is not."""
+def caches(decorator):
+    """`@cache`, `@functools.lru_cache(...)`, `@ttl_cache(60)`, `@memoize`: by the name it is called by."""
+    at = decorator.func if isinstance(decorator, ast.Call) else decorator
+    return re.search("cache|memo", (getattr(at, "attr", None) or getattr(at, "id", "")).lower()) is not None
+
+
+def changed_functions(root, start, path):
+    """The functions whose bodies hold every line the change touches in `path`, on its old side (at
+    `start`) and its new side (the working tree): (name, whether a cache keeps its answer). None when a
+    line is outside them all (a constant, an import, a decorator, a signature, which reach tests in ways
+    neither the imports nor the map show), or the file is new, deleted or unparsable."""
     top = git(root, "rev-parse", "--show-toplevel").strip()
     prefix = norm(os.path.relpath(os.path.realpath(root), os.path.realpath(top)))
     at = (prefix + "/" + path) if prefix else path
@@ -6641,9 +6706,9 @@ def body_only(root, start, path):
         old_text = git(top, "show", start + ":" + at)
         with open(os.path.join(root, path), encoding="utf-8") as f:
             new_text = f.read()
-        old_spans, new_spans = function_bodies(old_text), function_bodies(new_text)
+        old_bodies, new_bodies = function_bodies(old_text), function_bodies(new_text)
     except (subprocess.CalledProcessError, OSError, SyntaxError, UnicodeDecodeError, ValueError):
-        return False
+        return None
     old, new = [], []
     for line in git(top, "diff", "-U0", "--no-renames", start, "--", at).splitlines():
         m = _HUNK.match(line)
@@ -6652,27 +6717,29 @@ def body_only(root, start, path):
             c, d = int(m.group(3)), int(m.group(4) if m.group(4) is not None else 1)
             old.extend(range(a, a + b))
             new.extend(range(c, c + d))
-
-    def inside(n, spans):
-        return any(s <= n <= e for s, e in spans)
-
-    return all(inside(n, old_spans) for n in old) and all(inside(n, new_spans) for n in new)
+    touched = set()
+    for lines, bodies in ((old, old_bodies), (new, new_bodies)):
+        for n in lines:
+            touched |= (around := {b[2:] for b in bodies if b[0] <= n <= b[1]})
+            if not around:
+                return None
+    return touched
 
 
 def read_map(root, suites):
-    """The map the last full suite wrote and its commit, when that is HEAD or an ancestor of it and its
-    suites are these; (None, None) otherwise."""
+    """The map the last full suite wrote, the functions it saw run as a module was imported, and its
+    commit, when that is HEAD or an ancestor of it and its suites are these; three None otherwise."""
     try:
         common = git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
         with open(os.path.join(common, MAP_NAME), encoding="utf-8") as f:
             data = json.load(f)
         git(root, "merge-base", "--is-ancestor", str(data["commit"]), "HEAD")
-        files = data["files"]
-        if data["suites"] != suite_words(suites) or not isinstance(files, dict):
-            return None, None
+        files, early = data["files"], data["at_import"]
+        if data["suites"] != suite_words(suites) or not isinstance(files, dict) or not isinstance(early, dict):
+            return None, None, None
     except (subprocess.CalledProcessError, OSError, ValueError, KeyError, TypeError):
-        return None, None
-    return files, str(data["commit"])
+        return None, None, None
+    return files, early, str(data["commit"])
 
 
 def is_test(path):
@@ -6778,9 +6845,10 @@ def _read(root, path):
         return ""
 
 
-def select(root, changed, suites, tmap, in_bodies):
+def select(root, changed, suites, tmap, early, in_bodies):
     """The test files the change can reach, from the checkout's root; raises All. `in_bodies(path)`
-    says whether a changed Python file changed only inside function bodies."""
+    gives the functions a changed Python file changed in, None when it changed outside them; `early`
+    the functions each file ran as a module was imported."""
     if not changed:
         raise All("no change to select from")
     workdirs = sorted({w for _n, w, _m in suites})
@@ -6814,8 +6882,14 @@ def select(root, changed, suites, tmap, in_bodies):
                 raise All(p + " is Python the test map has not seen")
             if not tmap[p]:
                 raise All(p + " runs in no test, only on import, which every test can reach")
-            if not in_bodies(p):
+            touched = in_bodies(p)
+            if touched is None:
                 raise All(p + " changed outside a function body (a module-level value, an import, a class body, a decorator or signature), which reaches tests in ways neither the imports nor the map show")
+            for name, kept in sorted(touched):
+                if name in early.get(p, ()):
+                    raise All(p + ": " + name + " runs as a module is imported, and what it made there reaches every test that reads it")
+                if kept:
+                    raise All(p + ": a cache keeps the answer of " + name + ", and only the first test to ask runs it")
             sources.add(p)
             continue
         names = {p, p.rsplit("/", 1)[-1]}
@@ -6827,6 +6901,9 @@ def select(root, changed, suites, tmap, in_bodies):
             raise All(p + " is a file the code may read in ways no import or name shows (a template, a prompt, data)")
         if not by_tests:
             raise All(p + " is a file under tests/ that no test names")
+        for h in pys:
+            if not is_test(h) and any(n in text_of(root, h) for n in names):
+                raise All(p + " is named by " + h + ", which any test may use")
         picked |= by_tests
     if sources:
         found = {p: imports(root, p) for p in pys}
@@ -6880,10 +6957,10 @@ def by_suite(picked, suites):
 def cmd_select(argv):
     root, base, suites = argv[0], argv[1], parse_suites(argv[2:])
     try:
-        tmap, since = read_map(root, suites)
+        tmap, early, since = read_map(root, suites)
         changed, start = changed_files(root, base, since)
         lines = by_suite(
-            select(root, changed, suites, tmap, lambda path: body_only(root, start, path)), suites
+            select(root, changed, suites, tmap, early, lambda path: changed_functions(root, start, path)), suites
         )
     except (subprocess.CalledProcessError, OSError) as exc:
         print("test-affected: the change cannot be read against " + base + ": " + str(exc).strip(), file=sys.stderr)
@@ -6909,8 +6986,9 @@ def test_file(context, workdir):
 
 
 def cmd_map(argv):
-    """The plugin's parts (`part-<pid>.json`: [test file, started file] pairs) as the suite's map;
-    none when a process could not record (`nomap`)."""
+    """The plugin's parts (`part-<pid>.json`: [test file, started file] pairs; `early-<pid>.json`:
+    [file, function] pairs, run as a module was imported) as the suite's map; none when a process could
+    not record (`nomap`)."""
     parts, out, workdir = argv[0], argv[1], norm(argv[2])
     if os.path.exists(os.path.join(parts, "nomap")):
         print("test map: a process of this run had no free sys.monitoring tool id", file=sys.stderr)
@@ -6929,13 +7007,19 @@ def cmd_map(argv):
                 t = test_file(context, workdir) if context else None
                 if t:
                     tests.add(t)
+    early = {}
+    for n in names:
+        with open(os.path.join(parts, "early-" + n[len("part-"):]), encoding="utf-8") as f:
+            for started, name in json.load(f):
+                if started.startswith("/repo/"):
+                    early.setdefault(norm(started[len("/repo/"):]), set()).add(name)
     times = {}
     for n in sorted(os.listdir(parts)):
         if n.startswith("times-") and n.endswith(".json"):
             with open(os.path.join(parts, n), encoding="utf-8") as f:
                 times.update({k: round(v, 2) for k, v in json.load(f).items()})
     with open(out, "w", encoding="utf-8") as f:
-        json.dump({"files": {k: sorted(v) for k, v in files.items()}, "workdir": workdir, "times": times}, f, sort_keys=True)
+        json.dump({"files": {k: sorted(v) for k, v in files.items()}, "at_import": {k: sorted(v) for k, v in early.items()}, "workdir": workdir, "times": times}, f, sort_keys=True)
     return 0
 
 
@@ -6945,16 +7029,18 @@ def cmd_merge(argv):
     if len(maps) != len(suites):
         print("test map: {} suite(s) and {} map(s): not written".format(len(suites), len(maps)), file=sys.stderr)
         return 1
-    files, times = {}, {}
+    files, early, times = {}, {}, {}
     for m in maps:
         with open(m, encoding="utf-8") as f:
             data = json.load(f)
         for src, tests in data["files"].items():
             files[src] = sorted(set(files.get(src, [])) | set(tests))
+        for src, names in data["at_import"].items():
+            early[src] = sorted(set(early.get(src, [])) | set(names))
         times[data["workdir"] or "."] = data["times"]
     tmp = out + ".tmp." + str(os.getpid())
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"commit": commit, "suites": suites, "files": files, "times": times}, f, sort_keys=True)
+        json.dump({"commit": commit, "suites": suites, "files": files, "at_import": early, "times": times}, f, sort_keys=True)
     os.replace(tmp, out)
     return 0
 
@@ -6975,9 +7061,14 @@ export LUXARCH_TEST_AFFECTED_PY = $(value test_affected_py)
 # The block's test-map plugin, written into the run's cfg/py/ beside luxarch_cov_worker and loaded
 # with `-p` in every pytest process of the run. Python, stdlib only; it holds no `$`.
 define test_map_py
-"""The test block: which test file starts code in each file of the checkout, for the test map.
+"""The test block: which test file starts code in each file of the checkout, for the test map; and, in
+every run, that each test collected has reported.
 
-Active in a full make test (LUXARCH_TEST_MAP), in every pytest process of the run: the controller, each
+A test whose report a pytest-xdist worker cannot send (a lone surrogate in its log, an exception that
+does not serialise) is printed as INTERNALERROR and counted nowhere: the tests that did report make the
+run exit 0. So a run that would pass names each test collected with no report, and exits 3.
+
+The map is active in a full make test (LUXARCH_TEST_MAP), in every pytest process of the run: the controller, each
 worker and the migration tests' run. A sys.monitoring tool of its own, never coverage.py's (coverage
 keeps its sysmon core and its figure): PY_START records (the running test's file, the started code's
 file) and returns DISABLE, and restart_events() as each test starts makes each code object fire once
@@ -6996,7 +7087,14 @@ _mon = getattr(sys, "monitoring", None)
 _tool = None
 _test = ""
 _seen = set()
+# (file, function) started while a module of the checkout was being imported, by a test or before any;
+# _loads: a module's own code started since the running test did
+_early = set()
+_loads = False
 _took = {}
+_collected = set()
+_reported = set()
+_lost = []
 # a test at least this long, in seconds, is handed out before the shorter ones
 _LONG = 5.0
 
@@ -7014,8 +7112,34 @@ def _last_times():
 
 def pytest_runtest_logreport(report):
     # the controller sees every worker's report
+    if report.when == "teardown":  # a test's last report: its setup's can arrive where the next is lost
+        _reported.add(report.nodeid)
     if os.environ.get("LUXARCH_TEST_MAP") and not os.environ.get("PYTEST_XDIST_WORKER"):
         _took[report.nodeid] = _took.get(report.nodeid, 0) + report.duration
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_node_collection_finished(node, ids):
+    _collected.update(ids)
+
+
+def pytest_collection_finish(session):
+    _collected.update(item.nodeid for item in session.items)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionfinish(session):
+    config = session.config
+    if hasattr(config, "workerinput") or config.option.collectonly or session.exitstatus != 0:
+        return
+    _lost.extend(sorted(_collected - _reported))
+    if _lost:
+        session.exitstatus = 3
+
+
+def pytest_terminal_summary(terminalreporter):
+    for nodeid in _lost:
+        terminalreporter.write_line("FAIL  no report from " + nodeid + ": its outcome is lost (an INTERNALERROR above says why)")
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -7063,12 +7187,49 @@ def pytest_xdist_make_scheduler(config, log):
 
 
 def _start(code, offset):
+    global _loads
     if code.co_filename.startswith(_ROOT):
         _seen.add((_test, code.co_filename))
+        if code.co_name == "<module>":
+            _loads = True
+        # CO_OPTIMIZED: a function's code, not a class body's
+        elif code.co_flags & 1 and (not _test or (_loads and _importing())):
+            _early.add((code.co_filename, code.co_qualname))
     return _mon.DISABLE
 
 
-def pytest_configure(config):
+def _importing():
+    """A module of the checkout is on the stack: its import is still running."""
+    f = sys._getframe(2)
+    while f and not (f.f_code.co_name == "<module>" and f.f_code.co_filename.startswith(_ROOT)):
+        f = f.f_back
+    return f is not None
+
+
+def pytest_runtest_logstart(nodeid, location):
+    global _test, _loads
+    if _tool is not None:
+        _test, _loads = nodeid.split("::", 1)[0], False
+        _mon.restart_events()
+
+
+def pytest_unconfigure(config):
+    if _took:
+        os.makedirs(_DIR, exist_ok=True)
+        with open(os.path.join(_DIR, "times-" + str(os.getpid()) + ".json"), "w", encoding="utf-8") as f:
+            json.dump(_took, f)
+    if _tool is None:
+        return
+    _mon.set_events(_tool, 0)
+    _mon.free_tool_id(_tool)
+    with open(os.path.join(_DIR, "part-" + str(os.getpid()) + ".json"), "w", encoding="utf-8") as f:
+        json.dump(sorted(_seen), f)
+    with open(os.path.join(_DIR, "early-" + str(os.getpid()) + ".json"), "w", encoding="utf-8") as f:
+        json.dump(sorted(_early), f)
+
+
+def _begin():
+    """As pytest loads this module, before any conftest: what one imports is seen."""
     global _tool
     if not os.environ.get("LUXARCH_TEST_MAP"):
         return
@@ -7085,24 +7246,7 @@ def pytest_configure(config):
     _mon.set_events(_tool, _mon.events.PY_START)
 
 
-def pytest_runtest_logstart(nodeid, location):
-    global _test
-    if _tool is not None:
-        _test = nodeid.split("::", 1)[0]
-        _mon.restart_events()
-
-
-def pytest_unconfigure(config):
-    if _took:
-        os.makedirs(_DIR, exist_ok=True)
-        with open(os.path.join(_DIR, "times-" + str(os.getpid()) + ".json"), "w", encoding="utf-8") as f:
-            json.dump(_took, f)
-    if _tool is None:
-        return
-    _mon.set_events(_tool, 0)
-    _mon.free_tool_id(_tool)
-    with open(os.path.join(_DIR, "part-" + str(os.getpid()) + ".json"), "w", encoding="utf-8") as f:
-        json.dump(sorted(_seen), f)
+_begin()
 endef
 export LUXARCH_TEST_MAP_PY = $(value test_map_py)
 
@@ -7211,6 +7355,56 @@ _move(os.environ, os.environ.get("PYTEST_XDIST_WORKER", ""))
 endef
 export LUXARCH_TEST_REDIS_PY = $(value test_redis_py)
 
+# Masks, in a failed suite's service logs (THE SERVICES' LOGS, above), the values the services and the
+# suite were given under a secret's name. It is no boundary: the folder is. awk's program: it reads
+# their environment, then a line that starts the logs, then the logs. Any awk runs it (bytes, no
+# interval expressions); it holds no `$`.
+define test_logs_awk
+function note(v) {
+  if (v == "" || (v in seen) || index(" yes no true false on off none null trust 0 1 ", " " tolower(v) " ")) return
+  seen[v]; word[++n] = v
+}
+function known(v,   a) {
+  a = substr(v, 1, 1)
+  if (length(v) > 2 && (a == "\"" || a == "\047") && substr(v, length(v)) == a) known(substr(v, 2, length(v) - 2))
+  note(v); a = v; gsub(/["\\]/, "\\\\&", a); note(a)
+  while (match(v, /%[0-9A-Fa-f][0-9A-Fa-f]/)) v = substr(v, 1, RSTART - 1) sprintf("%c", 16 * hex(substr(v, RSTART + 1, 1)) + hex(substr(v, RSTART + 2, 1))) substr(v, RSTART + 3)
+  note(v)
+}
+function hex(c) { return index("0123456789abcdef", tolower(c)) - 1 }
+function setting(s,   at, name, v) {
+  sub(/^(-e|--env)=?/, "", s)
+  if (flag) known(s)
+  flag = s == "--requirepass"
+  if (match(s, /requirepass[ =]+[^ ]+/)) { v = substr(s, RSTART, RLENGTH); sub(/^requirepass[ =]+/, "", v); known(v) }
+  if (match(s, /^[A-Za-z_][A-Za-z0-9_.-]*=/)) {
+    name = tolower(substr(s, 1, RLENGTH)); v = substr(s, RLENGTH + 1)
+    if (held && length(s) > 7 && (v == "" || v == "=")) { known(s); return }
+    held = name != "pwd=" && name ~ /pass|pwd|secret|token|key|credential|auth|(^|_)pw[_=]/ && name !~ /_(file|path|dir|method|args)=/
+    if (held) known(v)
+  } else if (held && length(s) > 7) known(s)
+  if ((at = index(s, "://")) > 0) {
+    name = substr(s, 1, at - 1); v = substr(s, at + 3)
+    if (match(v, /^[^ ]*@/)) { v = substr(v, 1, RLENGTH - 1); at = index(v, ":"); if (at > 0 || name ~ /https?/) known(substr(v, at + 1)) }
+  }
+}
+function without(s, w,   out, at, a, b) {
+  out = ""
+  while ((at = index(s, w)) > 0) {
+    a = at > 1 ? substr(s, at - 1, 1) : substr(out, length(out)); b = substr(s, at + length(w), 1)
+    out = out substr(s, 1, at - 1) (length(w) < 12 && (a ~ /[A-Za-z0-9_]/ || b ~ /[A-Za-z0-9_]/) ? w : "***")
+    s = substr(s, at + length(w))
+  }
+  return out s
+}
+BEGIN {
+  while ((getline s) > 0 && s != "-- the logs of the test services --") setting(s)
+  for (i = 2; i <= n; i++) { w = word[i]; for (j = i - 1; j > 0 && length(word[j]) < length(w); j--) word[j + 1] = word[j]; word[j + 1] = w }
+  while ((getline s) > 0) { s = substr(s, 1, 8000); for (i = 1; i <= n; i++) s = without(s, word[i]); print substr(s, 1, 4000) }
+}
+endef
+export LUXARCH_TEST_LOGS_AWK = $(value test_logs_awk)
+
 # The suites the run walks: `-` is the one suite of TEST_SUITES empty. `$(call test_suite_var,<suite>,<X>)`
 # names the variable a suite's setting comes from: `-`'s is TEST_<X> itself, a listed suite's is
 # `<suite>_TEST_<X>` when it is set (even to nothing), else TEST_<X>; `test_suite` is its value.
@@ -7315,13 +7509,14 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	[ -z "$$ow" ] || { if [ -n "$$nw" ]; then printf 'PYTEST_ARGS:%s sets workers, which the block sizes itself from the suite container'"'"'s caps (TEST_WORKERS): not used\n' "$$ow"; else printf 'PYTEST_ARGS:%s sets workers only, which the block sizes itself from the suite container'"'"'s caps (TEST_WORKERS): not used, and this is the whole suite\n' "$$ow"; PYTEST_ARGS=; fi; }; \
 	away=; stay=$(call sq,$(filter test-fast,$(MAKECMDGOALS))$(findstring command,$(origin TEST_SUITES))$(findstring environment,$(origin TEST_SUITES))); \
 	if [ -z "$${LUXARCH_THERE:-}$$stay" ] && command -v python3 >/dev/null 2>&1; then \
-	  if [ -z "$$one" ]; then [ -n "$${PYTEST_ARGS:-}" ] || away=1; elif [ "$$PYTEST_ARGS" = "$$files" ]; then set -- $$files; if [ $$# -ge $(call sq,$(TEST_REMOTE_FILES)) ] 2>/dev/null; then away=1; fi; fi; fi; \
-	if [ -n "$$away" ]; then away=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || away=; away=$${away%/*/*}/.luxarch-remote/remote_run.py; [ -f "$$away" ] || away=; fi; \
+	  if [ -z "$$one" ]; then [ -n "$${PYTEST_ARGS:-}" ] || away=1; elif [ "$$PYTEST_ARGS" = "$$files" ]; then set -- $$files; if [ $$# -ge $(call sq,$(TEST_REMOTE_FILES)) ] 2>/dev/null; then away=1; elif [ $$# -ge $(call sq,$(TEST_OURS_FILES)) ] 2>/dev/null; then away=--ours; fi; fi; fi; \
+	ours=$${away#1}; if [ -n "$$away" ]; then away=$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || away=; away=$${away%/*/*}/.luxarch-remote/remote_run.py; [ -f "$$away" ] || away=; fi; \
+	[ -z "$$ours" ] || [ -z "$$away" ] || grep -q -e "$$ours" "$$away" || away=; \
 	if [ -n "$$away" ]; then sv=$(call sq,$(sort $(foreach s,$(test_suites),$(call test_suite,$(s),SERVICES)))); set --; im=; \
 	  [ -z "$$sv" ] || im=$$($(call sqw,$(TEST_COMPOSE)) --env-file $(call sq,$(or $(TEST_ENV_FILE),/dev/null)) --profile $(call sq,$(TEST_PROFILE)) config --no-env-resolution --no-consistency --images $$sv 2>/dev/null) || { echo "remote-run: not run there: compose cannot name the images of the test services ($$sv)"; away=; }; fi; \
 	if [ -n "$$away" ]; then for i in $$(printf '%s\n' "$$im" | sort -u); do \
 	    case "$${i%%/*}" in ("$$i"|docker.io|ghcr.io|gcr.io|quay.io) ;; (*.*|*:*) set -- "$$@" --image "$$i";; esac; done; \
-	  set -- "$$@" --goals $(call sq,$(MAKECMDGOALS)) --makefiles $(call sq,$(if $(LUXARCH_THERE),,$(strip $(MAKEFILE_LIST)))); \
+	  [ -z "$$ours" ] || set -- "$$ours" "$$@"; set -- "$$@" --goals $(call sq,$(MAKECMDGOALS)) --makefiles $(call sq,$(if $(LUXARCH_THERE),,$(strip $(MAKEFILE_LIST)))); \
 	  if [ -z "$$one" ]; then set -- "$$@" test; else set -- "$$@" test-one "FILES=$$files"; [ -z "$$suite" ] || set -- "$$@" "SUITE=$$suite"; fi; \
 	  python3 "$$away" "$$@" & kid=$$!; trap 'kill -TERM "$$kid"; while kill -0 "$$kid" 2>/dev/null; do wait "$$kid"; done; exit 143' HUP INT TERM; \
 	  c=0; wait "$$kid" || c=$$?; trap - HUP INT TERM; case "$$c" in (1|75|126|127) ;; (*) exit "$$c";; esac; fi; \
@@ -7348,6 +7543,23 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	halt() { [ ! -s "$$stop" ] || exit "$$(cat "$$stop")"; }; \
 	bg() { "$$@" & kid=$$!; while wait "$$kid"; r=$$?; kill -0 "$$kid" 2>/dev/null; do :; done; kid=; halt; return "$$r"; }; \
 	bgin() { f=$$1; shift; "$$@" < "$$f" & kid=$$!; while wait "$$kid"; r=$$?; kill -0 "$$kid" 2>/dev/null; do :; done; kid=; halt; return "$$r"; }; \
+	there() { case "$${LUXARCH_THERE:-}" in (/*) return 0;; esac; return 1; }; \
+	alone() { ( umask 077; mkdir "$$1" ) 2>/dev/null; [ -d "$$1" ] && [ ! -L "$$1" ] && [ -O "$$1" ] || return 1; case "$$1:$$(LC_ALL=C ls -ld "$$1")" in (/*:d???--[-S]---[!+]*) ;; (*) return 1;; esac; }; \
+	safe() { w=$$(LC_ALL=C ls -ldnL "$$1/." 2>/dev/null | { read -r m _ u _; printf '%s:%s' "$$m" "$$u"; }); case "$$w" in (*:0|*:"$$(id -u)") ;; (*) return 1;; esac; case "$$w" in (d????????[tT]*|d????-??-?*) return 0;; esac; return 1; }; \
+	logs() { ld=$${LUXARCH_TEST_LOGS:-}; [ -n "$$ld" ] || { ! there || return 0; ld=$${TMPDIR:-/tmp}/luxarch-test-logs-$$(id -u); }; lf=$$D/$$p.log; \
+	  { ( trap - HUP INT TERM; ids=$$(dc ps -a -q) && [ -n "$$ids" ] || exit 0; \
+	      { [ -n "$${LUXARCH_TEST_LOGS:-}" ] || safe "$${TMPDIR:-/tmp}"; } && alone "$$ld" || { : > "$$lf.no"; exit 0; }; \
+	      find "$$ld/." -maxdepth 1 -type f -name 'luxarch-test-log.*' -mtime +6 -exec rm -f {} +; \
+	      ls -t "$$ld/." | { k=1; while read -r f; do case "$$f" in (luxarch-test-log.*[!A-Za-z0-9_]*|luxarch-test-log.) continue;; (luxarch-test-log.*) ;; (*) continue;; esac; [ -f "$$ld/$$f" ] || continue; k=$$((k + 1)); [ "$$k" -le 50 ] || rm -f "$$ld/$$f"; done; }; \
+	      f=$$(umask 077; mktemp "$$ld/luxarch-test-log.XXXXXXXXXXXX") && printf '%s\n' "$$f" > "$$lf" || { : > "$$lf.no"; exit 0; }; \
+	      { for w in "$$@"; do w=$${w#--env-file=}; if [ -f "$$w" ]; then cat "$$w"; echo; else printf '%s\n' "$$w"; fi; done; \
+	        docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}{{range .Config.Cmd}}{{println .}}{{end}}' $$ids; \
+	        printf '%s\n' '-- the logs of the test services --' "$$p"; dc logs --no-color --timestamps --tail 2000 2>&1; } \
+	        | LC_ALL=C awk "$$LUXARCH_TEST_LOGS_AWK" | tail -c 4194304 > "$$f" && [ -s "$$f" ] && : > "$$lf.kept" ); : > "$$lf.done"; } </dev/null >/dev/null 2>&1 8<&- 9<&- & lp=$$!; \
+	  n=0; while [ ! -e "$$lf.done" ] && kill -0 "$$lp" 2>/dev/null && [ "$$n" -lt 20 ]; do sleep 1; n=$$((n + 1)); done; \
+	  late=; [ -e "$$lf.done" ] || { late=1; tree "$$lp"; echo '      the logs of the test services were not kept: docker did not give them in 20 seconds'; }; [ ! -e "$$lf.no" ] || printf '      the logs of the test services were not kept: %s is not a folder that this user made and nobody else can enter or replace\n' "$$ld"; [ -s "$$lf" ] || return 0; \
+	  if [ -z "$$late" ] && [ -e "$$lf.kept" ]; then there || printf '      the logs of the test services: %s\n      (only you can read it; it may hold secrets and test rows: do not paste it or attach it)\n' "$$(cat "$$lf")"; \
+	  else rm -f "$$(cat "$$lf")"; [ -n "$$late" ] || echo '      the logs of the test services were not kept: they could not be written'; fi; }; \
 	run=t$$(printf '%s' $(call sq,$(notdir $(CURDIR))) | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')-test-$$tok; \
 	mkdir "$$D/cfg" && chmod 711 "$$D/cfg" || exit 2; \
 	bg docker run --rm --init $(guard_caps) $(test_labels) --label "luxarch.test-block.checkout=$$co" -v $(call sq,$(CURDIR)):/repo $(call sq,$(LUXLINT)) --emit-config pytest > "$$D/cfg/pytest.ini" || { [ -f $(call sq,$(CURDIR)/test-suite.pytest.ini) ] && ! docker image inspect $(call sq,$(LUXLINT)) >/dev/null 2>&1 || exit 2; nolint=1; \
@@ -7366,7 +7578,8 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	  p="$$run"$(if $(filter -,$(s)),,-$$(printf '%s' $(call sq,$(s)) | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9_-' '-')); out="$$D/$$p"; \
 	  img=$(call sq,$(call img_test,$(call test_suite_image,$(s))))-"$$tok"; \
 	  dc() { $(call sqw,$(TEST_COMPOSE)) -p "$$p" --env-file $(call sq,$(or $(TEST_ENV_FILE),/dev/null)) --profile $(call sq,$(TEST_PROFILE)) "$$@"; }; \
-	  trap 'trap "" HUP INT TERM; ok=; for t in 1 2 3; do ( trap - HUP INT TERM; dc down --volumes --remove-orphans ) >/dev/null 2>&1; ( trap - HUP INT TERM; exec docker network rm "$$p-suite" ) >/dev/null 2>&1; [ -z "$$(trap - HUP INT TERM; docker network ls -q --filter "label=com.docker.compose.project=$$p"; docker volume ls -q --filter "label=com.docker.compose.project=$$p")" ] && { ok=1; break; }; done; if [ -n "$$ok" ]; then ( trap - HUP INT TERM; exec docker rmi -f "$$img" ) >/dev/null 2>&1; else printf "FAIL  the test stack %s did not come down (its networks or volumes remain): make test-reap removes it once they are free\n" "$$p"; exit 1; fi' EXIT; \
+	  ran=$(if $(strip $(call test_suite,$(s),SERVICES)),,1); keep() { logs $(call sqw,$(call test_suite,$(s),ENV)); }; \
+	  trap 'x=$$?; trap "" HUP INT TERM; [ "$$x" = 0 ] || [ -n "$$ran" ] || keep; ok=; for t in 1 2 3; do ( trap - HUP INT TERM; dc down --volumes --remove-orphans ) >/dev/null 2>&1; ( trap - HUP INT TERM; exec docker network rm "$$p-suite" ) >/dev/null 2>&1; [ -z "$$(trap - HUP INT TERM; docker network ls -q --filter "label=com.docker.compose.project=$$p"; docker volume ls -q --filter "label=com.docker.compose.project=$$p")" ] && { ok=1; break; }; done; if [ -n "$$ok" ]; then ( trap - HUP INT TERM; exec docker rmi -f "$$img" ) >/dev/null 2>&1; else printf "FAIL  the test stack %s did not come down (its networks or volumes remain): make test-reap removes it once they are free\n" "$$p"; exit 1; fi' EXIT; \
 	  trap '[ -z "$$kid" ] || tree "$$kid"' TERM; \
 	  mkdir "$$out" && chmod 733 "$$out" || exit 2; \
 	  wm=$(call sq,$(strip $(call test_suite,$(s),WORKER_MIB))); case "$$wm" in ([89][0-9][0-9]|[123][0-9][0-9][0-9]|40[0-8][0-9]|409[0-6]) ;; (*) printf 'REFUSING: %s is %s: the MiB one worker needs at its peak, from 800 to 4096\n' $(call sq,$(call test_suite_var,$(s),WORKER_MIB)) "$$wm"; exit 2;; esac; \
@@ -7429,14 +7642,14 @@ test: test-reap ## THE suite (each of TEST_SUITES in turn): its own test image, 
 	    for cid in $$(dc ps -q); do sv=$$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$$cid" 2>/dev/null); \
 	      [ -n "$$sv" ] && docker network connect --alias "$$sv" "$$p-suite" "$$cid" >/dev/null \
 	        || { printf 'FAIL  %s (%s) could not join the suite network %s, so the suite cannot reach it\n' "$${sv:-a container}" "$$cid" "$$p-suite"; exit 1; }; done; fi; \
-	  hidden=; git grep -qIE $(call sq,$(test_state_names)) -- ':(top)*.py' ':(exclude,top).claude/*' >/dev/null 2>&1 || { [ $$? != 1 ] || { hidden=$$D/state; printf '{}\n' > "$$hidden" && chmod 644 "$$hidden" && mkdir "$$hidden.git" && chmod 755 "$$hidden.git"; }; } || exit 2; \
+	  hidden=; git grep -qIE $(call sq,$(test_state_names)) -- ':(top)*.py' ':(exclude,top).claude/*' >/dev/null 2>&1 || { [ $$? != 1 ] || { hidden=$$D/state; printf '{}\n' > "$$hidden" && chmod 644 "$$hidden" && mkdir -p "$$hidden.git" && chmod 755 "$$hidden.git"; }; } || exit 2; \
 	  bg docker run --rm --init $(if $(test_cap_mib),$(call guard_caps_at,$${smib}),$(guard_caps)) $(test_labels) --label "luxarch.test-block.checkout=$$co" -e TINI_KILL_PROCESS_GROUP=1 --network "$$p-suite" $(call sqw,$(call test_suite,$(s),ENV)) -e PYTEST_ADDOPTS="$${PYTEST_ARGS:-}" -e LUXARCH_TEST_RUN="$$tok" -e LUXARCH_TEST_MIGRATIONS="$$mig" -e LUXARCH_TEST_FAST="$$fast" -e LUXARCH_TEST_WORKERS="$$wk" -e LUXARCH_TEST_WORKER_MIB="$$wm" -e LUXARCH_TEST_FILES="$$files" \
 	    -e LUXARCH_TEST_COV=$(call sq,$(call test_suite,$(s),COV)) -e LUXARCH_TEST_OMIT="$$omit" -e COVERAGE_CORE=sysmon -e LUXARCH_TEST_MAP="$$tmap" -e COVERAGE_FILE=/tmp/luxarch-coverage/.coverage -e PYTHONDONTWRITEBYTECODE=1 \
 	    -v $(call sq,$(CURDIR)):/repo:ro$(test_state_mounts) $$mnt -v "$$D/cfg":/cfg:ro -v "$$out":/out -w /repo/$(call sq,$(call test_suite,$(s),WORKDIR)) "$$img" \
 	    sh -c 'm=$${LUXARCH_TEST_MIGRATIONS:-}; o=$${LUXARCH_TEST_OMIT:-}; unset LUXARCH_TEST_DB_REFUSALS LUXARCH_TEST_DB_TARGET; p=; if [ -e luxarch_test_db ]; then PYTHONPATH="$$PWD/luxarch_test_db/children$${PYTHONPATH:+:$$PYTHONPATH}"; PYTHONPYCACHEPREFIX=/tmp/luxarch-pycache; export PYTHONPATH PYTHONPYCACHEPREFIX; p=1; fi; mkdir -p /tmp/luxarch-coverage || exit 2; w=$$(python /cfg/luxarch_workers.py) || exit 2; LUXARCH_TEST_DB_SCOPE=suite PYTHONPATH="$${PYTHONPATH:+$$PYTHONPATH:}/cfg/py" python -m coverage run --branch --parallel-mode --source="$$LUXARCH_TEST_COV" $${o:+"--omit=$$o"} -m pytest -c /cfg/pytest.ini --rootdir=. -p no:cacheprovider -p luxarch_test_map $${p:+-p luxarch_test_db.identity -p luxarch_test_db.bound} $${m:+"--ignore=$$m"} $$w; s=$$?; if [ -n "$$m" ] && [ -z "$${LUXARCH_TEST_FAST:-}" ]; then PYTEST_ADDOPTS= LUXARCH_TEST_DB_SCOPE=server PYTHONPATH="$${PYTHONPATH:+$$PYTHONPATH:}/cfg/py" python -m coverage run --branch --parallel-mode --source="$$LUXARCH_TEST_COV" $${o:+"--omit=$$o"} -m pytest -c /cfg/pytest.ini --rootdir=. -p no:cacheprovider -p luxarch_test_map $${p:+-p luxarch_test_db.identity} --confcutdir="$$m" "$$m"; ms=$$?; [ "$$ms" = 0 ] || echo "FAIL  the migration tests in $$m failed (exit $$ms)"; [ "$$s" != 0 ] || s=$$ms; fi; python -m coverage combine -q; python -m coverage report --show-missing --precision=2 > /out/coverage.txt; echo $$? > /out/coverage.rc; python -m coverage json -q -o - > /out/coverage.json; [ -z "$${LUXARCH_TEST_MAP:-}" ] || [ "$$s" != 0 ] || python /cfg/luxarch_affected.py map /tmp/luxarch-map /out/test-map.json "$${PWD#/repo}" || echo "test map: not written for this suite; the next make test-affected runs the whole suite"; cat /out/coverage.txt; exit $$s'; \
 	  rc=$$?; \
 	  [ "$$rc" = 0 ] || { if [ "$$rc" -gt 128 ]; then echo "FAIL  the suite was killed by signal $$((rc - 128)) (exit $$rc: exit 137 is often out of memory), so it did not finish."; else echo "FAIL  the suite failed (exit $$rc): the failures are above. (The suite runs on a network with no internet access.)"; fi; exit 1; }; \
-	  [ -z "$$fast" ] || { echo "$${one:-test-fast}: passed, with no coverage verdict and no migration tests (make test runs both)"; exit 0; }; \
+	  ran=1; [ -z "$$fast" ] || { echo "$${one:-test-fast}: passed, with no coverage verdict and no migration tests (make test runs both)"; exit 0; }; \
 	  [ "$$(cat "$$out/coverage.rc" 2>/dev/null)" = 0 ] || { printf 'FAIL  coverage measured nothing (coverage report: %s): check %s names the package the suite imports\n' "$$(tail -n 1 "$$out/coverage.txt" 2>/dev/null)" $(call sq,$(call test_suite_var,$(s),COV)); exit 1; }; \
 	  [ -f $(call sq,$(abspath $(call test_suite,$(s),FLOOR))) ] || { printf 'FAIL  the coverage floor %s (%s) does not exist: put [test].coverage_min there\n' $(call sq,$(call test_suite,$(s),FLOOR)) $(call sq,$(call test_suite_var,$(s),FLOOR)); exit 1; }; \
 	  cat "$$out/coverage.txt" "$$out/coverage.json" > "$$out/ratchet.in" 2>/dev/null; \

@@ -1,8 +1,8 @@
 """Alembic migration environment.
 
-Two modes of operation:
-- From app startup (init_db): receives an existing connection via config.attributes
-- From CLI (alembic upgrade head): creates its own async engine
+The deploy runs `alembic upgrade head`, which opens a connection of its own; a test may hand one over
+in config.attributes. Each revision commits by itself and waits only briefly for a lock
+(app/db/migration_locks.py), so the build that is serving goes on answering.
 """
 
 import asyncio
@@ -20,16 +20,16 @@ sys.path.insert(0, dirname(dirname(abspath(__file__))))
 # Import all models so they register with Base.metadata
 from app.core.config import settings
 from app.core.logging_config import configure_logging
+from app.db.migration_locks import upgrade_with_short_locks
 from app.models import App, DashboardSessionState, Device, Event
 from app.models.base_model import Base
 
 # Alembic Config object
 config = context.config
 
-# The fleet's one logging setup, for the alembic CLI only. In-process (the app's startup passes its
-# connection) the app's own handler is already installed: reconfiguring here relabelled every later
-# app log line `service=luxanalytics-migrations` with no environment. fileConfig is never used: it
-# would disable every logger already created (repo.logging_canonical).
+# The fleet's one logging setup, for the alembic CLI only. A caller that hands over its connection has
+# its own handler installed, and its later lines would read `service=luxanalytics-migrations`.
+# fileConfig is never used: it would disable every logger already created (repo.logging_canonical).
 if config.attributes.get("connection") is None:
     configure_logging(service="luxanalytics-migrations", version=settings.APP_VERSION)
 
@@ -64,15 +64,19 @@ def run_migrations_offline() -> None:
 
 def do_run_migrations(connection: Connection) -> None:
     """Run migrations using the given connection."""
-    context.configure(
-        connection=connection,
-        target_metadata=target_metadata,
-        compare_type=True,
-        compare_server_default=True,
-    )
 
-    with context.begin_transaction():
-        context.run_migrations()
+    def run() -> None:
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            transaction_per_migration=True,
+            compare_type=True,
+            compare_server_default=True,
+        )
+        with context.begin_transaction():
+            context.run_migrations()
+
+    upgrade_with_short_locks(connection, run)
 
 
 async def run_async_migrations() -> None:
@@ -98,7 +102,7 @@ async def run_async_migrations() -> None:
 def run_migrations_online() -> None:
     """Entry point for online migrations.
 
-    If a connection was passed from init_db(), use it directly.
+    If the caller handed over a connection, use it directly.
     Otherwise (CLI invocation), create a new async engine.
     """
     connectable = config.attributes.get("connection", None)
