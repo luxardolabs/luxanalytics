@@ -51,7 +51,7 @@ For a site that has never asked. What the law wants differs from place to place,
 - **Two buttons of equal weight,** such as "Accept" and "Decline": the same size, style and number of clicks. Closing the question, scrolling and silence are no yes.
 - **Changing the answer:** a link on every page, in the footer, that opens the question again. Saying no later is as easy as saying yes was.
 - **The record:** one cookie that holds the answer and the policy's version and nothing about the visitor, readable by the server (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`). Six months is a common term; then the visitor is asked again. Say it in the cookie policy.
-- **The route that saves it** is a public POST. A check that every route has a sign-in needs an exception for it and for `/_lx/e`, as a row in `[allowlist].auth_public` where luxarch guards the site. That row is the owner's to approve.
+- **The route that saves it** is a public POST that refuses another site's: it answers 403 when the `Origin` is not the site's own. Without that, a page anywhere can send a yes the visitor never gave. A check that every route has a sign-in needs an exception for it and for `/_lx/e`, as a row in `[allowlist].auth_public` where luxarch guards the site. That row is the owner's to approve.
 
 ## What not to build
 
@@ -91,6 +91,7 @@ The module's own tests are here (`tests/test_site_sender.py`): what is passed on
 - [ ] With an answer to an earlier policy, a post from a tab that still has the script sends nothing.
 - [ ] Without consent, with an answer to an earlier policy, on an admin page, and on a page or a 404 whose path holds a secret, there is no tag.
 - [ ] A post reaches LuxAnalytics (a fake one: the guide has the fixture) with the visitor's own address behind the site's proxy, and a forged `X-Forwarded-For` does not change it.
+- [ ] The route that saves the answer refuses a post with another site's `Origin`, and stores nothing.
 - [ ] The site's cross-site check lets a visitor's post through, and its own visit count leaves both routes out.
 - [ ] The DSN and its key are in no page, answer or log line, an admin's settings page included.
 

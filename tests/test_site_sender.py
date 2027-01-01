@@ -645,7 +645,7 @@ async def test_an_odd_user_agent_never_fails_the_sites_pages(
 async def test_a_visitor_who_hangs_up_is_no_error_of_the_sites(
     start: Callable[..., Example], done: bool
 ) -> None:
-    example = start("")
+    example = start(FAKE_DSN, transport=httpx.MockTransport(lambda _: Response(204)))
     await _raw(example, [(b"origin", ORIGIN.encode())], [b"{"], done=done)
 
 

@@ -10,7 +10,7 @@ The site serves the beacon from its own domain, so a `connect-src 'self'` conten
 
 The site's app serves the script and passes the visits on, so nothing in front of it changes. What to build around it, and how to prove it works, is in [website-onboarding.md](website-onboarding.md). It needs one setting, the website's **DSN** from its panel. It is a secret: it stays on the server, never in a page or a log.
 
-**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and says what a page's `<head>` gets. The app it runs in, not only its tests, needs Starlette 0.35 or later (an earlier one shortens the path of a page in a mounted app), `httpx`, and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions:
+**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and says what a page's `<head>` gets. The app it runs in, not only its tests, needs Starlette 0.35 or later (an earlier one shortens the path of a page in a mounted app), `httpx`, and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions, plain ones and not `async`:
 
 ```python
 import os
@@ -70,7 +70,7 @@ Copy [luxanalytics_head.html](../scripts/website/luxanalytics_head.html) beside 
 
 - **`visitor_address` is the one to get right.** Behind a proxy, `request.client` is the proxy unless the app's trusted-proxy code has set it. Without a valid address a post is not sent, and the module logs a warning.
 - **A DSN of the wrong shape stops the start.** The error does not repeat it. Settings that check it themselves must not either: Pydantic puts the value in its error unless `hide_input_in_errors` is set.
-- **The answer is 413** for a post over 64 KB, 429 over 120 posts a minute from one visitor (an IPv4 address, the one an IPv6 address carries included, or an IPv6 /64), and 204 for anything else, whatever LuxAnalytics said. Each of the site's processes counts the limit for itself; LuxAnalytics has limits of its own behind it.
+- **For a visitor with a yes, the answer is 413** for a post over 64 KB, 429 over 120 posts a minute from one visitor (an IPv4 address, the one an IPv6 address carries included, or an IPv6 /64), and 204 for anything else, whatever LuxAnalytics said. Each of the site's processes counts the limit for itself; LuxAnalytics has limits of its own behind it.
 - **A post is passed on only with a yes that holds now.** `has_consent` is asked for every post too: a tab opened before the answer expired, or before the policy changed, sends its visits no further than the site.
 - **Every limit on a body lets `/_lx/e` take 64 KB,** the proxy's and the app's own middleware included. One that stops at 16 KB loses the larger posts before the module sees them.
 - **LuxAnalytics cannot slow or break a page.** A page waits three seconds at most for the script, and only while there is no copy to serve. A failure of any kind is a warning in the site's log, without the key or the visitor's address.
@@ -117,6 +117,8 @@ def visits() -> Iterator[list[httpx.Request]]:
     yield passed_on
     luxanalytics.connect("")
 ```
+
+The client in such a test sends the consent cookie, and its address is a real one: with Starlette's `TestClient`, `TestClient(app, client=("203.0.113.7", 1))`. Its own `testclient` is no address, so nothing would be passed on.
 
 **4. The visitor's choice.** Copy [app/static/js/beacon-consent.js](../app/static/js/beacon-consent.js), unchanged, and load it on every page. When the visitor's answer is saved, and not before, send the document one of three events: `analytics-accepted`, `analytics-declined`, or `analytics-withdrawn` for one who had agreed before. An HTMX site sends it from its answer (`HX-Trigger`); another calls `document.dispatchEvent(new Event("analytics-accepted"))`. Why each event does what it does is in step 3 of the next section, and steps 4 and 5 there are the same for every site.
 

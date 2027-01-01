@@ -18,7 +18,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from httpx import ASGITransport, AsyncClient
-from jinja2 import Environment
+from jinja2 import DictLoader, Environment, StrictUndefined
 from starlette.middleware.base import BaseHTTPMiddleware
 
 REPO = Path(__file__).parents[1]
@@ -609,3 +609,108 @@ async def test_a_page_whose_name_only_holds_the_admins_is_counted(
     async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
         answer = await browser.get(path, headers={"Cookie": "consent=analytics-v2"})
     assert "b.js" in answer.text
+
+
+# ── whose yes it is ──
+
+
+@pytest.mark.parametrize("name", ["visitor_address", "may_count", "has_consent"])
+def test_an_async_function_is_refused_at_the_start(
+    start: Callable[..., Any], name: str
+) -> None:
+    """Calling it gives a coroutine, which is true: a no would count as a yes."""
+
+    async def says_no(_: Request) -> bool:
+        return False
+
+    with pytest.raises(TypeError, match="not async"):
+        start(**{name: says_no})
+
+
+@pytest.mark.parametrize("answer", ["no", 1, object()])
+async def test_only_true_is_a_yes(start: Callable[..., Any], answer: object) -> None:
+    sent: list[httpx.Request] = []
+
+    def analytics(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(204)
+
+    lux = start(transport=httpx.MockTransport(analytics), has_consent=lambda _: answer)
+    transport = ASGITransport(app=_shop(lux))
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        headers = {"X-Real-IP": "198.51.100.1"}
+        await browser.post("/_lx/e", content=b"{}", headers=headers)
+    page = Request({"type": "http", "headers": [], "app": _shop(lux)})
+    assert (lux.tag(page).counted, sent) == (False, [])
+
+
+async def test_without_a_yes_neither_the_limit_nor_the_body_is_touched(
+    start: Callable[..., Any],
+) -> None:
+    lux = start(has_consent=lambda _: False)
+    sent: list[Any] = []
+
+    async def receive() -> Any:
+        raise AssertionError("the body was asked for")
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/_lx/e",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"x-real-ip", b"198.51.100.1")],
+    }
+    shop = _shop(lux)
+    for _ in range(121):
+        await shop(dict(scope), receive, send)
+    codes = [m["status"] for m in sent if m["type"] == "http.response.start"]
+    assert codes == [204] * 121
+    assert lux._posts == {}
+
+
+# ── starting afresh, and pages made in odd places ──
+
+
+async def test_starting_afresh_with_a_post_and_the_script_under_way_is_no_error(
+    start: Callable[..., Any],
+) -> None:
+    under_way, goes_on = asyncio.Semaphore(0), asyncio.Event()
+
+    async def analytics(request: httpx.Request) -> httpx.Response:
+        under_way.release()
+        await goes_on.wait()
+        if request.method == "POST":
+            return httpx.Response(204)
+        return httpx.Response(200, content=b"old script", headers=JAVASCRIPT)
+
+    lux = start(transport=httpx.MockTransport(analytics))
+    transport = ASGITransport(app=_shop(lux), raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        headers = {"X-Real-IP": "198.51.100.1"}
+        post = asyncio.create_task(
+            browser.post("/_lx/e", content=b"{}", headers=headers)
+        )
+        script = asyncio.create_task(browser.get("/_lx/b.js"))
+        for _ in range(2):
+            await asyncio.wait_for(under_way.acquire(), 2)
+        lux.connect("")
+        goes_on.set()
+        assert (await post).status_code == 204
+        assert (await script).content == b""
+        assert (await browser.get("/_lx/b.js")).content == b""
+    assert lux._sending == {}
+
+
+def test_a_page_made_outside_the_sites_app_is_made(start: Callable[..., Any]) -> None:
+    """By a maintenance page wrapped around the app, or a 500 page that is given nothing."""
+    assert start().tag(Request({"type": "http", "headers": []})) is None
+    head = MODULE.with_name("luxanalytics_head.html").read_text()
+    environment = Environment(
+        autoescape=True, undefined=StrictUndefined, loader=DictLoader({"h": head})
+    )
+    page = environment.from_string('{% include "h" %}PAGE').render()
+    assert page.strip() == "PAGE"

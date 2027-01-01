@@ -21,6 +21,7 @@ The DSN holds the website's key. It goes to LuxAnalytics alone: never into a pag
 
 import asyncio
 import base64
+import inspect
 import ipaddress
 import logging
 import re
@@ -125,10 +126,16 @@ class LuxAnalytics:
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        # Calling an async one gives a coroutine, which would pass for a yes.
+        if any(
+            map(inspect.iscoroutinefunction, (visitor_address, may_count, has_consent))
+        ):
+            raise TypeError("LuxAnalytics' three functions are plain ones, not async")
         self._visitor_address = visitor_address
         self._may_count = may_count
         self._has_consent = has_consent
         self._now = clock
+        self._asking: asyncio.Task[None] | None = None
         self.connect(dsn, transport)
 
         self.router = APIRouter()
@@ -168,10 +175,12 @@ class LuxAnalytics:
         )
         self._transport = transport
         self._http = self._new_client()
+        if self._asking is not None:
+            self._asking.cancel()
 
         self._script = b""
         self._script_due = float("-inf")
-        self._asking: asyncio.Task[None] | None = None
+        self._asking = None
         self._sending: dict[str, int] = {}
         self._minute = 0
         self._posts: dict[str, int] = {}
@@ -188,13 +197,16 @@ class LuxAnalytics:
         # mounted app, which can hold what the visitor's link says.
         scope = request.scope
         prefix = scope.get("app_root_path", scope.get("root_path", "")).rstrip("/")
-        outermost = scope.get("router") or request.app
+        outermost = scope.get("router") or scope.get("app")
         try:
+            # None for a page made before the site's app sees the request, by what is wrapped around it.
+            if outermost is None:
+                return None
             src = prefix + str(outermost.url_path_for(SCRIPT_ROUTE))
         except NoMatchFound:
             logger.warning("No page is counted: the router is not in the outermost app")
             return None
-        return Tag(src=src, counted=self._has_consent(request))
+        return Tag(src=src, counted=self._has_consent(request) is True)
 
     async def close(self) -> None:
         """Close the connections to LuxAnalytics. A site that starts again opens new ones."""
@@ -271,7 +283,7 @@ class LuxAnalytics:
         """One visitor's post: 413 over 64 KB, 429 over the limit, and otherwise always 204."""
         # A tab opened before the answer expired or the policy changed still has the script: without
         # a yes that holds now, what it sends goes no further.
-        if not self.enabled or not self._has_consent(request):
+        if not self.enabled or self._has_consent(request) is not True:
             return Response(status_code=204)
         address = _valid_address(self._visitor_address(request))
         if address is not None and self._over_limit(address):
@@ -289,15 +301,16 @@ class LuxAnalytics:
             logger.warning("A visit is not counted: no valid visitor address")
             return Response(status_code=204)
         line = _network(address, 48)
-        own = self._sending.get(line, 0)
-        if own < MAX_SENDING_EACH and sum(self._sending.values()) < MAX_SENDING:
-            self._sending[line] = own + 1
+        sending = self._sending
+        own = sending.get(line, 0)
+        if own < MAX_SENDING_EACH and sum(sending.values()) < MAX_SENDING:
+            sending[line] = own + 1
             try:
                 await self._send(request, body, address)
             finally:
-                self._sending[line] -= 1
-                if not self._sending[line]:
-                    del self._sending[line]
+                sending[line] -= 1
+                if not sending[line]:
+                    del sending[line]
         return Response(status_code=204)
 
     def _over_limit(self, address: str) -> bool:
