@@ -29,6 +29,7 @@ import pytest_asyncio
 import uvicorn
 from fastapi import FastAPI, Request
 from httpx import ASGITransport, AsyncClient, Response
+from jinja2 import Environment, FileSystemLoader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -61,6 +62,7 @@ SLOW_SECONDS = 8
 REPO = Path(__file__).parents[1]
 GUIDE = REPO / "docs" / "web-analytics.md"
 MODULE = REPO / "scripts" / "website" / "luxanalytics.py"
+HEAD = MODULE.with_name("luxanalytics_head.html")
 
 
 def _website(app_id: str, project_id: str) -> App:
@@ -1149,10 +1151,15 @@ def test_a_page_has_the_tag_only_when_it_may_be_counted_and_the_visitor_agreed(
     example = start(
         dsn, may_count=lambda _: may_count, has_consent=lambda _: has_consent
     )
-    printed = example.tag(Request({"type": "http", "headers": []}))
-    assert printed.count('<meta name="lx-beacon" content="/_lx/b.js">') == mark
-    assert printed.count('<script defer src="/_lx/b.js"></script>') == tag
-    assert printed.__html__() == printed, "a template prints it as it is"
+    scope = {"type": "http", "headers": [], "app": _shop(example)}
+    given = example.tag(Request(scope))
+    printed = Environment(autoescape=True).from_string(HEAD.read_text())
+    page = printed.render(luxanalytics_tag=given)
+    assert page.count('<meta name="lx-beacon" content="/_lx/b.js">') == mark
+    assert page.count('<script defer src="/_lx/b.js"></script>') == tag
+    assert (given is None) == (mark == 0)
+    if not mark:
+        assert page.strip() == ""
 
 
 @pytest.mark.parametrize(
@@ -1181,28 +1188,91 @@ def test_a_dsn_that_could_only_fail_is_refused_at_the_start_and_not_repeated(
         told = told.__cause__ or told.__context__
 
 
-async def test_the_guides_site_runs_as_it_is_printed(
+async def test_the_guides_site_and_its_test_fixture_run_as_they_are_printed(
     module: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    [code] = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.DOTALL)
-    monkeypatch.setenv("LUXANALYTICS_DSN", FAKE_DSN)
-    path = tmp_path / "site_app.py"
-    path.write_text(code)
-    printed = runpy.run_path(str(path))
-    example = printed["luxanalytics"]
-    example._http = AsyncClient(
-        transport=httpx.MockTransport(
-            lambda _: Response(200, content=b"script", headers=JAVASCRIPT)
-        )
+    site_code, fixture_code = re.findall(
+        r"```python\n(.*?)```", GUIDE.read_text(), re.DOTALL
     )
-    transport = ASGITransport(app=printed["app"], client=(VISITOR, 40000))
+    monkeypatch.delenv("LUXANALYTICS_DSN", raising=False)
+    (tmp_path / "site_app.py").write_text(site_code)
+    (tmp_path / "site_fixture.py").write_text(
+        fixture_code.replace("@pytest.fixture\n", "")
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "site_app", raising=False)
+    fixture = runpy.run_path(str(tmp_path / "site_fixture.py"))
+    site = sys.modules["site_app"]
+    monkeypatch.setitem(sys.modules, "site_app", site)
+    example = site.luxanalytics
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "templates" / "luxanalytics_head.html").write_text(HEAD.read_text())
+    site.templates.env.loader = FileSystemLoader(tmp_path / "templates")
+
+    async def about(request: Request) -> Any:
+        return site.templates.TemplateResponse(request, "luxanalytics_head.html")
+
+    site.app.add_api_route("/about", about)
+    transport = ASGITransport(app=site.app, client=(VISITOR, 40000))
+    agreed = {**BROWSER, "Cookie": "consent=analytics-v2"}
     async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
-        script = await browser.get("/_lx/b.js")
-        post = await browser.post("/_lx/e", content=b"{}", headers=BROWSER)
-    assert (script.content, post.status_code) == (b"script", 204)
-    async with printed["lifespan"](printed["app"]):
+        assert "lx-beacon" not in (await browser.get("/about", headers=agreed)).text
+        given = fixture["visits"]()
+        passed_on = next(given)
+        assert "b.js" in (await browser.get("/about", headers=agreed)).text
+        for headers in (BROWSER, agreed):
+            post = await browser.post("/_lx/e", content=b"{}", headers=headers)
+            assert post.status_code == 204
+        assert len(passed_on) == 1, "only the one with a yes"
+        assert list(given) == []
+        assert "lx-beacon" not in (await browser.get("/about", headers=agreed)).text
+    async with site.lifespan(site.app):
         pass
     assert example._http.is_closed
+
+
+async def test_a_post_without_a_yes_that_holds_goes_no_further(
+    start: Callable[..., Example],
+) -> None:
+    """A tab opened before the answer expired, or the policy changed, still has the script."""
+    sent: list[httpx.Request] = []
+
+    def analytics(request: httpx.Request) -> Response:
+        sent.append(request)
+        return Response(204)
+
+    holds = [True]
+    example = start(
+        FAKE_DSN,
+        transport=httpx.MockTransport(analytics),
+        has_consent=lambda _: holds[0],
+    )
+    assert await _visit(example, VISITOR) == 204
+    holds[0] = False
+    assert await _visit(example, VISITOR) == 204
+    assert len(sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("host", "status"), [("www.example.com", 422), ("example.com", 403)]
+)
+async def test_an_empty_post_tells_a_listed_host_from_one_that_is_not(
+    client: AsyncClient, site: App, host: str, status: int
+) -> None:
+    """The onboarding page's quick check."""
+    answer = await client.post(
+        f"/api/v2/web/{site.project_id}/events",
+        json={},
+        headers={"Origin": f"https://{host}", "User-Agent": CHROME},
+    )
+    assert answer.status_code == status
+
+
+def test_the_files_a_website_copies_say_their_license() -> None:
+    assert "MIT License" in (MODULE.parent / "LICENSE").read_text()
+    for file in (MODULE, HEAD, REPO / "app/static/js/beacon-consent.js"):
+        top = "".join(file.read_text().splitlines(keepends=True)[:3])
+        assert "SPDX-License-Identifier: MIT" in top, file
 
 
 @pytest_asyncio.fixture

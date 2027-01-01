@@ -10,7 +10,7 @@ The site serves the beacon from its own domain, so a `connect-src 'self'` conten
 
 The site's app serves the script and passes the visits on, so nothing in front of it changes. What to build around it, and how to prove it works, is in [website-onboarding.md](website-onboarding.md). It needs one setting, the website's **DSN** from its panel. It is a secret: it stays on the server, never in a page or a log.
 
-**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and prints the tag. It needs Starlette 0.35 or later (an earlier one shortens the path of a page in a mounted app), `httpx`, `markupsafe` (Jinja installs it) and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions:
+**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and says what a page's `<head>` gets. The app it runs in, not only its tests, needs Starlette 0.35 or later (an earlier one shortens the path of a page in a mounted app), `httpx`, and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions:
 
 ```python
 import os
@@ -18,6 +18,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.templating import Jinja2Templates
 
 from luxanalytics import LuxAnalytics
 
@@ -28,9 +29,11 @@ def visitor_address(request: Request) -> str | None:
 
 
 def may_count(request: Request) -> bool:
-    """Not an admin page, nor one whose path holds a secret, a query's with an encoded `?` included."""
+    """Not a page of the admin area, nor one whose path holds a secret or what was a query."""
     path = request.scope["path"].lower()
-    return not any(word in path for word in ("?", "#", "%", "admin", "confirm"))
+    if "admin" in path.split("/"):
+        return False
+    return not any(word in path for word in ("?", "#", "%", "confirm"))
 
 
 def has_consent(request: Request) -> bool:
@@ -54,33 +57,70 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(luxanalytics.router)
+
+templates = Jinja2Templates(
+    "templates",
+    context_processors=[lambda request: {"luxanalytics_tag": luxanalytics.tag(request)}],
+)
 ```
 
 Include the router in the site's outermost app, without a prefix and before the site's own routes and mounts, also when its pages are in apps mounted in it: the tag names the script there, and an app mounted at `/` or a route such as `/{lang}/{page}` that comes first answers for it. One process serves one website.
 
-Give the templates `luxanalytics.tag` and print `{{ luxanalytics.tag(request) }}` in the `<head>` of every page.
+Copy [luxanalytics_head.html](../scripts/website/luxanalytics_head.html) beside the templates, unchanged, and put `{% include "luxanalytics_head.html" %}` in the `<head>` of every layout.
 
 - **`visitor_address` is the one to get right.** Behind a proxy, `request.client` is the proxy unless the app's trusted-proxy code has set it. Without a valid address a post is not sent, and the module logs a warning.
 - **A DSN of the wrong shape stops the start.** The error does not repeat it. Settings that check it themselves must not either: Pydantic puts the value in its error unless `hide_input_in_errors` is set.
 - **The answer is 413** for a post over 64 KB, 429 over 120 posts a minute from one visitor (an IPv4 address, the one an IPv6 address carries included, or an IPv6 /64), and 204 for anything else, whatever LuxAnalytics said. Each of the site's processes counts the limit for itself; LuxAnalytics has limits of its own behind it.
+- **A post is passed on only with a yes that holds now.** `has_consent` is asked for every post too: a tab opened before the answer expired, or before the policy changed, sends its visits no further than the site.
+- **Every limit on a body lets `/_lx/e` take 64 KB,** the proxy's and the app's own middleware included. One that stops at 16 KB loses the larger posts before the module sees them.
 - **LuxAnalytics cannot slow or break a page.** A page waits three seconds at most for the script, and only while there is no copy to serve. A failure of any kind is a warning in the site's log, without the key or the visitor's address.
 - **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors. The module keeps no cookie either: one client serves every visitor.
+- **A site that traces its requests** instruments `httpx` where it starts (`HTTPXClientInstrumentor`), and leaves the module as it is. The key is in a header, never in an address a span records.
 - **The key must stay out of access logs too.** It travels as the Basic user name, which nginx's default log format writes (`$remote_user`): leave that out in front of LuxAnalytics.
 - **Leave both routes out** of anything that counts the site's visits on its server, and out of a cross-site request check that asks for a token: the beacon has none. One that reads the `Origin` can stay.
 - **A DSN that leaked is replaced from the website's panel** (New DSN). The one before it stops working at once: visits are not counted until the site's settings hold the new one. The website keeps its history.
 - **Development is a website of its own,** with its own hosts and DSN, so its visits are never among the real ones.
 
-**2. Which pages.** The server decides, once per page. `tag` prints nothing where `may_count` says no. Where it says yes it prints a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret, so look for the word anywhere in the path, and read it from `request.scope["path"]`: `request.url.path` ends at an encoded `?` or `#`. Leave out a path that holds either, or a `%` that is left after decoding: in `/reset%3Ftoken=…` the query is part of the path, and would be sent with it.
+**2. Which pages.** The server decides, once per page. The page gets nothing where `may_count` says no. Where it says yes it gets a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret, so look for the word that marks one anywhere in the path, and read it from `request.scope["path"]`: `request.url.path` ends at an encoded `?` or `#`. Leave out a path that holds either, or a `%` that is left after decoding: in `/reset%3Ftoken=…` the query is part of the path, and would be sent with it.
 
-What `tag` prints depends on the visitor's answer, so no shared cache may keep a page that has it: one visitor's yes would be served to the next.
+Match the admin area by its place in the path, not as a word: `/people/administrator` is a page like any other. Where the site does not know who is asking, as on a 404 that is answered before it looks for a signed-in admin, do not count.
 
-The decision holds for one full load. A site that swaps the body and keeps the `<head>` (`hx-boost`, a client-side router) keeps the tag of the page before, and the script counts the new path. Make every link and form that leads to or from a page that may not be counted load it in full (`hx-boost="false"`).
+What a page gets depends on the visitor's answer, so no shared cache may keep it: one visitor's yes would be served to the next. Send `Cache-Control: private, no-cache` with every page.
+
+The decision holds for one full load. A site that swaps the body and keeps the `<head>` (`hx-boost`, a client-side router) keeps the tag of the page before, and the script counts the new path. htmx also keeps copies of pages in the browser, where Back can show a question that is answered by now: `historyCacheSize: 0` in its configuration keeps none. Make every link and form that leads to or from a page that may not be counted load it in full (`hx-boost="false"`).
 
 A file's path is sent when it is downloaded. Put a download's secret in the query, which is not, or leave out the page that links to it.
 
-**3. The visitor's choice.** Copy [app/static/js/beacon-consent.js](../app/static/js/beacon-consent.js), unchanged, and load it on every page. When the visitor answers, send the document one of three events: `analytics-accepted`, `analytics-declined`, or `analytics-withdrawn` for one who had agreed before. An HTMX site sends it from its answer (`HX-Trigger`); another calls `document.dispatchEvent(new Event("analytics-accepted"))`. Why each event does what it does is in step 3 of the next section, and steps 4 and 5 there are the same for every site.
+**3. The site's own tests.** Counting is off in them while the DSN is empty. To test with it on, name a fake LuxAnalytics, and go back after:
 
-To check it, open `/_lx/b.js`, which answers with the script, then a page, and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a post the site did not send, for want of a valid visitor address, which the site's own log says; or a host missing from the website's list, another website's DSN or a website that is not active, and then LuxAnalytics logs a warning that says which.
+```python
+from collections.abc import Iterator
+
+import httpx
+import pytest
+
+from site_app import luxanalytics
+
+
+@pytest.fixture
+def visits() -> Iterator[list[httpx.Request]]:
+    """Counting is on, and what the site passes on is in this list."""
+    passed_on: list[httpx.Request] = []
+
+    def analytics(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            passed_on.append(request)
+        return httpx.Response(204)
+
+    dsn = "https://key@analytics.example.com/api/v2/web/1/events"
+    luxanalytics.connect(dsn, httpx.MockTransport(analytics))
+    yield passed_on
+    luxanalytics.connect("")
+```
+
+**4. The visitor's choice.** Copy [app/static/js/beacon-consent.js](../app/static/js/beacon-consent.js), unchanged, and load it on every page. When the visitor's answer is saved, and not before, send the document one of three events: `analytics-accepted`, `analytics-declined`, or `analytics-withdrawn` for one who had agreed before. An HTMX site sends it from its answer (`HX-Trigger`); another calls `document.dispatchEvent(new Event("analytics-accepted"))`. Why each event does what it does is in step 3 of the next section, and steps 4 and 5 there are the same for every site.
+
+To check it, open `/_lx/b.js`, which answers with the script, then a page, and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a post the site did not send, for want of a yes or of a valid visitor address, and its own log names the second; or a host missing from the website's list, another website's DSN or a website that is not active, and then LuxAnalytics logs a warning that says which.
 
 ## Setting up a site from its proxy
 

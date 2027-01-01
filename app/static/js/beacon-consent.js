@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Luxardo Labs
+// SPDX-License-Identifier: MIT
+//
 // LuxAnalytics and the visitor's choice. Copy this file unchanged and load it on every page.
 //
 // The site says what was chosen by sending one of three events to the document:

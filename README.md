@@ -285,4 +285,4 @@ The `backup` compose profile (on in prod) runs `scripts/backup.sh` (bind-mounted
 
 ## License
 
-The server is licensed under the GNU Affero General Public License v3.0 (`LICENSE`).
+The server is licensed under the GNU Affero General Public License v3.0 (`LICENSE`). The files a website copies into its own code are MIT: everything in `scripts/website/` (its `LICENSE`) and `app/static/js/beacon-consent.js`.

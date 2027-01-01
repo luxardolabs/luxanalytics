@@ -1,3 +1,5 @@
+# Copyright (c) 2026 Luxardo Labs
+# SPDX-License-Identifier: MIT
 """LuxAnalytics: this site's tracking script and its visitors' posts, through its own domain.
 
 Copy this file into a FastAPI site unchanged. What belongs to the site is passed in:
@@ -11,8 +13,8 @@ Copy this file into a FastAPI site unchanged. What belongs to the site is passed
     # In the outermost app, without a prefix, before the site's own routes and mounts.
     app.include_router(luxanalytics.router)
 
-Print `luxanalytics.tag(request)` in the <head> of every page, and await `luxanalytics.close()` when
-the site stops. The guide is LuxAnalytics' docs/web-analytics.md.
+Give every page's template `luxanalytics.tag(request)` as `luxanalytics_tag`, include
+luxanalytics_head.html in its <head>, and await `luxanalytics.close()` when the site stops. The guide is LuxAnalytics' docs/web-analytics.md.
 
 The DSN holds the website's key. It goes to LuxAnalytics alone: never into a page, a log or an error.
 """
@@ -24,18 +26,20 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Request, Response
-from markupsafe import Markup
 from starlette.requests import ClientDisconnect
+from starlette.routing import NoMatchFound
 
 logger = logging.getLogger(__name__)
 
-SCRIPT_PATH = "/_lx/b.js"
-VISITS_PATH = "/_lx/e"
+# The two routes by name, for the site's own code: each path is written once, in the router below.
+SCRIPT_ROUTE = "luxanalytics.script"
+VISITS_ROUTE = "luxanalytics.visits"
 
 MAX_BODY = 64 * 1024
 # Posts one visitor may make in a minute, counted by each of the site's processes for itself.
@@ -100,6 +104,14 @@ def _network(address: str, ipv6_prefix: int) -> str:
     return str(ipaddress.ip_network((ip, ipv6_prefix), strict=False))
 
 
+@dataclass(frozen=True)
+class Tag:
+    """What a page that may be counted has in its <head>."""
+
+    src: str  # where the script is: the mark holds it, so that accepting analytics can add it
+    counted: bool  # the visitor agreed, so the script is there from the start
+
+
 class LuxAnalytics:
     """One website's script, tag and posts, for the life of the process."""
 
@@ -113,6 +125,32 @@ class LuxAnalytics:
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._visitor_address = visitor_address
+        self._may_count = may_count
+        self._has_consent = has_consent
+        self._now = clock
+        self.connect(dsn, transport)
+
+        self.router = APIRouter()
+        self.router.add_api_route(
+            "/_lx/b.js",
+            self._serve_script,
+            methods=["GET"],
+            name="luxanalytics.script",
+            include_in_schema=False,
+        )
+        self.router.add_api_route(
+            "/_lx/e",
+            self._take_visits,
+            methods=["POST"],
+            name="luxanalytics.visits",
+            include_in_schema=False,
+        )
+
+    def connect(
+        self, dsn: str, transport: httpx.AsyncBaseTransport | None = None
+    ) -> None:
+        """Start afresh with this DSN. A site's own tests name a fake LuxAnalytics with it."""
         dsn = dsn.strip()
         if dsn and not _is_dsn(dsn):
             # Never the value: it holds the key.
@@ -121,11 +159,6 @@ class LuxAnalytics:
                 "https://<key>@<host>/api/v2/web/<project id>/events"
             )
         self.enabled = bool(dsn)
-        self._visitor_address = visitor_address
-        self._may_count = may_count
-        self._has_consent = has_consent
-        self._now = clock
-
         parts = urlsplit(dsn)
         server = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
         self._script_url = f"{server}/static/js/beacon.js"
@@ -143,34 +176,25 @@ class LuxAnalytics:
         self._minute = 0
         self._posts: dict[str, int] = {}
 
-        self.router = APIRouter()
-        self.router.add_api_route(
-            SCRIPT_PATH,
-            self._serve_script,
-            methods=["GET"],
-            include_in_schema=False,
-        )
-        self.router.add_api_route(
-            VISITS_PATH, self._take_visits, methods=["POST"], include_in_schema=False
-        )
+    def tag(self, request: Request) -> Tag | None:
+        """What this page's <head> gets from LuxAnalytics.
 
-    def tag(self, request: Request) -> Markup:
-        """What to print in this page's <head>.
-
-        Nothing on a page that may not be counted. On one that may, a mark, so that accepting
-        analytics on it can add the script; and the script, for a visitor who has agreed.
+        None on a page that may not be counted. On one that may, the script's address, for the mark
+        that lets accepting analytics add it, and whether this visitor has agreed already.
         """
         if not self.enabled or not self._may_count(request):
-            return Markup("")
-        # The routes are the outermost app's, behind the prefix a proxy takes off. Never the prefix of
-        # a mounted app, which can hold what the visitor's link says.
+            return None
+        # The outermost app's route, behind the prefix a proxy takes off. Never the prefix of a
+        # mounted app, which can hold what the visitor's link says.
         scope = request.scope
         prefix = scope.get("app_root_path", scope.get("root_path", "")).rstrip("/")
-        src = prefix + SCRIPT_PATH
-        printed = Markup('<meta name="lx-beacon" content="{}">').format(src)
-        if self._has_consent(request):
-            printed += Markup('<script defer src="{}"></script>').format(src)
-        return printed
+        outermost = scope.get("router") or request.app
+        try:
+            src = prefix + str(outermost.url_path_for(SCRIPT_ROUTE))
+        except NoMatchFound:
+            logger.warning("No page is counted: the router is not in the outermost app")
+            return None
+        return Tag(src=src, counted=self._has_consent(request))
 
     async def close(self) -> None:
         """Close the connections to LuxAnalytics. A site that starts again opens new ones."""
@@ -245,6 +269,10 @@ class LuxAnalytics:
 
     async def _take_visits(self, request: Request) -> Response:
         """One visitor's post: 413 over 64 KB, 429 over the limit, and otherwise always 204."""
+        # A tab opened before the answer expired or the policy changed still has the script: without
+        # a yes that holds now, what it sends goes no further.
+        if not self.enabled or not self._has_consent(request):
+            return Response(status_code=204)
         address = _valid_address(self._visitor_address(request))
         if address is not None and self._over_limit(address):
             return Response(status_code=429)
@@ -255,8 +283,6 @@ class LuxAnalytics:
                 if len(body) > MAX_BODY:
                     return Response(status_code=413)
         except ClientDisconnect:
-            return Response(status_code=204)
-        if not self.enabled:
             return Response(status_code=204)
         if address is None:
             # LuxAnalytics refuses a post without one.

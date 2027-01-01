@@ -1,0 +1,9 @@
+{# LuxAnalytics' part of a page's <head>. Copy this file unchanged and include it in every layout,
+   the error pages' too. `luxanalytics_tag` is what the module's tag(request) gave for this page.
+   Copyright (c) 2026 Luxardo Labs. SPDX-License-Identifier: MIT #}
+{% if luxanalytics_tag %}
+<meta name="lx-beacon" content="{{ luxanalytics_tag.src }}">
+{% if luxanalytics_tag.counted %}
+<script defer src="{{ luxanalytics_tag.src }}"></script>
+{% endif %}
+{% endif %}

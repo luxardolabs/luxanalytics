@@ -18,6 +18,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI, Request, Response
 from httpx import ASGITransport, AsyncClient
+from jinja2 import Environment
 from starlette.middleware.base import BaseHTTPMiddleware
 
 REPO = Path(__file__).parents[1]
@@ -69,6 +70,13 @@ async def _serve(app: Any, **config: Any) -> AsyncIterator[int]:
     yield server.servers[0].sockets[0].getsockname()[1]
     server.should_exit = True
     await task
+
+
+def _head(lux: Any, request: Request) -> str:
+    """What a page's <head> gets, through the file a site copies beside its templates."""
+    head = MODULE.with_name("luxanalytics_head.html").read_text()
+    template = Environment(autoescape=True).from_string(head)
+    return template.render(luxanalytics_tag=lux.tag(request))
 
 
 def _shop(lux: Any) -> FastAPI:
@@ -137,7 +145,7 @@ async def test_one_line_does_not_take_every_place(start: Callable[..., Any]) -> 
 def _printed_site(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
 ) -> dict[str, Any]:
-    [code] = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.DOTALL)
+    code, _ = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.DOTALL)
     monkeypatch.setenv("LUXANALYTICS_DSN", FAKE_DSN)
     path = tmp_path / f"{name}.py"
     path.write_text(code)
@@ -146,7 +154,9 @@ def _printed_site(
 
     async def missing(request: Request, exc: Exception) -> Response:
         return Response(
-            f"<head>{lux.tag(request)}</head>", status_code=404, media_type="text/html"
+            f"<head>{_head(lux, request)}</head>",
+            status_code=404,
+            media_type="text/html",
         )
 
     site["app"].add_exception_handler(404, missing)
@@ -200,7 +210,7 @@ async def test_the_tag_names_the_script_where_the_browser_finds_it(
     lux = start()
 
     async def page(request: Request) -> Response:
-        return Response(lux.tag(request))
+        return Response(_head(lux, request))
 
     shop, inner = _shop(lux), FastAPI()
     shop.add_api_route("/page", page)
@@ -403,6 +413,7 @@ async def test_a_site_started_again_in_one_process_still_answers_204(
     """Two tests of the site, each with its lifespan, on one module."""
     site = _printed_site(monkeypatch, tmp_path, "sample_site")
     site["luxanalytics"]._visitor_address = lambda _: "203.0.113.7"
+    site["luxanalytics"]._has_consent = lambda _: True
     transport = ASGITransport(app=site["app"], raise_app_exceptions=False)
     codes = []
     for _ in range(runs):
@@ -496,16 +507,20 @@ async def test_a_real_stop_with_posts_under_way_has_no_error(
 @pytest.mark.parametrize("root", ["", "/", "/shop"])
 @pytest.mark.parametrize("link", ["/fr/page", "/%5Cevil.example/page", "/fr/missing"])
 async def test_the_scripts_address_holds_nothing_of_the_visitors_link(
-    start: Callable[..., Any], link: str, root: str, routes: str
+    start: Callable[..., Any],
+    link: str,
+    root: str,
+    routes: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A browser reads `/\\evil.example` as another host, and would run its script on this site."""
     lux = start()
 
     async def page(request: Request) -> Response:
-        return Response(str(lux.tag(request)))
+        return Response(_head(lux, request))
 
     async def missing(request: Request, exc: Exception) -> Response:
-        return Response(str(lux.tag(request)), status_code=404)
+        return Response(_head(lux, request), status_code=404)
 
     site, pages = FastAPI(), FastAPI()
     (site if routes == "in-the-site" else pages).include_router(lux.router)
@@ -514,10 +529,10 @@ async def test_the_scripts_address_holds_nothing_of_the_visitors_link(
     site.mount("/{lang}", pages, name="pages")
     async with _serve(site, root_path=root) as port, AsyncClient() as browser:
         printed = (await browser.get(f"http://127.0.0.1:{port}{link}")).text
-    assert (
-        re.findall(r'(?:src|content)="([^"]+)"', printed)
-        == [f"{root.rstrip('/')}/_lx/b.js"] * 2
-    )
+    # A router that is not in the outermost app is a mistake: nothing is counted, and the log says so.
+    right = [f"{root.rstrip('/')}/_lx/b.js"] * 2 if routes == "in-the-site" else []
+    assert re.findall(r'(?:src|content)="([^"]+)"', printed) == right
+    assert ("not in the outermost app" in caplog.text) is (not right)
 
 
 # ── the limits, at their edges ──
@@ -583,3 +598,14 @@ async def test_an_empty_answer_does_not_replace_the_script_in_hand(
         await browser.get("/_lx/b.js")
         await asyncio.wait({lux._asking})
         assert (await browser.get("/_lx/b.js")).content == b"the last one"
+
+
+@pytest.mark.parametrize("path", ["/people/administrator", "/badminton"])
+async def test_a_page_whose_name_only_holds_the_admins_is_counted(
+    module: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str
+) -> None:
+    site = _printed_site(monkeypatch, tmp_path, "sample_site")
+    transport = ASGITransport(app=site["app"])
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        answer = await browser.get(path, headers={"Cookie": "consent=analytics-v2"})
+    assert "b.js" in answer.text
