@@ -18,14 +18,14 @@
   "by_public_version": [],
   "warnings": [],
   "image": {
-    "ref": "luxardolabs/luxanalytics:2026.12.4",
+    "ref": "luxardolabs/luxanalytics:2026.12.5",
     "inert": false,
     "inert_reason": "",
     "error": "",
     "not_released": [],
     "os": [
       {
-        "image": "luxardolabs/luxanalytics:2026.12.4",
+        "image": "luxardolabs/luxanalytics:2026.12.5",
         "declared": "luxardolabs/luxanalytics:{version}",
         "title": "luxanalytics",
         "family": "debian",
@@ -42,6 +42,6 @@
     "expired": [],
     "unjudged": []
   },
-  "commit": "22c274a90999cd52405c54bb64120430e94f2b71",
-  "generated_at": "2026-12-30T18:31:16Z"
+  "commit": "29e9efbae8e4aaba1c3df1979be28c2300a28aaf",
+  "generated_at": "2027-01-01T23:09:14Z"
 }
