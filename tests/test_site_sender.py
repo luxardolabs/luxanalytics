@@ -1090,7 +1090,9 @@ async def test_the_script_is_kept_an_hour_and_asked_for_a_minute_after_a_failure
 
 @pytest.mark.parametrize("address", [None, "", "unknown", "testclient"])
 async def test_a_visitor_without_an_address_is_not_sent(
-    start: Callable[..., Example], address: str | None
+    start: Callable[..., Example],
+    address: str | None,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     sent: list[httpx.Request] = []
 
@@ -1105,6 +1107,9 @@ async def test_a_visitor_without_an_address_is_not_sent(
     )
     assert await _visit(example, VISITOR) == 204
     assert sent == []
+    assert "no valid visitor address" in caplog.text, (
+        "both guides send a developer here"
+    )
 
 
 async def test_one_visitor_has_120_posts_a_minute(

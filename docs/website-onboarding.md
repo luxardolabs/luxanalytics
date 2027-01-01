@@ -20,7 +20,7 @@ Two files copied from this repository, and three small functions of the site's o
 ## Before you start
 
 - [ ] The operator has made the website in LuxAnalytics (Manage Apps, New App, type **Website**) with every host its pages are served from. Development is a website of its own, with its own DSN.
-- [ ] Its App ID was chosen with care, because it cannot be changed: the product's name and `-web`, the same in development and production ([Naming your apps](../README.md#naming-your-apps)).
+- [ ] Its App ID was chosen with care, because it cannot be changed: the product's name and `-web`, the same on every LuxAnalytics server ([Naming your apps](../README.md#naming-your-apps)). Where one server holds both, development needs an ID of its own, such as `-web-dev`: an ID is used once, a deleted website's too.
 - [ ] The DSN is in the site's env file, one for each environment. It is a secret, so it is not in the repository, a page, a log or a chat.
 - [ ] The site has Starlette 0.35 or later, and its `httpx` brings `anyio` 4.16.0 or later.
 - [ ] You know where the site records consent, and what it shows a visitor who has not answered.
@@ -29,12 +29,12 @@ Two files copied from this repository, and three small functions of the site's o
 
 ## Build it
 
-1. **The module.** Copy it, pass the three functions in, include its router in the outermost app, and close it when the app stops, as the guide shows. `visitor_address` is the part to get right: behind a proxy, `request.client` is the proxy, and every visitor would look like one.
+1. **The module.** Copy it, pass the three functions in, include its router in the outermost app before the site's own routes and mounts, and close it when the app stops, as the guide shows. `visitor_address` is the part to get right: behind a proxy, `request.client` is the proxy, and every visitor would look like one.
 1. **The DSN.** The module checks its shape at the start and never repeats it. Settings code that checks it as well must not print the value either, and an admin page that lists settings masks it.
 1. **The routes' surroundings.** Leave `/_lx/e` out of a cross-site check that asks for a token, because the script has none. Leave both routes out of any visit count the site already keeps. The limit of 120 posts a minute for each visitor is in the module.
-1. **The content policy.** `connect-src 'self'` needs no change. `script-src` must allow a script from the site's own domain.
+1. **The content policy.** `connect-src 'self'` needs no change. `script-src` must allow a script from the site's own domain. With `'strict-dynamic'` it does not, whatever else it lists: the tag has no nonce.
 1. **The tag.** `{{ luxanalytics.tag(request) }}` in the `<head>` of every layout, the error pages' included. A page with it depends on the visitor's answer: keep it out of any shared cache (a CDN, a proxy's page cache).
-1. **Pages to leave out.** Admin pages, pages only a signed-in admin is shown, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. That includes the 404 a mangled link gives: its path still holds the secret, so look for the word anywhere in the path and in any case, in `request.scope["path"]` (`request.url.path` ends at an encoded `?` or `#`). Leave out a path that holds a `?` or `#` as well: a mangled `/reset%3Ftoken=…` has its query in the path. Query strings are never sent, but paths are. Links to and from these pages load in full: `hx-boost` or a client-side router keeps the tag of the page before (`hx-boost="false"` on the link).
+1. **Pages to leave out.** Admin pages, pages only a signed-in admin is shown, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. That includes the 404 a mangled link gives: its path still holds the secret, so look for the word anywhere in the path and in any case, in `request.scope["path"]` (`request.url.path` ends at an encoded `?` or `#`). Leave out a path that holds a `?`, `#` or `%` as well: a mangled `/reset%3Ftoken=…` has its query in the path. A page that links to a download whose path holds a secret is one too, because a downloaded file's path is sent. Query strings are never sent, but paths are. Links and forms that lead to or from these pages load in full: `hx-boost` or a client-side router keeps the tag of the page before (`hx-boost="false"` on the link or form).
 1. **Consent.** Load the consent file on every page, and send it `analytics-accepted`, `analytics-declined` or `analytics-withdrawn` when the visitor answers. The server tells the last two apart: it is a withdrawal when the recorded answer was yes.
    - A first decline stores nothing. There is nothing to withdraw.
    - `has_consent` is true for a recorded yes alone. No answer, an unreadable one and an older one are all a no.
@@ -64,7 +64,7 @@ For the privacy policy, if the visitor accepts analytics:
 
 For the cookie policy:
 
-- `lx_visitor` and `lx_session` (local storage): random IDs that count visitors and visits. They have no expiry date, and are removed when you withdraw consent or clear your browser's data.
+- `lx_visitor` and `lx_session` (local storage): random IDs that count visitors and visits, the second with the time you were last active. They have no expiry date, and are removed when you withdraw consent or clear your browser's data.
 - `lx_withdrawn` (local storage): remembers that you withdrew consent. It is not set if you never agreed.
 
 Also say how long visits are kept. That is the operator's setting ([ADR-001](adrs/001-events-are-kept-for-a-set-time.md)), and backups hold deleted visits until they expire.
@@ -88,7 +88,7 @@ In a browser, on development:
 
 An automated browser is not counted, and nothing says so: the script does not start where `navigator.webdriver` is true, and LuxAnalytics answers 204 to a headless browser's user agent and drops its post. A browser test that expects a visit sets both as an ordinary browser has them.
 
-If nothing arrives, look in the site's own log first: without a valid visitor address the module sends nothing and says so there. Otherwise the host is missing from the website's list, the DSN is another website's, or the website is not active, and LuxAnalytics logs a warning that says which.
+If nothing arrives, open `/_lx/b.js`: a 404 or a page of the site means that a route or mount of its own comes before the module's router. Then look in the site's own log: without a valid visitor address the module sends nothing and says so there. Otherwise the host is missing from the website's list, the DSN is another website's, or the website is not active, and LuxAnalytics logs a warning that says which.
 
 ## Hand back
 

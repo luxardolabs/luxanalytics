@@ -163,6 +163,8 @@ def _printed_site(
         ("/en/confirm/s3cret", ""),
         ("/reset%3Ftoken=s3cret", ""),
         ("/reset%23token=s3cret", ""),
+        ("/reset%253Ftoken=s3cret", ""),
+        ("/reset%2523token=s3cret", ""),
         ("/%3Fconfirm/s3cret", ""),
         ("/%23/confirm/s3cret", ""),
         ("/%3Futm_source=mail/confirm/s3cret", ""),
@@ -491,7 +493,7 @@ async def test_a_real_stop_with_posts_under_way_has_no_error(
 
 
 @pytest.mark.parametrize("routes", ["in-the-site", "in-the-named-mount"])
-@pytest.mark.parametrize("root", ["", "/shop"])
+@pytest.mark.parametrize("root", ["", "/", "/shop"])
 @pytest.mark.parametrize("link", ["/fr/page", "/%5Cevil.example/page", "/fr/missing"])
 async def test_the_scripts_address_holds_nothing_of_the_visitors_link(
     start: Callable[..., Any], link: str, root: str, routes: str
@@ -512,7 +514,10 @@ async def test_the_scripts_address_holds_nothing_of_the_visitors_link(
     site.mount("/{lang}", pages, name="pages")
     async with _serve(site, root_path=root) as port, AsyncClient() as browser:
         printed = (await browser.get(f"http://127.0.0.1:{port}{link}")).text
-    assert re.findall(r'(?:src|content)="([^"]+)"', printed) == [f"{root}/_lx/b.js"] * 2
+    assert (
+        re.findall(r'(?:src|content)="([^"]+)"', printed)
+        == [f"{root.rstrip('/')}/_lx/b.js"] * 2
+    )
 
 
 # ── the limits, at their edges ──
@@ -563,3 +568,18 @@ def test_the_table_of_visitors_does_not_grow_past_its_limit(
     for n in range(20):
         lux._over_limit(f"198.51.100.{n}")
     assert len(lux._posts) == 5
+
+
+async def test_an_empty_answer_does_not_replace_the_script_in_hand(
+    start: Callable[..., Any],
+) -> None:
+    lux = start(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, headers=JAVASCRIPT))
+    )
+    lux._script = b"the last one"
+    async with AsyncClient(
+        transport=ASGITransport(app=_shop(lux)), base_url=ORIGIN
+    ) as browser:
+        await browser.get("/_lx/b.js")
+        await asyncio.wait({lux._asking})
+        assert (await browser.get("/_lx/b.js")).content == b"the last one"

@@ -8,7 +8,8 @@ Copy this file into a FastAPI site unchanged. What belongs to the site is passed
         may_count=...,  # whether this page may be counted
         has_consent=...,  # whether this visitor agreed to analytics
     )
-    app.include_router(luxanalytics.router)  # the outermost app, without a prefix
+    # In the outermost app, without a prefix, before the site's own routes and mounts.
+    app.include_router(luxanalytics.router)
 
 Print `luxanalytics.tag(request)` in the <head> of every page, and await `luxanalytics.close()` when
 the site stops. The guide is LuxAnalytics' docs/web-analytics.md.

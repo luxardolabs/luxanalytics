@@ -30,7 +30,7 @@ def visitor_address(request: Request) -> str | None:
 def may_count(request: Request) -> bool:
     """Not an admin page, nor one whose path holds a secret, a query's with an encoded `?` included."""
     path = request.scope["path"].lower()
-    return not any(word in path for word in ("?", "#", "admin", "confirm"))
+    return not any(word in path for word in ("?", "#", "%", "admin", "confirm"))
 
 
 def has_consent(request: Request) -> bool:
@@ -56,7 +56,7 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(luxanalytics.router)
 ```
 
-Include the router in the site's outermost app and without a prefix, also when its pages are in apps mounted in it: the tag names the script there. One process serves one website.
+Include the router in the site's outermost app, without a prefix and before the site's own routes and mounts, also when its pages are in apps mounted in it: the tag names the script there, and an app mounted at `/` or a route such as `/{lang}/{page}` that comes first answers for it. One process serves one website.
 
 Give the templates `luxanalytics.tag` and print `{{ luxanalytics.tag(request) }}` in the `<head>` of every page.
 
@@ -70,15 +70,17 @@ Give the templates `luxanalytics.tag` and print `{{ luxanalytics.tag(request) }}
 - **A DSN that leaked is replaced from the website's panel** (New DSN). The one before it stops working at once: visits are not counted until the site's settings hold the new one. The website keeps its history.
 - **Development is a website of its own,** with its own hosts and DSN, so its visits are never among the real ones.
 
-**2. Which pages.** The server decides, once per page. `tag` prints nothing where `may_count` says no. Where it says yes it prints a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret, so look for the word anywhere in the path, and read it from `request.scope["path"]`: `request.url.path` ends at an encoded `?` or `#`. Leave out a path that holds either: in `/reset%3Ftoken=…` the query is part of the path, and would be sent with it.
+**2. Which pages.** The server decides, once per page. `tag` prints nothing where `may_count` says no. Where it says yes it prints a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret, so look for the word anywhere in the path, and read it from `request.scope["path"]`: `request.url.path` ends at an encoded `?` or `#`. Leave out a path that holds either, or a `%` that is left after decoding: in `/reset%3Ftoken=…` the query is part of the path, and would be sent with it.
 
 What `tag` prints depends on the visitor's answer, so no shared cache may keep a page that has it: one visitor's yes would be served to the next.
 
-The decision holds for one full load. A site that swaps the body and keeps the `<head>` (`hx-boost`, a client-side router) keeps the tag of the page before, and the script counts the new path. Make every link to or from a page that may not be counted load it in full (`hx-boost="false"`).
+The decision holds for one full load. A site that swaps the body and keeps the `<head>` (`hx-boost`, a client-side router) keeps the tag of the page before, and the script counts the new path. Make every link and form that leads to or from a page that may not be counted load it in full (`hx-boost="false"`).
+
+A file's path is sent when it is downloaded. Put a download's secret in the query, which is not, or leave out the page that links to it.
 
 **3. The visitor's choice.** Copy [app/static/js/beacon-consent.js](../app/static/js/beacon-consent.js), unchanged, and load it on every page. When the visitor answers, send the document one of three events: `analytics-accepted`, `analytics-declined`, or `analytics-withdrawn` for one who had agreed before. An HTMX site sends it from its answer (`HX-Trigger`); another calls `document.dispatchEvent(new Event("analytics-accepted"))`. Why each event does what it does is in step 3 of the next section, and steps 4 and 5 there are the same for every site.
 
-To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a post the site did not send, for want of a valid visitor address, which the site's own log says; or a host missing from the website's list, another website's DSN or a website that is not active, and then LuxAnalytics logs a warning that says which.
+To check it, open `/_lx/b.js`, which answers with the script, then a page, and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a post the site did not send, for want of a valid visitor address, which the site's own log says; or a host missing from the website's list, another website's DSN or a website that is not active, and then LuxAnalytics logs a warning that says which.
 
 ## Setting up a site from its proxy
 
