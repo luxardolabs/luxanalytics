@@ -30,10 +30,12 @@ import httpx
 from fastapi import APIRouter, Request, Response
 from markupsafe import Markup
 from starlette.requests import ClientDisconnect
+from starlette.routing import NoMatchFound
 
 logger = logging.getLogger(__name__)
 
 SCRIPT_PATH = "/_lx/b.js"
+SCRIPT_ROUTE = "luxanalytics.script"
 VISITS_PATH = "/_lx/e"
 
 MAX_BODY = 64 * 1024
@@ -62,6 +64,8 @@ _DSN = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
 
 def _is_dsn(value: str) -> bool:
     if not _DSN.fullmatch(value):
@@ -81,13 +85,37 @@ def _valid_address(value: str | None) -> str | None:
 
 
 def _network(address: str, ipv6_prefix: int) -> str:
-    """What is counted as one visitor: an IPv4 address, or the IPv6 network one line has whole."""
+    """What is counted as one visitor: an IPv4 address, or the IPv6 network one line has whole.
+
+    An IPv6 address that carries a visitor's IPv4 address (mapped, 6to4, Teredo, NAT64) is that one:
+    its network is the tunnel's or the translator's, which many share.
+    """
     ip = ipaddress.ip_address(address.partition("%")[0])
     if isinstance(ip, ipaddress.IPv4Address):
         return str(ip)
-    if ip.ipv4_mapped is not None:
-        return str(ip.ipv4_mapped)
+    carried = ip.ipv4_mapped or ip.sixtofour or (ip.teredo and ip.teredo[1])
+    if carried:
+        return str(carried)
+    if ip in _NAT64:
+        return str(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
     return str(ipaddress.ip_network((ip, ipv6_prefix), strict=False))
+
+
+def _script_address(request: Request) -> str:
+    """Where the browser finds the script, from any page of the site.
+
+    The site's outermost app knows the route, through the apps mounted in it; only a mount with a
+    name hides its routes, and then they are the page's own app's. Before either is the prefix a
+    proxy in front takes off.
+    """
+    scope = request.scope
+    root = scope.get("root_path", "")
+    outermost = scope.get("router") or scope.get("app")
+    try:
+        path = outermost.url_path_for(SCRIPT_ROUTE) if outermost else SCRIPT_PATH
+        return str(scope.get("app_root_path", root).rstrip("/") + path)
+    except NoMatchFound:
+        return str(root.rstrip("/") + SCRIPT_PATH)
 
 
 class LuxAnalytics:
@@ -135,7 +163,11 @@ class LuxAnalytics:
 
         self.router = APIRouter()
         self.router.add_api_route(
-            SCRIPT_PATH, self._serve_script, methods=["GET"], include_in_schema=False
+            SCRIPT_PATH,
+            self._serve_script,
+            methods=["GET"],
+            name=SCRIPT_ROUTE,
+            include_in_schema=False,
         )
         self.router.add_api_route(
             VISITS_PATH, self._take_visits, methods=["POST"], include_in_schema=False
@@ -149,10 +181,7 @@ class LuxAnalytics:
         """
         if not self.enabled or not self._may_count(request):
             return Markup("")
-        # The prefix a proxy takes off, of the app that has the routes: a mounted one has its own.
-        scope = request.scope
-        prefix = scope.get("app_root_path", scope.get("root_path", "")).rstrip("/")
-        src = prefix + SCRIPT_PATH
+        src = _script_address(request)
         printed = Markup('<meta name="lx-beacon" content="{}">').format(src)
         if self._has_consent(request):
             printed += Markup('<script defer src="{}"></script>').format(src)
@@ -206,7 +235,9 @@ class LuxAnalytics:
     async def _fetch_script(self) -> None:
         give_up_at = self._now() + MAX_SCRIPT_SECONDS
         try:
-            async with self._client().stream("GET", self._script_url, timeout=2) as answer:
+            async with self._client().stream(
+                "GET", self._script_url, timeout=2
+            ) as answer:
                 kind = answer.headers.get("content-type", "")
                 if not answer.is_success or "javascript" not in kind:
                     logger.warning(

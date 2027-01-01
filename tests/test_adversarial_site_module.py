@@ -19,7 +19,6 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 from httpx import ASGITransport, AsyncClient
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.testclient import TestClient
 
 REPO = Path(__file__).parents[1]
 GUIDE = REPO / "docs" / "web-analytics.md"
@@ -162,6 +161,9 @@ def _printed_site(
         ("//confirm/s3cret", ""),
         ("/%20confirm/s3cret", ""),
         ("/en/confirm/s3cret", ""),
+        ("/%3Fconfirm/s3cret", ""),
+        ("/%23/confirm/s3cret", ""),
+        ("/%3Futm_source=mail/confirm/s3cret", ""),
         ("/confirm/s3cret", "/shop"),
         ("/admin/users", "/shop"),
     ],
@@ -206,38 +208,6 @@ async def test_the_tag_names_the_script_where_the_browser_finds_it(
             answer = await browser.get(root + path)
             assert answer.status_code == 200
             assert f'<script defer src="{root}/_lx/b.js"></script>' in answer.text
-
-
-# ── the site's own tests and restarts ──
-
-
-@pytest.mark.parametrize("runs", [1, 2], ids=["control-first", "second"])
-def test_a_site_started_again_in_one_process_still_answers_204(
-    module: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, runs: int
-) -> None:
-    """`with TestClient(app)` in two tests of the site: its lifespan runs twice, on one module."""
-    site = _printed_site(monkeypatch, tmp_path, "sample_site")
-    site["luxanalytics"]._visitor_address = lambda _: "203.0.113.7"
-    codes = []
-    for _ in range(runs):
-        with TestClient(site["app"], raise_server_exceptions=False) as browser:
-            codes.append(browser.post("/_lx/e", content=b"{}").status_code)
-    assert codes == [204] * runs
-
-
-@pytest.mark.parametrize("asked", [1, 2], ids=["control-first", "second"])
-def test_a_script_that_failed_is_empty_for_the_sites_own_test_client(
-    start: Callable[..., Any], asked: int
-) -> None:
-    """A plain TestClient(app) runs every request in an event loop of its own."""
-
-    def analytics(_: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused")
-
-    lux = start(transport=httpx.MockTransport(analytics))
-    browser = TestClient(_shop(lux), raise_server_exceptions=False)
-    codes = [browser.get("/_lx/b.js").status_code for _ in range(asked)]
-    assert codes == [200] * asked
 
 
 async def test_no_logger_at_any_level_holds_the_key_or_the_address(
@@ -372,3 +342,177 @@ async def test_a_429_before_the_body_leaves_the_connection_usable(
             for _ in range(140)
         ]
     assert codes == [204] * 120 + [429] * 20
+
+
+@pytest.mark.parametrize(
+    "routes", ["control-outer", "in-the-mounted-app", "in-a-named-mount"]
+)
+async def test_the_printed_script_address_answers_with_the_script(
+    start: Callable[..., Any], routes: str
+) -> None:
+    """A site whose whole FastAPI app, this module's routes included, is mounted at /shop."""
+    lux = start(
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(200, content=b"the script", headers=JAVASCRIPT)
+        )
+    )
+
+    async def page(request: Request) -> Response:
+        return Response(str(lux.tag(request)))
+
+    outer, shop = FastAPI(), FastAPI()
+    shop.add_api_route("/page", page)
+    (outer if routes == "control-outer" else shop).include_router(lux.router)
+    outer.mount("/shop", shop, name="shop" if "named" in routes else None)
+    async with AsyncClient(
+        transport=ASGITransport(app=outer), base_url=ORIGIN
+    ) as browser:
+        printed = (await browser.get("/shop/page")).text
+        [src] = re.findall(r'<script defer src="([^"]+)"', printed)
+        answer = await browser.get(src)
+    await lux.close()
+    assert (answer.status_code, answer.content) == (200, b"the script")
+
+
+@pytest.mark.parametrize(
+    ("attacker", "honest"),
+    [
+        ("203.0.113.66", "198.51.100.1"),  # control
+        ("::ffff:203.0.113.66", "::ffff:198.51.100.1"),
+        ("64:ff9b::203.0.113.66", "64:ff9b::198.51.100.1"),
+        # One Teredo server, two clients: the last 32 bits are the client's address, inverted.
+        ("2001:0:c000:201:0:1:34ff:8ebd", "2001:0:c000:201:0:1:39cc:9bfe"),
+    ],
+    ids=["control-ipv4", "mapped", "nat64", "teredo"],
+)
+async def test_one_visitor_does_not_use_up_anothers_limit(
+    start: Callable[..., Any], attacker: str, honest: str
+) -> None:
+    lux = start(transport=httpx.MockTransport(lambda _: httpx.Response(204)))
+    async with AsyncClient(
+        transport=ASGITransport(app=_shop(lux)), base_url=ORIGIN
+    ) as browser:
+
+        async def post(address: str) -> int:
+            headers = {"X-Real-IP": address}
+            answer = await browser.post("/_lx/e", content=b"{}", headers=headers)
+            return answer.status_code
+
+        codes = [await post(attacker) for _ in range(130)]
+        assert codes.count(429) == 10
+        assert await post(honest) == 204
+
+
+async def test_a_6to4_site_is_one_visitor_whatever_network_it_names(
+    start: Callable[..., Any],
+) -> None:
+    """Its IPv4 address gives it a /48, so 65,536 networks."""
+    lux = start(transport=httpx.MockTransport(lambda _: httpx.Response(204)))
+    codes = []
+    async with AsyncClient(
+        transport=ASGITransport(app=_shop(lux)), base_url=ORIGIN
+    ) as browser:
+        for n in range(130):
+            headers = {"X-Real-IP": f"2002:cb00:7142:{n:x}::1"}
+            answer = await browser.post("/_lx/e", content=b"{}", headers=headers)
+            codes.append(answer.status_code)
+    assert codes.count(429) == 10
+
+
+# ── stopping, and starting again ──
+
+
+@pytest.mark.parametrize("runs", [1, 2], ids=["control-first", "second"])
+async def test_a_site_started_again_in_one_process_still_answers_204(
+    module: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, runs: int
+) -> None:
+    """Two tests of the site, each with its lifespan, on one module."""
+    site = _printed_site(monkeypatch, tmp_path, "sample_site")
+    site["luxanalytics"]._visitor_address = lambda _: "203.0.113.7"
+    transport = ASGITransport(app=site["app"], raise_app_exceptions=False)
+    codes = []
+    for _ in range(runs):
+        async with (
+            site["lifespan"](site["app"]),
+            AsyncClient(transport=transport, base_url=ORIGIN) as browser,
+        ):
+            codes.append((await browser.post("/_lx/e", content=b"{}")).status_code)
+    assert codes == [204] * runs
+
+
+@pytest.mark.parametrize("asked", [1, 2], ids=["control-first", "second"])
+def test_a_script_that_failed_is_empty_in_the_next_event_loop_too(
+    start: Callable[..., Any], asked: int
+) -> None:
+    """A site's own synchronous tests run each request in an event loop of its own."""
+
+    def analytics(_: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    lux = start(transport=httpx.MockTransport(analytics))
+
+    async def script() -> int:
+        transport = ASGITransport(app=_shop(lux), raise_app_exceptions=False)
+        async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+            return (await browser.get("/_lx/b.js")).status_code
+
+    assert [asyncio.run(script()) for _ in range(asked)] == [200] * asked
+
+
+async def test_close_ends_the_request_for_the_script(start: Callable[..., Any]) -> None:
+    async def analytics(_: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(60)
+        return httpx.Response(204)
+
+    lux = start(transport=httpx.MockTransport(analytics))
+    lux._script = b"the last one"
+    async with AsyncClient(
+        transport=ASGITransport(app=_shop(lux)), base_url=ORIGIN
+    ) as browser:
+        await browser.get("/_lx/b.js")
+    assert not lux._asking.done(), "control: it is under way"
+    await asyncio.wait_for(lux.close(), 2)
+    assert lux._asking.done()
+    assert lux._http.is_closed
+
+
+async def test_a_real_stop_with_posts_under_way_has_no_error(
+    start: Callable[..., Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    async def slow(request: Request) -> Response:
+        await request.body()
+        await asyncio.sleep(1)
+        return Response(status_code=204)
+
+    fake = FastAPI()
+    fake.add_api_route("/api/v2/web/1/events", slow, methods=["POST"])
+    fake.add_api_route("/static/js/beacon.js", slow, methods=["GET"])
+    async with _serve(fake) as there:
+        lux = start(f"http://key@127.0.0.1:{there}/api/v2/web/1/events")
+        lux._script = b"the last one"
+
+        @asynccontextmanager
+        async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+            yield
+            await lux.close()
+
+        shop = FastAPI(lifespan=lifespan)
+        shop.include_router(lux.router)
+        async with AsyncClient() as browser:
+            async with _serve(shop) as here:
+                posts = [
+                    asyncio.create_task(
+                        browser.post(
+                            f"http://127.0.0.1:{here}/_lx/e",
+                            content=b"{}",
+                            headers={"X-Real-IP": f"198.51.100.{n}"},
+                        )
+                    )
+                    for n in range(10)
+                ]
+                await browser.get(f"http://127.0.0.1:{here}/_lx/b.js")
+                await asyncio.sleep(0.3)
+            codes = [(await post).status_code for post in posts]
+    assert codes == [204] * 10
+    assert lux._http.is_closed
+    assert not [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
