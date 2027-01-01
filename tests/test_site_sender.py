@@ -1,18 +1,24 @@
 """A site's own server sends its visitors' posts with the website's key (docs/adrs/006): whose address is
-believed, by what, and the guide's example app, run as it is printed."""
+believed, by what, and the module a website copies (scripts/website/luxanalytics.py), run as it ships."""
 
 import asyncio
 import base64
 import gc
+import importlib.util
+import itertools
 import logging
 import os
 import random
 import re
 import runpy
+import ssl
+import sys
 import time
+import traceback
 import warnings
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 from uuid import uuid4
 
@@ -39,9 +45,11 @@ from app.models.event_model import Event
 
 pytestmark = pytest.mark.db
 
-type Example = dict[str, Any]
+# The module is loaded from its file, as a site has it, so it has no type here.
+type Example = Any
 
 ORIGIN = "https://www.example.com"
+FAKE_DSN = "https://k3y-of-the-website@analytics.example.com/api/v2/web/1/events"
 CHROME = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -50,7 +58,9 @@ VISITOR = "203.0.113.77"
 ATTACKER = "203.0.113.66"
 # How long the example is kept at the edge of its timeout.
 SLOW_SECONDS = 8
-GUIDE = Path(__file__).parents[1] / "docs" / "web-analytics.md"
+REPO = Path(__file__).parents[1]
+GUIDE = REPO / "docs" / "web-analytics.md"
+MODULE = REPO / "scripts" / "website" / "luxanalytics.py"
 
 
 def _website(app_id: str, project_id: str) -> App:
@@ -319,26 +329,48 @@ async def test_the_panel_shows_the_dsn_the_site_posts_to(
     assert dsn in page.text
 
 
-# ── the guide's example ──
+# ── the module a website copies ──
 
 
 @pytest.fixture
-def start(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[str], Example]:
-    """Runs the guide's code as it is printed, with a DSN in the environment."""
-    [code] = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.DOTALL)
-    path = tmp_path / "luxanalytics.py"
-    path.write_text(code)
+def module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The file as it ships, under the name a site gives it."""
+    spec = importlib.util.spec_from_file_location("luxanalytics", MODULE)
+    assert spec is not None and spec.loader is not None
+    loaded = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "luxanalytics", loaded)
+    spec.loader.exec_module(loaded)
+    return loaded
 
-    def run(dsn: str) -> Example:
-        monkeypatch.setenv("LUXANALYTICS_DSN", dsn)
-        return runpy.run_path(str(path))
+
+def _peer(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+def _crowd() -> Callable[[Request], str]:
+    """Every post from a visitor of its own, so the limit for each visitor stays out of it."""
+    visitors = itertools.count()
+    return lambda _: f"2001:db8::{next(visitors):x}"
+
+
+@pytest.fixture
+def start(module: ModuleType) -> Callable[..., Example]:
+    """The module with a site's three functions, as a page anyone agreed on has them."""
+
+    def run(dsn: str, **given: Any) -> Example:
+        site: dict[str, Any] = {
+            "visitor_address": _peer,
+            "may_count": lambda _: True,
+            "has_consent": lambda _: True,
+        }
+        return module.LuxAnalytics(dsn, **(site | given))
 
     return run
 
 
 def _shop(example: Example) -> FastAPI:
     shop = FastAPI()
-    shop.include_router(example["router"])
+    shop.include_router(example.router)
     return shop
 
 
@@ -362,16 +394,15 @@ BROWSER = {
 }
 
 
-async def test_the_guides_app_counts_a_visit_where_the_visitor_is(
+async def test_the_module_counts_a_visit_where_the_visitor_is(
     client: AsyncClient,
     db: AsyncSession,
     site: App,
     places: None,
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
 ) -> None:
     example = start(_dsn(site))
-    # The module's functions read `client` from its own globals.
-    example["visits"].__globals__["client"] = client
+    example._http = client
     async with _browser(example) as browser:
         answer = await browser.post("/_lx/e", json=_batch(), headers=BROWSER)
         script = await browser.get("/_lx/b.js")
@@ -381,8 +412,8 @@ async def test_the_guides_app_counts_a_visit_where_the_visitor_is(
     assert not {"set-cookie", "strict-transport-security"} & set(script.headers)
 
 
-async def test_the_guides_app_passes_on_nothing_of_the_sites(
-    site: App, start: Callable[[str], Example]
+async def test_the_module_passes_on_nothing_of_the_sites(
+    site: App, start: Callable[..., Example]
 ) -> None:
     sent: list[httpx.Request] = []
 
@@ -393,7 +424,7 @@ async def test_the_guides_app_passes_on_nothing_of_the_sites(
     example = start(_dsn(site))
     transport = httpx.MockTransport(analytics)
     async with AsyncClient(transport=transport) as fake:
-        example["visits"].__globals__["client"] = fake
+        example._http = fake
         async with _browser(example) as browser:
             headers = httpx.Headers({**BROWSER, "User-Agent": "Caf\u00e9"}, "latin-1")
             answer = await browser.post("/_lx/e", content=b"{}", headers=headers)
@@ -410,8 +441,8 @@ async def test_the_guides_app_passes_on_nothing_of_the_sites(
 
 
 @pytest.mark.parametrize("failure", ["down", "slow", "no-dsn"])
-async def test_the_guides_app_does_not_notice_that_analytics_is_gone(
-    site: App, start: Callable[[str], Example], failure: str
+async def test_the_module_does_not_notice_that_analytics_is_gone(
+    site: App, start: Callable[..., Example], failure: str
 ) -> None:
     def analytics(request: httpx.Request) -> Response:
         if failure == "slow":
@@ -421,7 +452,7 @@ async def test_the_guides_app_does_not_notice_that_analytics_is_gone(
     example = start("" if failure == "no-dsn" else _dsn(site))
     transport = httpx.MockTransport(analytics)
     async with AsyncClient(transport=transport) as fake:
-        example["visits"].__globals__["client"] = fake
+        example._http = fake
         async with _browser(example) as browser:
             answer = await browser.post("/_lx/e", json=_batch(), headers=BROWSER)
             script = await browser.get("/_lx/b.js")
@@ -448,12 +479,12 @@ async def test_one_visitor_does_not_silence_a_quiet_site(
     client: AsyncClient,
     db: AsyncSession,
     site: App,
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
     attack: int,
 ) -> None:
     example = start(_dsn(site))
-    example["visits"].__globals__["client"] = client
-    for _ in range(attack):  # under the 120 a minute the guide calls plenty
+    example._http = client
+    for _ in range(attack):  # under the 120 a minute the module allows
         await _visit(example, ATTACKER, origin="https://evil.example")
     for n in range(10):
         assert await _visit(example, f"198.51.100.{n}") == 204
@@ -588,7 +619,7 @@ async def _raw(
 
 
 async def test_an_odd_user_agent_never_fails_the_sites_pages(
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
 ) -> None:
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await reader.read(65536)
@@ -610,37 +641,37 @@ async def test_an_odd_user_agent_never_fails_the_sites_pages(
 
 @pytest.mark.parametrize("done", [True, False], ids=["control", "cut-off"])
 async def test_a_visitor_who_hangs_up_is_no_error_of_the_sites(
-    start: Callable[[str], Example], done: bool
+    start: Callable[..., Example], done: bool
 ) -> None:
     example = start("")
     await _raw(example, [(b"origin", ORIGIN.encode())], [b"{"], done=done)
 
 
 async def test_a_script_in_hand_is_served_while_analytics_is_dead(
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
 ) -> None:
-    """The copy is an hour old: one request asks for a new one, and the others do not wait for it."""
-    asked, gives_up = asyncio.Event(), asyncio.Event()
+    """The copy is an hour old: one request asks for a new one, and no page waits for it."""
+    asked, gives_up = 0, asyncio.Event()
 
     async def analytics(request: httpx.Request) -> Response:
-        assert not asked.is_set(), "asked twice"
-        asked.set()
+        nonlocal asked
+        asked += 1
         await gives_up.wait()
         raise httpx.ReadTimeout("no answer")
 
-    example = start("https://key@analytics.example.com/api/v2/web/1/events")
-    async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
-        names = example["beacon"].__globals__
-        names["client"] = fake
-        names["script"].update(body=b"the last one", until=0.0)
-        async with _browser(example) as browser:
-            first = asyncio.create_task(browser.get("/_lx/b.js"))
-            await asked.wait()
-            others = [await browser.get("/_lx/b.js") for _ in range(20)]
-            assert not first.done(), "control: analytics had not answered yet"
-            gives_up.set()
-            answers = [await first, *others]
+    example = start(FAKE_DSN, transport=httpx.MockTransport(analytics))
+    example._script = b"the last one"
+    async with _browser(example) as browser:
+        answers = [await browser.get("/_lx/b.js") for _ in range(20)]
+        while not asked:
+            await asyncio.sleep(0)
+        assert (asked, example._asking.done()) == (1, False)
+        gives_up.set()
+        await asyncio.wait({example._asking})
+        answers.append(await browser.get("/_lx/b.js"))
     assert {answer.content for answer in answers} == {b"the last one"}
+    assert asked == 1, "the next one asks in a minute"
+    await example.close()
 
 
 async def test_a_website_that_is_off_says_so_in_the_log(
@@ -682,7 +713,7 @@ async def test_a_refused_website_does_not_silence_another_on_the_same_server(
     db: AsyncSession,
     site: App,
     other_site: App,
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
     why: str,
 ) -> None:
     """The refused one's posts are counted by the server's address, and use its budget up."""
@@ -692,13 +723,13 @@ async def test_a_refused_website_does_not_silence_another_on_the_same_server(
         other_site.is_active = False
         await db.flush()
     old = start(f"https://{key}@localhost/api/v2/web/{other_site.project_id}/events")
-    old["visits"].__globals__["client"] = client
+    old._http = client
     for _ in range(110):
         await _visit(old, ATTACKER)
     refused = await _send(client, other_site, authorization=_basic(key))
     assert refused.status_code == 429, "control: the server's budget is spent"
     good = start(_dsn(site))
-    good["visits"].__globals__["client"] = client
+    good._http = client
     for n in range(10):
         await _visit(good, f"198.51.100.{n}")
     assert await _stored(db) == 10
@@ -723,7 +754,7 @@ async def _burst(example: Example, visits: int) -> None:
 
 
 async def test_no_post_queues_for_a_connection(
-    site: App, start: Callable[[str], Example]
+    site: App, start: Callable[..., Example]
 ) -> None:
     """A flood while nothing is answered: a few wait, the others are let go at once."""
     gives_up = asyncio.Event()
@@ -735,9 +766,9 @@ async def test_no_post_queues_for_a_connection(
         await gives_up.wait()
         raise httpx.ReadTimeout("no answer")
 
-    example = start(_dsn(site))
+    example = start(_dsn(site), visitor_address=_crowd())
     async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
-        example["visits"].__globals__["client"] = fake
+        example._http = fake
         async with _browser(example) as browser:
             posts = [
                 asyncio.create_task(browser.post("/_lx/e", content=b"{}"))
@@ -753,7 +784,7 @@ async def test_no_post_queues_for_a_connection(
 
 
 async def test_a_hung_analytics_does_not_hold_the_sites_own_stop(
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
 ) -> None:
     """`docker stop` kills after 10 seconds, and the site's stop waits for its requests."""
 
@@ -773,7 +804,7 @@ async def test_a_hung_analytics_does_not_hold_the_sites_own_stop(
 
 @pytest.mark.parametrize("kind", ["text/html; charset=utf-8", None])
 async def test_a_page_that_is_not_the_script_is_not_served_as_it(
-    start: Callable[[str], Example], kind: str | None
+    start: Callable[..., Example], kind: str | None
 ) -> None:
     def analytics(request: httpx.Request) -> Response:
         return Response(
@@ -782,14 +813,14 @@ async def test_a_page_that_is_not_the_script_is_not_served_as_it(
 
     example = start("https://key@analytics.example.com/api/v2/web/1/events")
     async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
-        example["beacon"].__globals__["client"] = fake
+        example._http = fake
         async with _browser(example) as browser:
             script = await browser.get("/_lx/b.js")
     assert (script.content, script.headers["cache-control"]) == (b"", "no-store")
 
 
 async def test_an_analytics_as_slow_as_the_timeout_costs_no_connection(
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
 ) -> None:
     """Answers that come just as the example gives up, on a faster clock."""
     timeout = 0.2
@@ -809,9 +840,11 @@ async def test_an_analytics_as_slow_as_the_timeout_costs_no_connection(
 
     server = await asyncio.start_server(serve, "127.0.0.1", 0, backlog=1000)
     port = server.sockets[0].getsockname()[1]
-    example = start(f"http://key@127.0.0.1:{port}/api/v2/web/1/events")
+    example = start(
+        f"http://key@127.0.0.1:{port}/api/v2/web/1/events", visitor_address=_crowd()
+    )
     async with AsyncClient(timeout=timeout) as client:
-        example["visits"].__globals__["client"] = client
+        example._http = client
         ends = time.monotonic() + SLOW_SECONDS
         while time.monotonic() < ends:
             await _burst(example, 40)
@@ -820,7 +853,7 @@ async def test_an_analytics_as_slow_as_the_timeout_costs_no_connection(
 
 
 async def test_connecting_as_slow_as_the_timeout_leaves_no_socket_open(
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
 ) -> None:
     """A site too busy to notice in time that it is connected, on a faster clock."""
     timeout = 0.1
@@ -838,14 +871,16 @@ async def test_connecting_as_slow_as_the_timeout_leaves_no_socket_open(
 
     server = await asyncio.start_server(serve, "127.0.0.1", 0, backlog=1000)
     port = server.sockets[0].getsockname()[1]
-    example = start(f"http://key@127.0.0.1:{port}/api/v2/web/1/events")
+    example = start(
+        f"http://key@127.0.0.1:{port}/api/v2/web/1/events", visitor_address=_crowd()
+    )
     loop = asyncio.get_running_loop()
     gc.collect()
     with warnings.catch_warnings(record=True) as told:
         warnings.simplefilter("always", ResourceWarning)
         for n in range(30):
             async with AsyncClient(timeout=timeout) as client:
-                example["visits"].__globals__["client"] = client
+                example._http = client
                 for wait in (0.001 * n, 0.001 * n + 0.01):
                     loop.call_later(wait, time.sleep, timeout)
                 await _burst(example, 40)
@@ -856,7 +891,7 @@ async def test_connecting_as_slow_as_the_timeout_leaves_no_socket_open(
 
 
 async def test_an_analytics_that_never_finishes_tls_leaves_no_socket_open(
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
 ) -> None:
     held = 0  # by this server, which lets go when the example does
 
@@ -876,7 +911,7 @@ async def test_an_analytics_that_never_finishes_tls_leaves_no_socket_open(
     port = server.sockets[0].getsockname()[1]
     example = start(f"https://key@127.0.0.1:{port}/api/v2/web/1/events")
     async with AsyncClient(timeout=0.2) as client:
-        example["visits"].__globals__["client"] = client
+        example._http = client
         before = len(os.listdir("/proc/self/fd"))
         for _ in range(5):
             await _burst(example, 20)
@@ -884,6 +919,283 @@ async def test_an_analytics_that_never_finishes_tls_leaves_no_socket_open(
         left = len(os.listdir("/proc/self/fd")) - before - held
     server.close()
     assert left <= 5
+
+
+# ── what LuxAnalytics answers never reaches a visitor, or holds a page ──
+
+
+class _Drip(httpx.AsyncByteStream):
+    """An answer that comes a byte at a time, each well inside httpx's limit for one read."""
+
+    def __init__(self, clock: list[float]) -> None:
+        self.clock = clock
+        self.sent = 0
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        while self.sent < 1000:
+            self.clock[0] += 1
+            self.sent += 1
+            yield b"x"
+
+
+JAVASCRIPT = {"Content-Type": "text/javascript"}
+
+
+async def test_a_cookie_of_one_answer_never_goes_out_with_the_next_visitor(
+    start: Callable[..., Example],
+) -> None:
+    sent: list[httpx.Request] = []
+
+    def analytics(request: httpx.Request) -> Response:
+        sent.append(request)
+        return Response(204, headers={"Set-Cookie": "theirs=1"})
+
+    example = start(FAKE_DSN, transport=httpx.MockTransport(analytics))
+    for address in ("198.51.100.1", "198.51.100.2"):
+        assert await _visit(example, address) == 204
+    assert ["cookie" in request.headers for request in sent] == [False, False]
+
+
+def _corrupt(_: httpx.Request) -> Response:
+    raise ssl.SSLError("record layer failure")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _corrupt,
+        lambda _: Response(302, headers={"Location": "https:x"}),
+        lambda _: Response(302, headers={"Location": "http://xn--zz/"}),
+        lambda _: Response(302, headers={"Location": "https://elsewhere.test/"}),
+        lambda _: Response(401, text="wrong key"),
+    ],
+    ids=["corrupt-tls", "no-host", "bad-host", "elsewhere", "refused"],
+)
+async def test_no_broken_answer_is_an_error_for_the_visitor(
+    start: Callable[..., Example],
+    answer: Callable[[httpx.Request], Response],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    hosts: set[str] = set()
+
+    def analytics(request: httpx.Request) -> Response:
+        hosts.add(request.url.host)
+        return answer(request)
+
+    example = start(FAKE_DSN, transport=httpx.MockTransport(analytics))
+    with caplog.at_level(logging.DEBUG):
+        async with _browser(example) as browser:
+            script = await browser.get("/_lx/b.js")
+            post = await browser.post("/_lx/e", content=b"typed", headers=BROWSER)
+    assert (script.status_code, script.content, post.status_code) == (200, b"", 204)
+    assert hosts == {"analytics.example.com"}
+    ours = [vars(r) for r in caplog.records if r.name == "luxanalytics"]
+    assert len(ours) == 2, "each failure is logged once"
+    for secret in ("k3y-of-the-website", "typed", VISITOR):
+        assert secret not in str(ours)
+
+
+@pytest.mark.parametrize("what", ["slow", "large"])
+async def test_a_script_too_slow_or_too_large_is_given_up(
+    start: Callable[..., Example], module: ModuleType, what: str
+) -> None:
+    now = [0.0]
+    drip = _Drip(now)
+
+    def analytics(request: httpx.Request) -> Response:
+        if what == "slow":
+            return Response(200, stream=drip, headers=JAVASCRIPT)
+        large = b"x" * (module.MAX_SCRIPT_BYTES + 1)
+        return Response(200, content=large, headers=JAVASCRIPT)
+
+    example = start(
+        FAKE_DSN, transport=httpx.MockTransport(analytics), clock=lambda: now[0]
+    )
+    async with _browser(example) as browser:
+        script = await browser.get("/_lx/b.js")
+    assert (script.content, script.headers["cache-control"]) == (b"", "no-store")
+    assert drip.sent <= module.MAX_SCRIPT_SECONDS + 1
+
+
+async def test_headers_that_drip_do_not_hold_a_page(
+    start: Callable[..., Example], module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No read is slow and no body has begun, so neither httpx's limit nor the clock sees it."""
+    monkeypatch.setattr(module, "MAX_SCRIPT_SECONDS", 0.3)
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            writer.write(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+            for _ in range(60):
+                writer.write(b"x")
+                await writer.drain()
+                await asyncio.sleep(0.05)
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(serve, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    example = start(f"http://key@127.0.0.1:{port}/api/v2/web/1/events")
+    began = time.monotonic()
+    async with _browser(example) as browser:
+        script = await browser.get("/_lx/b.js")
+    assert (script.status_code, script.content) == (200, b"")
+    assert time.monotonic() - began < 2
+    await example.close()
+    server.close()
+
+
+async def test_the_answer_to_a_post_is_not_read(start: Callable[..., Example]) -> None:
+    drip = _Drip([0.0])
+    example = start(
+        FAKE_DSN, transport=httpx.MockTransport(lambda _: Response(200, stream=drip))
+    )
+    assert await _visit(example, VISITOR) == 204
+    assert drip.sent == 0
+
+
+async def test_the_script_is_kept_an_hour_and_asked_for_a_minute_after_a_failure(
+    start: Callable[..., Example],
+) -> None:
+    now, asked, down = [0.0], [0], [False]
+
+    def analytics(request: httpx.Request) -> Response:
+        asked[0] += 1
+        if down[0]:
+            raise httpx.ConnectError("refused")
+        return Response(200, content=b"script", headers=JAVASCRIPT)
+
+    example = start(
+        FAKE_DSN, transport=httpx.MockTransport(analytics), clock=lambda: now[0]
+    )
+    async with _browser(example) as browser:
+        for at, fails, times in (
+            (0, False, 1),
+            (3599, False, 1),
+            (3601, True, 2),
+            (3660, True, 2),
+            (3662, True, 3),
+        ):
+            now[0], down[0] = at, fails
+            script = await browser.get("/_lx/b.js")
+            await asyncio.wait({example._asking})
+            assert (script.content, asked[0]) == (b"script", times), at
+            assert script.headers["cache-control"] == "public, max-age=3600"
+
+
+# ── what the site passes in ──
+
+
+@pytest.mark.parametrize("address", [None, "", "unknown", "testclient"])
+async def test_a_visitor_without_an_address_is_not_sent(
+    start: Callable[..., Example], address: str | None
+) -> None:
+    sent: list[httpx.Request] = []
+
+    def analytics(request: httpx.Request) -> Response:
+        sent.append(request)
+        return Response(204)
+
+    example = start(
+        FAKE_DSN,
+        transport=httpx.MockTransport(analytics),
+        visitor_address=lambda _: address,
+    )
+    assert await _visit(example, VISITOR) == 204
+    assert sent == []
+
+
+async def test_one_visitor_has_120_posts_a_minute(
+    start: Callable[..., Example],
+) -> None:
+    now = [0.0]
+    example = start(
+        FAKE_DSN,
+        transport=httpx.MockTransport(lambda _: Response(204)),
+        clock=lambda: now[0],
+    )
+    codes = [await _visit(example, ATTACKER) for _ in range(121)]
+    assert codes == [204] * 120 + [429]
+    assert await _visit(example, VISITOR) == 204
+    now[0] = 60
+    assert await _visit(example, ATTACKER) == 204
+
+
+@pytest.mark.parametrize(
+    ("dsn", "may_count", "has_consent", "mark", "tag"),
+    [
+        (FAKE_DSN, True, True, 1, 1),
+        (FAKE_DSN, True, False, 1, 0),
+        (FAKE_DSN, False, True, 0, 0),
+        ("", True, True, 0, 0),
+    ],
+    ids=["counted", "no-consent", "left-out", "off"],
+)
+def test_a_page_has_the_tag_only_when_it_may_be_counted_and_the_visitor_agreed(
+    start: Callable[..., Example],
+    dsn: str,
+    may_count: bool,
+    has_consent: bool,
+    mark: int,
+    tag: int,
+) -> None:
+    example = start(
+        dsn, may_count=lambda _: may_count, has_consent=lambda _: has_consent
+    )
+    printed = example.tag(Request({"type": "http", "headers": []}))
+    assert printed.count('<meta name="lx-beacon" content="/_lx/b.js">') == mark
+    assert printed.count('<script defer src="/_lx/b.js"></script>') == tag
+    assert printed.__html__() == printed, "a template prints it as it is"
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "sekret",
+        "ftp://sekret@analytics.example.com/api/v2/web/42/events",
+        "https://analytics.example.com/api/v2/web/sekret/events",
+        "https://sekret@analytics.example.com/42",
+        "https://sekret@analytics.example.com/api/v2/events/42",
+        "https://sekret@analytics.example.com:99999/api/v2/web/42/events",
+        "https://sekret@analytics.example.com:0/api/v2/web/42/events",
+        "https://sekret@xn--zz/api/v2/web/42/events",
+        "https://sekret:pw@analytics.example.com/api/v2/web/42/events",
+        "https://sekret@analytics.example.com/api/v2/web/42/events?x=1",
+    ],
+)
+def test_a_dsn_that_could_only_fail_is_refused_at_the_start_and_not_repeated(
+    start: Callable[..., Example], dsn: str
+) -> None:
+    with pytest.raises(ValueError, match="DSN must be empty or") as refusal:
+        start(dsn)
+    told = "".join(traceback.format_exception(refusal.value))
+    assert "sekret" not in told.replace(f'"{dsn}"', "")
+
+
+async def test_the_guides_site_runs_as_it_is_printed(
+    module: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    [code] = re.findall(r"```python\n(.*?)```", GUIDE.read_text(), re.DOTALL)
+    monkeypatch.setenv("LUXANALYTICS_DSN", FAKE_DSN)
+    path = tmp_path / "site_app.py"
+    path.write_text(code)
+    printed = runpy.run_path(str(path))
+    example = printed["luxanalytics"]
+    example._http = AsyncClient(
+        transport=httpx.MockTransport(
+            lambda _: Response(200, content=b"script", headers=JAVASCRIPT)
+        )
+    )
+    transport = ASGITransport(app=printed["app"], client=(VISITOR, 40000))
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        script = await browser.get("/_lx/b.js")
+        post = await browser.post("/_lx/e", content=b"{}", headers=BROWSER)
+    assert (script.content, post.status_code) == (b"script", 204)
+    async with printed["lifespan"](printed["app"]):
+        pass
+    assert example._http.is_closed
 
 
 @pytest_asyncio.fixture
@@ -905,7 +1217,7 @@ async def test_a_visit_outlasts_a_redis_that_never_answers(
     db: AsyncSession,
     site: App,
     served: int,
-    start: Callable[[str], Example],
+    start: Callable[..., Example],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async def never(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

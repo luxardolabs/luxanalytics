@@ -10,101 +10,66 @@ The site serves the beacon from its own domain, so a `connect-src 'self'` conten
 
 The site's app serves the script and passes the visits on, so nothing in front of it changes. What to build around it, and how to prove it works, is in [website-onboarding.md](website-onboarding.md). It needs one setting, the website's **DSN** from its panel. It is a secret: it stays on the server, never in a page or a log.
 
-**1. Two routes.** `/_lx/b.js` answers with the script, and `/_lx/e` passes a visitor's post on. For a FastAPI app, with `httpx` and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit):
+**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and prints the tag. It needs `httpx`, `markupsafe` (Jinja installs it) and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions:
 
 ```python
-"""LuxAnalytics: this site's script and visits, through its own domain."""
-
-import base64
 import os
-import time
-from urllib.parse import urlsplit
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-import httpx
-from fastapi import APIRouter, Request, Response
-from starlette.requests import ClientDisconnect
+from fastapi import FastAPI, Request
 
-DSN = urlsplit(os.environ.get("LUXANALYTICS_DSN", ""))
-SERVER = f"{DSN.scheme}://{DSN.netloc.rpartition('@')[2]}"
-KEY = base64.b64encode(f"{DSN.username or ''}:".encode())
-MAX_BODY = 64 * 1024
-MAX_SENDING = 50
-
-router = APIRouter()
-# httpx's own limits, never `asyncio.timeout` around a call: cancelled midway, httpx can lose a
-# connection for good. Nobody waits for a visit's answer, so it may take LuxAnalytics a while.
-client = httpx.AsyncClient(timeout=httpx.Timeout(2, read=7))
-script = {"body": b"", "until": 0.0}
-sending = 0
+from luxanalytics import LuxAnalytics
 
 
-def visitor_address(request: Request) -> str:
-    """Use the client address this app already trusts, never a header as it arrived."""
-    return request.client.host if request.client else ""
+def visitor_address(request: Request) -> str | None:
+    """The address this app's own trusted-proxy code finds, never a header as it arrived."""
+    return request.client.host if request.client else None
 
 
-@router.get("/_lx/b.js", include_in_schema=False)
-async def beacon() -> Response:
-    if DSN.username and script["until"] < time.monotonic():
-        # One request asks; the others get the copy in hand. If it fails, one asks again in a minute.
-        script["until"] = time.monotonic() + 60
-        try:
-            answer = await client.get(f"{SERVER}/static/js/beacon.js", timeout=2)
-            kind = answer.headers.get("content-type", "")
-            if answer.is_success and "javascript" in kind:
-                script.update(body=answer.content, until=time.monotonic() + 3600)
-        except httpx.HTTPError:
-            pass
-    cache = "public, max-age=3600" if script["body"] else "no-store"
-    return Response(
-        script["body"],
-        media_type="text/javascript",
-        headers={"Cache-Control": cache},
-    )
+def may_count(request: Request) -> bool:
+    """Not an admin page, nor one whose path holds a secret."""
+    return not request.url.path.lower().startswith(("/admin", "/confirm"))
 
 
-@router.post("/_lx/e", include_in_schema=False)
-async def visits(request: Request) -> Response:
-    global sending
-    # Put this app's own rate limit on this route: 120 a minute for each visitor is plenty.
-    body = b""
-    try:
-        async for chunk in request.stream():
-            body += chunk
-            if len(body) > MAX_BODY:
-                return Response(status_code=413)
-    except ClientDisconnect:
-        return Response(status_code=204)
-    # A post past the limit goes uncounted at once. It must stay well under httpx's 100 connections: posts
-    # that queue for one slow the whole site down, and can lose connections for good.
-    if DSN.username and sending < MAX_SENDING:
-        # Only these: not the cookies, the browser's Authorization or the Referer.
-        headers = {
-            "Authorization": b"Basic " + KEY,
-            "Content-Type": b"application/json",
-            "Origin": request.headers.get("origin", "").encode("latin-1"),
-            "User-Agent": request.headers.get("user-agent", "").encode("latin-1"),
-            "X-Visitor-Address": visitor_address(request).encode("latin-1"),
-        }
-        sending += 1
-        try:
-            await client.post(f"{SERVER}{DSN.path}", content=body, headers=headers)
-        except httpx.HTTPError:
-            pass  # The visit goes uncounted, and the page does not notice.
-        finally:
-            sending -= 1
-    return Response(status_code=204)
+def has_consent(request: Request) -> bool:
+    """Only a recorded yes, to the policy that names LuxAnalytics."""
+    return request.cookies.get("consent") == "analytics-v2"
+
+
+luxanalytics = LuxAnalytics(
+    os.environ.get("LUXANALYTICS_DSN", ""),
+    visitor_address=visitor_address,
+    may_count=may_count,
+    has_consent=has_consent,
+)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    yield
+    await luxanalytics.close()
+
+
+app = FastAPI(lifespan=lifespan)
+app.include_router(luxanalytics.router)
 ```
 
-- **`visitor_address` is the one function to change.** Behind a proxy, `request.client` is the proxy: return the address the app's own trusted-proxy code finds. A post without a valid address is refused, and counted nowhere.
-- **The answer is 413** for a post over 64 KB, 429 over the site's own limit, and 204 for anything else, whatever LuxAnalytics said.
-- **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors.
+Give the templates `luxanalytics.tag` and print `{{ luxanalytics.tag(request) }}` in the `<head>` of every page.
+
+- **`visitor_address` is the one to get right.** Behind a proxy, `request.client` is the proxy unless the app's trusted-proxy code has set it. Without a valid address a post is not sent, and the module logs a warning.
+- **A DSN of the wrong shape stops the start.** The error does not repeat it. Settings that check it themselves must not either: Pydantic puts the value in its error unless `hide_input_in_errors` is set.
+- **The answer is 413** for a post over 64 KB, 429 over 120 posts a minute from one address, and 204 for anything else, whatever LuxAnalytics said. Each of the site's processes counts the limit for itself; LuxAnalytics has limits of its own behind it.
+- **LuxAnalytics cannot slow or break a page.** A page waits three seconds at most for the script, and only while there is no copy to serve. A failure of any kind is a warning in the site's log, without the key or the visitor's address.
+- **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors. The module keeps no cookie either: one client serves every visitor.
 - **The key must stay out of access logs too.** It travels as the Basic user name, which nginx's default log format writes (`$remote_user`): leave that out in front of LuxAnalytics.
-- **Leave both routes out** of anything that counts the site's visits on its server, and out of a cross-site request check that asks for a token: the beacon has none.
+- **Leave both routes out** of anything that counts the site's visits on its server, and out of a cross-site request check that asks for a token: the beacon has none. One that reads the `Origin` can stay.
 - **A DSN that leaked is replaced from the website's panel** (New DSN). The one before it stops working at once: visits are not counted until the site's settings hold the new one. The website keeps its history.
 - **Development is a website of its own,** with its own hosts and DSN, so its visits are never among the real ones.
 
-**2. Which pages.** Let the server decide, once per page: the DSN is set, the page may be counted, and the visitor agreed. Print the tag only then, and mark a page that may be counted, so that the code behind "accept" knows it too. Steps 2 to 5 below are the same for every site.
+**2. Which pages.** The server decides, once per page. `tag` prints nothing where `may_count` says no. Where it says yes it prints a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret.
+
+**3. The visitor's choice.** Copy [app/static/js/beacon-consent.js](../app/static/js/beacon-consent.js), unchanged, and load it on every page. When the visitor answers, send the document one of three events: `analytics-accepted`, `analytics-declined`, or `analytics-withdrawn` for one who had agreed before. An HTMX site sends it from its answer (`HX-Trigger`); another calls `document.dispatchEvent(new Event("analytics-accepted"))`. Why each event does what it does is in step 3 of the next section, and steps 4 and 5 there are the same for every site.
 
 To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a host missing from the website's list, another website's DSN, a website that is not active, or no valid visitor address: LuxAnalytics logs a warning that says which.
 
@@ -166,11 +131,13 @@ localStorage.removeItem("lx_session");
 localStorage.setItem("lx_withdrawn", "1");
 ```
 
+A visitor who declines and never agreed has nothing to withdraw: store nothing for them, the mark included. Treat a decline as a withdrawal only where `window.lxForget` exists or one of the ids is in storage. [beacon-consent.js](../app/static/js/beacon-consent.js) does all of this.
+
 A browser keeps storage per host. A site that answers on more than one (`example.com` and `www.example.com`) should redirect to a single one, or run these steps on each: a withdrawal on one host is unknown to the other.
 
 When the visitor agrees again, remove the mark before adding the tag: `localStorage.removeItem("lx_withdrawn")`.
 
-**4. Naming what matters (optional).** Links to other sites, downloads and forms sent are recorded by themselves. To tell one from another, name it on the element, or call the function from the site's own code:
+**4. Naming what matters (optional).** Links to other sites, downloads and forms sent are recorded by themselves. Of a followed link only the other site's host and the name are kept, so ten links to GitHub read alike: name every link that leaves the site. Put the name on the element, or call the function from the site's own code:
 
 ```html
 <a href="https://apps.apple.com/app/id123" data-lx-action="App Store">Get the app</a>

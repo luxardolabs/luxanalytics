@@ -378,6 +378,79 @@ def test_consent_withdrawn_in_one_tab_ends_the_counting_in_the_others(
     assert after[0]["visitor_id"] != batches[0]["visitor_id"]
 
 
+CONSENT_PAGE = """<!doctype html><html lang="en"><head><title>A site</title>
+<meta name="lx-beacon" content="/_lx/b.js">
+<script defer src="/consent.js"></script></head><body><h1>Page</h1></body></html>"""
+
+
+def _consent_site(page: Page, html: str = CONSENT_PAGE) -> list[dict[str, Any]]:
+    """SITE with the consent script a website copies, as the stack serves it."""
+    script = page.request.get("/static/js/beacon-consent.js")
+    assert script.ok
+    batches = _beacon_site(page, html=html)
+    page.context.route(
+        f"{SITE}/consent.js",
+        lambda route: route.fulfill(body=script.text(), content_type="text/javascript"),
+    )
+    return batches
+
+
+def _answer(page: Page, choice: str) -> list[str]:
+    """The visitor's choice, and what the browser then keeps."""
+    kept: list[str] = page.evaluate(
+        "choice => { document.dispatchEvent(new Event(choice)); return Object.keys(localStorage).sort(); }",
+        choice,
+    )
+    return kept
+
+
+def test_a_first_decline_stores_nothing_and_a_withdrawal_leaves_only_its_mark(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    batches = _consent_site(page)
+    page.goto(f"{SITE}/first")
+    assert _answer(page, "analytics-declined") == []
+    assert batches == []
+
+    with page.expect_response(f"{SITE}/_lx/e"):
+        _answer(page, "analytics-accepted")
+    assert [(e["type"], e["path"]) for b in batches for e in b["events"]] == [
+        ("view", "/first")
+    ]
+    assert _answer(page, "analytics-withdrawn") == ["lx_withdrawn"]
+
+    # Agreed again on the same page: the mark goes, and the visitor is a new one.
+    with page.expect_response(f"{SITE}/_lx/e"):
+        _answer(page, "analytics-accepted")
+    assert batches[-1]["visitor_id"] != batches[0]["visitor_id"]
+    # The server has no record that this visitor agreed, and the script runs: a decline ends it.
+    assert _answer(page, "analytics-declined") == ["lx_withdrawn"]
+
+
+def test_ids_that_outlived_their_consent_go_on_a_page_without_the_script(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    _consent_site(page)
+    page.goto(f"{SITE}/first")
+    page.evaluate("localStorage.setItem('lx_visitor', 'left behind')")
+    assert _answer(page, "analytics-declined") == ["lx_withdrawn"]
+
+
+def test_agreeing_on_a_page_that_may_not_be_counted_does_not_count_it(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    mark = '<meta name="lx-beacon" content="/_lx/b.js">'
+    batches = _consent_site(page, CONSENT_PAGE.replace(mark, ""))
+    page.goto(f"{SITE}/confirm/s3cret")
+    page.evaluate("localStorage.setItem('lx_withdrawn', '1')")
+    assert _answer(page, "analytics-accepted") == []
+    expect(page.locator("script[src='/_lx/b.js']")).to_have_count(0)
+    assert batches == []
+
+
 @pytest.fixture
 def unwatched_page(browser: Browser) -> Iterator[Page]:
     """For a page that fails on purpose: the runner fails its own pages for any error on them."""

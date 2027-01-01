@@ -1,24 +1,21 @@
 # Adding LuxAnalytics to a website
 
-Read this when a website's own app is to count its visits. It says what to build, in what order, and how to prove it works. The contract and the code are in [web-analytics.md](web-analytics.md): read "Setting up a site from its own app" there, then steps 2 to 5 of the section after it. Where the two differ, that guide wins.
+Read this when a website's own app is to count its visits. It says what to build, in what order, and how to prove it works. The contract and the code are in [web-analytics.md](web-analytics.md): read "Setting up a site from its own app" there, then steps 3 to 5 of the section after it. Where the two differ, that guide wins.
 
 ## What you build
 
-One small module in the site's app, a plugin: an operator sets one secret, and the site is counted. Nothing in front of the app changes.
+Two files copied from this repository, and three small functions of the site's own. An operator sets one secret, and the site is counted. Nothing in front of the app changes.
 
-| Part                | Does                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------- |
-| One setting         | `LUXANALYTICS_DSN`, from the website's panel. Empty means off: no tag, and nothing is sent. |
-| `GET /_lx/b.js`     | Serves the script from the site's own domain.                                               |
-| `POST /_lx/e`       | Passes a visitor's post on, with the key and the visitor's address.                         |
-| One template helper | Prints the tag on a page that may be counted, for a visitor who agreed.                     |
-| The consent hook    | Starts counting on "accept", and stops and forgets on "decline" or "withdraw".              |
+| Part                                                    | Does                                                                                        |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| [luxanalytics.py](../scripts/website/luxanalytics.py)   | Serves the script at `/_lx/b.js`, passes posts to `/_lx/e` on, prints the tag.              |
+| [beacon-consent.js](../app/static/js/beacon-consent.js) | Starts counting on "accept", and stops and forgets on "withdraw".                           |
+| One setting                                             | `LUXANALYTICS_DSN`, from the website's panel. Empty means off: no tag, and nothing is sent. |
+| `visitor_address(request)`                              | The address the site's own trusted-proxy code finds, or `None`.                             |
+| `may_count(request)`                                    | Whether this page may be counted.                                                           |
+| `has_consent(request)`                                  | Whether this visitor agreed to analytics.                                                   |
 
-**Keep it reusable.** The next site should copy the module unchanged. Everything that belongs to one site goes in through three small functions, and no host, path or product name is written in the module:
-
-- `visitor_address(request)`: the address the site's own trusted-proxy code finds.
-- `may_count(request)`: whether this page may be counted.
-- `has_consent(request)`: whether this visitor agreed to analytics.
+**Copy both files unchanged.** A site on another framework writes the same from the Python file, which says why each limit is there. If a FastAPI site has to change one, the file is wrong: correct it here.
 
 ## Before you start
 
@@ -27,18 +24,22 @@ One small module in the site's app, a plugin: an operator sets one secret, and t
 - [ ] The DSN is in the site's env file, one for each environment. It is a secret, so it is not in the repository, a page, a log or a chat.
 - [ ] The site's `httpx` brings `anyio` 4.16.0 or later.
 - [ ] You know where the site records consent, and what it shows a visitor who has not answered.
+- [ ] The website's **Retention** in LuxAnalytics is what the site's policy says. A website with none of its own follows the server's, which can be "Kept for ever".
+- [ ] The site's container can reach the LuxAnalytics host, in development too: a proxy in front of it may refuse an address it does not know with a 403.
 
 ## Build it
 
-1. **The routes.** Start from the guide's code and fit it to the site's structure. `visitor_address` is the part to get right: behind a proxy, `request.client` is the proxy, and every visitor would look like one.
-1. **The limits.** Give `/_lx/e` the site's own rate limit, 120 a minute for each visitor. Leave it out of a cross-site check that asks for a token, because the script has none. Leave both routes out of any visit count the site already keeps.
+1. **The module.** Copy it, pass the three functions in, include its router and close it when the app stops, as the guide shows. `visitor_address` is the part to get right: behind a proxy, `request.client` is the proxy, and every visitor would look like one.
+1. **The DSN.** The module checks its shape at the start and never repeats it. Settings code that checks it as well must not print the value either, and an admin page that lists settings masks it.
+1. **The routes' surroundings.** Leave `/_lx/e` out of a cross-site check that asks for a token, because the script has none. Leave both routes out of any visit count the site already keeps. The limit of 120 posts a minute for each visitor is in the module.
 1. **The content policy.** `connect-src 'self'` needs no change. `script-src` must allow a script from the site's own domain.
-1. **The tag.** `<script defer src="/_lx/b.js"></script>` in the `<head>`, decided on the server, once per page: the DSN is set, `may_count` and `has_consent` are true. Mark a page that may be counted, so the code behind "accept" knows it too.
-1. **Pages to leave out.** Admin and preview pages, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. Query strings are never sent, but paths are.
-1. **Consent.**
-   - Accept: remove `lx_withdrawn` from `localStorage`, then add the tag to the page the visitor is on, if it may be counted.
-   - Decline or withdraw: call `window.lxForget()` where it exists. Elsewhere remove `lx_visitor` and `lx_session`, and set `lx_withdrawn` to `1`.
-1. **Names, where they help.** `data-lx-action="App Store"` on a link that matters. For a form that succeeded, call `window.lxAction?.("Newsletter sign-up")` from its success answer. Never put a person's details in a name.
+1. **The tag.** `{{ luxanalytics.tag(request) }}` in the `<head>` of every layout, the error pages' included.
+1. **Pages to leave out.** Admin pages, pages only a signed-in admin is shown, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. That includes the 404 a mangled link gives: its path still holds the secret, so look for the word anywhere in the path and in any case. Query strings are never sent, but paths are.
+1. **Consent.** Load the consent file on every page, and send it `analytics-accepted`, `analytics-declined` or `analytics-withdrawn` when the visitor answers. The server tells the last two apart: it is a withdrawal when the recorded answer was yes.
+   - A first decline stores nothing. There is nothing to withdraw.
+   - `has_consent` is true for a recorded yes alone. No answer, an unreadable one and an older one are all a no.
+   - Visitors who agreed to an earlier policy did not agree to this one. Keep the policy's version with the answer, and ask again, while the DSN is set, those who answered an earlier one.
+1. **Names.** `data-lx-action="App Store"` on every link to another site: only the host and this name are kept, so without one every link to GitHub reads alike. For a form that succeeded, call `window.lxAction?.("Newsletter sign-up")` from its success answer. Never put a person's details in a name.
 
 ## What not to build
 
@@ -58,36 +59,37 @@ For the privacy policy, if the visitor accepts analytics:
 - Links you follow to other sites, files you download, forms you send (never what you type in them), and buttons we have named.
 - Repeated clicks, script errors, and pages that were not found.
 - The website or campaign that brought you here.
-- Your browser, operating system and type of device.
+- Your browser, operating system and type of device, your screen size, language and time zone.
 - Your approximate location (country, region and city), worked out from your IP address. LuxAnalytics does not store the address.
 
 For the cookie policy:
 
 - `lx_visitor` and `lx_session` (local storage): random IDs that count visitors and visits. They have no expiry date, and are removed when you withdraw consent or clear your browser's data.
-- `lx_withdrawn` (local storage): remembers that you withdrew consent.
+- `lx_withdrawn` (local storage): remembers that you withdrew consent. It is not set if you never agreed.
 
 Also say how long visits are kept. That is the operator's setting ([ADR-001](adrs/001-events-are-kept-for-a-set-time.md)), and backups hold deleted visits until they expire.
 
 ## Prove it works
 
-In the site's own tests:
+The module's own tests are here (`tests/test_site_sender.py`): what is passed on and what never is, the limits, and LuxAnalytics being down, slow, broken or refusing. The site tests what it filled in:
 
-- [ ] With no DSN there is no tag, and a post sends nothing.
-- [ ] Without consent, on an admin page and on a page whose path holds a secret, there is no tag.
-- [ ] A post is forwarded with the key, the `Origin`, the `User-Agent` and the visitor's own address, and without cookies or the `Referer`.
-- [ ] The visitor's address is right behind the site's proxy, and a forged `X-Forwarded-For` does not change it.
-- [ ] LuxAnalytics being down, slow or refusing still gives the visitor a 204, and the page is unaffected.
-- [ ] A body over 64 KB gets a 413, and a visitor over the limit a 429.
-- [ ] The DSN and its key are in no page, answer or log line.
+- [ ] With no DSN there is no tag.
+- [ ] Without consent, with an answer to an earlier policy, on an admin page, and on a page or a 404 whose path holds a secret, there is no tag.
+- [ ] A post reaches LuxAnalytics (a fake one: the module takes a `transport`) with the visitor's own address behind the site's proxy, and a forged `X-Forwarded-For` does not change it.
+- [ ] The site's cross-site check lets a visitor's post through, and its own visit count leaves both routes out.
+- [ ] The DSN and its key are in no page, answer or log line, an admin's settings page included.
 
 In a browser, on development:
 
 - [ ] Accept on a page: that page is counted, with where the visitor came from.
+- [ ] Decline without having accepted: `localStorage` holds nothing of LuxAnalytics.
 - [ ] Withdraw: counting stops in every open tab, and both IDs are gone.
 - [ ] The website's **Events** page in LuxAnalytics shows the pages, and its **Web** page shows a visit. A development network's private address has no country.
 
-If nothing arrives, the host is missing from the website's list, the DSN is another website's, the website is not active, or there was no valid visitor address. LuxAnalytics logs a warning that says which.
+An automated browser is not counted, and nothing says so: the script does not start where `navigator.webdriver` is true, and LuxAnalytics answers 204 to a headless browser's user agent and drops its post. A browser test that expects a visit sets both as an ordinary browser has them.
+
+If nothing arrives, the host is missing from the website's list, the DSN is another website's, the website is not active, or there was no valid visitor address. The site's log has a warning from the module, and LuxAnalytics' log one that says which.
 
 ## Hand back
 
-When it runs, write down what the next site needs to know: the module's path, its three functions as this site filled them in, every place it had to differ from the guide and why, and anything here that was wrong or missing. Corrections to this page and the guide belong in this repository.
+When it runs, write down what the next site needs to know: the three functions as this site filled them in, anything in the two files that had to change and why, and anything here that was wrong or missing. Corrections to the files, this page and the guide belong in this repository.

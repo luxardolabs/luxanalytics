@@ -1,0 +1,264 @@
+"""LuxAnalytics: this site's tracking script and its visitors' posts, through its own domain.
+
+Copy this file into a FastAPI site unchanged. What belongs to the site is passed in:
+
+    luxanalytics = LuxAnalytics(
+        dsn,  # the website's DSN, from its panel; empty turns counting off
+        visitor_address=...,  # the address the site's own trusted-proxy code finds, or None
+        may_count=...,  # whether this page may be counted
+        has_consent=...,  # whether this visitor agreed to analytics
+    )
+    app.include_router(luxanalytics.router)
+
+Print `luxanalytics.tag(request)` in the <head> of every page, and await `luxanalytics.close()` when
+the site stops. The guide is LuxAnalytics' docs/web-analytics.md.
+
+The DSN holds the website's key. It goes to LuxAnalytics alone: never into a page, a log or an error.
+"""
+
+import asyncio
+import base64
+import ipaddress
+import logging
+import re
+import time
+from collections.abc import Callable
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Request, Response
+from markupsafe import Markup
+from starlette.requests import ClientDisconnect
+
+logger = logging.getLogger(__name__)
+
+SCRIPT_PATH = "/_lx/b.js"
+VISITS_PATH = "/_lx/e"
+
+MAX_BODY = 64 * 1024
+# Posts one visitor may make in a minute, counted by each of the site's processes for itself.
+MAX_POSTS = 120
+MAX_VISITORS_COUNTED = 20_000
+# Posts under way at once; one past it goes uncounted. It must stay well under httpx's 100
+# connections: posts that queue for one slow the whole site down, and can lose connections for good.
+MAX_SENDING = 50
+
+MAX_SCRIPT_BYTES = 512 * 1024
+# How long a page may wait for the script. httpx limits each read, not the whole.
+MAX_SCRIPT_SECONDS = 3.0
+SCRIPT_KEPT_SECONDS = 3600.0
+RETRY_SECONDS = 60.0
+
+# httpx's own errors, and three it lets through: the operating system's (a corrupt TLS record), and
+# a redirect to an address that is none (InvalidURL, or a ValueError).
+_NO_ANSWER = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
+_NOT_AN_ADDRESS = (httpx.InvalidURL, ValueError)
+
+_DSN = re.compile(
+    r"https?://[\w.~-]+@(?:[\w.-]+|\[[0-9a-f:.]+\])(?::\d+)?/api/v2/web/[\w-]+/events",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _is_dsn(value: str) -> bool:
+    if not _DSN.fullmatch(value):
+        return False
+    try:
+        url = httpx.URL(value)
+        return bool(url.host) and (url.port is None or 0 < url.port <= 65535)
+    except _NOT_AN_ADDRESS:
+        return False
+
+
+def _valid_address(value: str | None) -> str | None:
+    try:
+        return str(ipaddress.ip_address(value or ""))
+    except ValueError:
+        return None
+
+
+class LuxAnalytics:
+    """One website's script, tag and posts, for the life of the process."""
+
+    def __init__(
+        self,
+        dsn: str,
+        *,
+        visitor_address: Callable[[Request], str | None],
+        may_count: Callable[[Request], bool],
+        has_consent: Callable[[Request], bool],
+        transport: httpx.AsyncBaseTransport | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        dsn = dsn.strip()
+        if dsn and not _is_dsn(dsn):
+            # Never the value: it holds the key.
+            raise ValueError(
+                "The LuxAnalytics DSN must be empty or "
+                "https://<key>@<host>/api/v2/web/<project id>/events"
+            )
+        self.enabled = bool(dsn)
+        self._visitor_address = visitor_address
+        self._may_count = may_count
+        self._has_consent = has_consent
+        self._now = clock
+
+        parts = urlsplit(dsn)
+        server = f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
+        self._script_url = f"{server}/static/js/beacon.js"
+        self._visits_url = f"{server}{parts.path}"
+        self._authorization = b"Basic " + base64.b64encode(
+            f"{parts.username or ''}:".encode()
+        )
+        # httpx's own limits, never `asyncio.timeout` around a call: cancelled midway, httpx can lose
+        # a connection for good. Nobody waits for a visit's answer, so it may take a while.
+        self._http = httpx.AsyncClient(
+            timeout=httpx.Timeout(2, read=7),
+            transport=transport,
+            # One client serves every visitor: a cookie kept from one answer would go out with the
+            # next visitor's post.
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+        )
+
+        self._script = b""
+        self._script_due = float("-inf")
+        self._asking: asyncio.Task[None] | None = None
+        self._sending = 0
+        self._minute = 0
+        self._posts: dict[str, int] = {}
+
+        self.router = APIRouter()
+        self.router.add_api_route(
+            SCRIPT_PATH, self._serve_script, methods=["GET"], include_in_schema=False
+        )
+        self.router.add_api_route(
+            VISITS_PATH, self._take_visits, methods=["POST"], include_in_schema=False
+        )
+
+    def tag(self, request: Request) -> Markup:
+        """What to print in this page's <head>.
+
+        Nothing on a page that may not be counted. On one that may, a mark, so that accepting
+        analytics on it can add the script; and the script, for a visitor who has agreed.
+        """
+        if not self.enabled or not self._may_count(request):
+            return Markup("")
+        printed = Markup('<meta name="lx-beacon" content="{}">').format(SCRIPT_PATH)
+        if self._has_consent(request):
+            printed += Markup('<script defer src="{}"></script>').format(SCRIPT_PATH)
+        return printed
+
+    async def close(self) -> None:
+        """Close the connections to LuxAnalytics."""
+        if self._asking is not None:
+            self._asking.cancel()
+            await asyncio.wait({self._asking})
+        await self._http.aclose()
+
+    async def _serve_script(self) -> Response:
+        script = await self._current_script()
+        return Response(
+            script,
+            media_type="text/javascript",
+            headers={"Cache-Control": "public, max-age=3600" if script else "no-store"},
+        )
+
+    async def _current_script(self) -> bytes:
+        """The script in hand. It is asked for once an hour, and a minute after a failure.
+
+        Only a page with no copy to serve waits, and no longer than MAX_SCRIPT_SECONDS. The request
+        for it goes on in a task of its own, so that giving up on it cancels nothing.
+        """
+        idle = self._asking is None or self._asking.done()
+        if self.enabled and idle and self._script_due <= self._now():
+            self._script_due = self._now() + RETRY_SECONDS
+            self._asking = asyncio.create_task(self._fetch_script())
+        if not self._script and self._asking is not None:
+            await asyncio.wait({self._asking}, timeout=MAX_SCRIPT_SECONDS)
+        return self._script
+
+    async def _fetch_script(self) -> None:
+        give_up_at = self._now() + MAX_SCRIPT_SECONDS
+        try:
+            async with self._http.stream("GET", self._script_url, timeout=2) as answer:
+                kind = answer.headers.get("content-type", "")
+                if not answer.is_success or "javascript" not in kind:
+                    logger.warning(
+                        "LuxAnalytics did not answer with its script: status %s",
+                        answer.status_code,
+                    )
+                    return
+                script = b""
+                async for chunk in answer.aiter_bytes():
+                    script += chunk
+                    if len(script) > MAX_SCRIPT_BYTES or self._now() > give_up_at:
+                        logger.warning("LuxAnalytics' script is too large or too slow")
+                        return
+        except _NO_ANSWER as exc:
+            logger.warning("LuxAnalytics' script failed: %s", type(exc).__name__)
+            return
+        if script:
+            self._script = script
+            self._script_due = self._now() + SCRIPT_KEPT_SECONDS
+
+    async def _take_visits(self, request: Request) -> Response:
+        """One visitor's post: 413 over 64 KB, 429 over the limit, and otherwise always 204."""
+        address = _valid_address(self._visitor_address(request))
+        if address is not None and self._over_limit(address):
+            return Response(status_code=429)
+        body = b""
+        try:
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > MAX_BODY:
+                    return Response(status_code=413)
+        except ClientDisconnect:
+            return Response(status_code=204)
+        if not self.enabled:
+            return Response(status_code=204)
+        if address is None:
+            # LuxAnalytics refuses a post without one.
+            logger.warning("A visit is not counted: no valid visitor address")
+        elif self._sending < MAX_SENDING:
+            self._sending += 1
+            try:
+                await self._send(request, body, address)
+            finally:
+                self._sending -= 1
+        return Response(status_code=204)
+
+    def _over_limit(self, address: str) -> bool:
+        minute = int(self._now() // 60)
+        if minute != self._minute:
+            self._minute = minute
+            self._posts = {}
+        posts = self._posts.get(address, 0)
+        if posts or len(self._posts) < MAX_VISITORS_COUNTED:
+            self._posts[address] = posts + 1
+        return posts >= MAX_POSTS
+
+    async def _send(self, request: Request, body: bytes, address: str) -> None:
+        """Pass a post on. One that fails goes uncounted, and the page does not notice."""
+        # Only these: not the cookies, the browser's own Authorization or the Referer.
+        headers = {
+            b"Authorization": self._authorization,
+            b"Content-Type": b"application/json",
+            b"Origin": request.headers.get("origin", "").encode("latin-1"),
+            b"User-Agent": request.headers.get("user-agent", "").encode("latin-1"),
+            b"X-Visitor-Address": address.encode("latin-1", "replace"),
+        }
+        try:
+            async with self._http.stream(
+                "POST", self._visits_url, content=body, headers=headers
+            ) as answer:
+                if answer.status_code == httpx.codes.NO_CONTENT:
+                    # Nothing follows a 204: reading it keeps the connection for the next post.
+                    await answer.aread()
+                else:
+                    # Its text stays unread, whatever its size.
+                    logger.warning(
+                        "LuxAnalytics refused a visit: status %s", answer.status_code
+                    )
+        except _NO_ANSWER as exc:
+            logger.warning("A visit did not reach LuxAnalytics: %s", type(exc).__name__)
