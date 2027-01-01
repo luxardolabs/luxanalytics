@@ -161,6 +161,8 @@ def _printed_site(
         ("//confirm/s3cret", ""),
         ("/%20confirm/s3cret", ""),
         ("/en/confirm/s3cret", ""),
+        ("/reset%3Ftoken=s3cret", ""),
+        ("/reset%23token=s3cret", ""),
         ("/%3Fconfirm/s3cret", ""),
         ("/%23/confirm/s3cret", ""),
         ("/%3Futm_source=mail/confirm/s3cret", ""),
@@ -345,36 +347,6 @@ async def test_a_429_before_the_body_leaves_the_connection_usable(
 
 
 @pytest.mark.parametrize(
-    "routes", ["control-outer", "in-the-mounted-app", "in-a-named-mount"]
-)
-async def test_the_printed_script_address_answers_with_the_script(
-    start: Callable[..., Any], routes: str
-) -> None:
-    """A site whose whole FastAPI app, this module's routes included, is mounted at /shop."""
-    lux = start(
-        transport=httpx.MockTransport(
-            lambda _: httpx.Response(200, content=b"the script", headers=JAVASCRIPT)
-        )
-    )
-
-    async def page(request: Request) -> Response:
-        return Response(str(lux.tag(request)))
-
-    outer, shop = FastAPI(), FastAPI()
-    shop.add_api_route("/page", page)
-    (outer if routes == "control-outer" else shop).include_router(lux.router)
-    outer.mount("/shop", shop, name="shop" if "named" in routes else None)
-    async with AsyncClient(
-        transport=ASGITransport(app=outer), base_url=ORIGIN
-    ) as browser:
-        printed = (await browser.get("/shop/page")).text
-        [src] = re.findall(r'<script defer src="([^"]+)"', printed)
-        answer = await browser.get(src)
-    await lux.close()
-    assert (answer.status_code, answer.content) == (200, b"the script")
-
-
-@pytest.mark.parametrize(
     ("attacker", "honest"),
     [
         ("203.0.113.66", "198.51.100.1"),  # control
@@ -516,3 +488,78 @@ async def test_a_real_stop_with_posts_under_way_has_no_error(
     assert codes == [204] * 10
     assert lux._http.is_closed
     assert not [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+@pytest.mark.parametrize("routes", ["in-the-site", "in-the-named-mount"])
+@pytest.mark.parametrize("root", ["", "/shop"])
+@pytest.mark.parametrize("link", ["/fr/page", "/%5Cevil.example/page", "/fr/missing"])
+async def test_the_scripts_address_holds_nothing_of_the_visitors_link(
+    start: Callable[..., Any], link: str, root: str, routes: str
+) -> None:
+    """A browser reads `/\\evil.example` as another host, and would run its script on this site."""
+    lux = start()
+
+    async def page(request: Request) -> Response:
+        return Response(str(lux.tag(request)))
+
+    async def missing(request: Request, exc: Exception) -> Response:
+        return Response(str(lux.tag(request)), status_code=404)
+
+    site, pages = FastAPI(), FastAPI()
+    (site if routes == "in-the-site" else pages).include_router(lux.router)
+    pages.add_api_route("/page", page)
+    pages.add_exception_handler(404, missing)
+    site.mount("/{lang}", pages, name="pages")
+    async with _serve(site, root_path=root) as port, AsyncClient() as browser:
+        printed = (await browser.get(f"http://127.0.0.1:{port}{link}")).text
+    assert re.findall(r'(?:src|content)="([^"]+)"', printed) == [f"{root}/_lx/b.js"] * 2
+
+
+# ── the limits, at their edges ──
+
+
+async def test_a_body_past_the_limit_is_refused_while_it_still_arrives(
+    start: Callable[..., Any],
+) -> None:
+    taken = 0
+    sent: list[Any] = []
+
+    async def receive() -> Any:
+        nonlocal taken
+        taken += 1
+        return {"type": "http.request", "body": b"x" * 16_384, "more_body": taken < 100}
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/_lx/e",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"x-real-ip", b"198.51.100.1")],
+    }
+    await _shop(start())(scope, receive, send)
+    assert (sent[0]["status"], taken) == (413, 5)
+
+
+def test_who_is_one_visitor_and_who_is_one_line(module: ModuleType) -> None:
+    def same(one: str, other: str, prefix: int) -> bool:
+        return bool(module._network(one, prefix) == module._network(other, prefix))
+
+    assert same("2001:db8:1:1::1", "2001:db8:1:1::2", 64)
+    assert not same("2001:db8:1:1::1", "2001:db8:1:2::1", 64)
+    assert same("2001:db8:1:1::1", "2001:db8:1:2::1", 48)
+    assert not same("2001:db8:1:1::1", "2001:db8:2:1::1", 48)
+    assert same("fe80::1%eth0", "fe80::1%eth1", 64)
+
+
+def test_the_table_of_visitors_does_not_grow_past_its_limit(
+    start: Callable[..., Any], module: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "MAX_VISITORS_COUNTED", 5)
+    lux = start(clock=lambda: 0.0)
+    for n in range(20):
+        lux._over_limit(f"198.51.100.{n}")
+    assert len(lux._posts) == 5

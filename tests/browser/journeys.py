@@ -428,14 +428,34 @@ def test_a_first_decline_stores_nothing_and_a_withdrawal_leaves_only_its_mark(
     assert _answer(page, "analytics-declined") == ["lx_withdrawn"]
 
 
+@pytest.mark.parametrize("left", ["lx_visitor", "lx_session"])
 def test_ids_that_outlived_their_consent_go_on_a_page_without_the_script(
-    anon_page: Page,
+    anon_page: Page, left: str
 ) -> None:
     page = anon_page
     _consent_site(page)
     page.goto(f"{SITE}/first")
-    page.evaluate("localStorage.setItem('lx_visitor', 'left behind')")
+    page.evaluate("key => localStorage.setItem(key, 'left behind')", left)
     assert _answer(page, "analytics-declined") == ["lx_withdrawn"]
+
+
+def test_a_decline_ends_the_script_in_a_browser_that_refuses_storage(
+    anon_page: Page,
+) -> None:
+    page = anon_page
+    batches = _consent_site(page, CONSENT_PAGE + '<a href="#" id="next">Next</a>')
+    page.context.add_init_script(
+        "Object.defineProperty(window, 'localStorage', {get: () => { throw new Error('refused'); }})"
+    )
+    page.goto(f"{SITE}/first")
+    choose = "choice => { document.dispatchEvent(new Event(choice)); }"
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.evaluate(choose, "analytics-accepted")
+    page.evaluate(choose, "analytics-declined")
+    sent = len(batches)
+    page.evaluate("history.pushState({}, '', '/second')")
+    page.wait_for_timeout(500)
+    assert batches[sent:] == []
 
 
 def test_agreeing_on_a_page_that_may_not_be_counted_does_not_count_it(

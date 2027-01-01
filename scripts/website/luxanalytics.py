@@ -8,7 +8,7 @@ Copy this file into a FastAPI site unchanged. What belongs to the site is passed
         may_count=...,  # whether this page may be counted
         has_consent=...,  # whether this visitor agreed to analytics
     )
-    app.include_router(luxanalytics.router)
+    app.include_router(luxanalytics.router)  # the outermost app, without a prefix
 
 Print `luxanalytics.tag(request)` in the <head> of every page, and await `luxanalytics.close()` when
 the site stops. The guide is LuxAnalytics' docs/web-analytics.md.
@@ -30,12 +30,10 @@ import httpx
 from fastapi import APIRouter, Request, Response
 from markupsafe import Markup
 from starlette.requests import ClientDisconnect
-from starlette.routing import NoMatchFound
 
 logger = logging.getLogger(__name__)
 
 SCRIPT_PATH = "/_lx/b.js"
-SCRIPT_ROUTE = "luxanalytics.script"
 VISITS_PATH = "/_lx/e"
 
 MAX_BODY = 64 * 1024
@@ -45,7 +43,7 @@ MAX_VISITORS_COUNTED = 20_000
 # Posts under way at once; one past it goes uncounted. It must stay well under httpx's 100
 # connections: posts that queue for one slow the whole site down, and can lose connections for good.
 MAX_SENDING = 50
-# Of them, one visitor's line: nobody can keep the others from being counted.
+# Of them, one visitor's line, so that one cannot fill them all.
 MAX_SENDING_EACH = 10
 
 MAX_SCRIPT_BYTES = 512 * 1024
@@ -101,23 +99,6 @@ def _network(address: str, ipv6_prefix: int) -> str:
     return str(ipaddress.ip_network((ip, ipv6_prefix), strict=False))
 
 
-def _script_address(request: Request) -> str:
-    """Where the browser finds the script, from any page of the site.
-
-    The site's outermost app knows the route, through the apps mounted in it; only a mount with a
-    name hides its routes, and then they are the page's own app's. Before either is the prefix a
-    proxy in front takes off.
-    """
-    scope = request.scope
-    root = scope.get("root_path", "")
-    outermost = scope.get("router") or scope.get("app")
-    try:
-        path = outermost.url_path_for(SCRIPT_ROUTE) if outermost else SCRIPT_PATH
-        return str(scope.get("app_root_path", root).rstrip("/") + path)
-    except NoMatchFound:
-        return str(root.rstrip("/") + SCRIPT_PATH)
-
-
 class LuxAnalytics:
     """One website's script, tag and posts, for the life of the process."""
 
@@ -166,7 +147,6 @@ class LuxAnalytics:
             SCRIPT_PATH,
             self._serve_script,
             methods=["GET"],
-            name=SCRIPT_ROUTE,
             include_in_schema=False,
         )
         self.router.add_api_route(
@@ -181,7 +161,11 @@ class LuxAnalytics:
         """
         if not self.enabled or not self._may_count(request):
             return Markup("")
-        src = _script_address(request)
+        # The routes are the outermost app's, behind the prefix a proxy takes off. Never the prefix of
+        # a mounted app, which can hold what the visitor's link says.
+        scope = request.scope
+        prefix = scope.get("app_root_path", scope.get("root_path", "")).rstrip("/")
+        src = prefix + SCRIPT_PATH
         printed = Markup('<meta name="lx-beacon" content="{}">').format(src)
         if self._has_consent(request):
             printed += Markup('<script defer src="{}"></script>').format(src)

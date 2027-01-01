@@ -22,19 +22,19 @@ Two files copied from this repository, and three small functions of the site's o
 - [ ] The operator has made the website in LuxAnalytics (Manage Apps, New App, type **Website**) with every host its pages are served from. Development is a website of its own, with its own DSN.
 - [ ] Its App ID was chosen with care, because it cannot be changed: the product's name and `-web`, the same in development and production ([Naming your apps](../README.md#naming-your-apps)).
 - [ ] The DSN is in the site's env file, one for each environment. It is a secret, so it is not in the repository, a page, a log or a chat.
-- [ ] The site's `httpx` brings `anyio` 4.16.0 or later.
+- [ ] The site has Starlette 0.35 or later, and its `httpx` brings `anyio` 4.16.0 or later.
 - [ ] You know where the site records consent, and what it shows a visitor who has not answered.
 - [ ] The website's **Retention** in LuxAnalytics is what the site's policy says. A website with none of its own follows the server's, which can be "Kept for ever".
 - [ ] The site's container can reach the LuxAnalytics host, in development too: a proxy in front of it may refuse an address it does not know with a 403.
 
 ## Build it
 
-1. **The module.** Copy it, pass the three functions in, include its router and close it when the app stops, as the guide shows. `visitor_address` is the part to get right: behind a proxy, `request.client` is the proxy, and every visitor would look like one.
+1. **The module.** Copy it, pass the three functions in, include its router in the outermost app, and close it when the app stops, as the guide shows. `visitor_address` is the part to get right: behind a proxy, `request.client` is the proxy, and every visitor would look like one.
 1. **The DSN.** The module checks its shape at the start and never repeats it. Settings code that checks it as well must not print the value either, and an admin page that lists settings masks it.
 1. **The routes' surroundings.** Leave `/_lx/e` out of a cross-site check that asks for a token, because the script has none. Leave both routes out of any visit count the site already keeps. The limit of 120 posts a minute for each visitor is in the module.
 1. **The content policy.** `connect-src 'self'` needs no change. `script-src` must allow a script from the site's own domain.
 1. **The tag.** `{{ luxanalytics.tag(request) }}` in the `<head>` of every layout, the error pages' included. A page with it depends on the visitor's answer: keep it out of any shared cache (a CDN, a proxy's page cache).
-1. **Pages to leave out.** Admin pages, pages only a signed-in admin is shown, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. That includes the 404 a mangled link gives: its path still holds the secret, so look for the word anywhere in the path and in any case, in `request.scope["path"]` (`request.url.path` ends at an encoded `?` or `#`). Query strings are never sent, but paths are. Links to and from these pages load in full: `hx-boost` or a client-side router keeps the tag of the page before (`hx-boost="false"` on the link).
+1. **Pages to leave out.** Admin pages, pages only a signed-in admin is shown, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. That includes the 404 a mangled link gives: its path still holds the secret, so look for the word anywhere in the path and in any case, in `request.scope["path"]` (`request.url.path` ends at an encoded `?` or `#`). Leave out a path that holds a `?` or `#` as well: a mangled `/reset%3Ftoken=…` has its query in the path. Query strings are never sent, but paths are. Links to and from these pages load in full: `hx-boost` or a client-side router keeps the tag of the page before (`hx-boost="false"` on the link).
 1. **Consent.** Load the consent file on every page, and send it `analytics-accepted`, `analytics-declined` or `analytics-withdrawn` when the visitor answers. The server tells the last two apart: it is a withdrawal when the recorded answer was yes.
    - A first decline stores nothing. There is nothing to withdraw.
    - `has_consent` is true for a recorded yes alone. No answer, an unreadable one and an older one are all a no.

@@ -10,7 +10,7 @@ The site serves the beacon from its own domain, so a `connect-src 'self'` conten
 
 The site's app serves the script and passes the visits on, so nothing in front of it changes. What to build around it, and how to prove it works, is in [website-onboarding.md](website-onboarding.md). It needs one setting, the website's **DSN** from its panel. It is a secret: it stays on the server, never in a page or a log.
 
-**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and prints the tag. It needs `httpx`, `markupsafe` (Jinja installs it) and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions:
+**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and prints the tag. It needs Starlette 0.35 or later (an earlier one shortens the path of a page in a mounted app), `httpx`, `markupsafe` (Jinja installs it) and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions:
 
 ```python
 import os
@@ -28,9 +28,9 @@ def visitor_address(request: Request) -> str | None:
 
 
 def may_count(request: Request) -> bool:
-    """Not an admin page, nor one whose path holds a secret, however the link was mangled."""
+    """Not an admin page, nor one whose path holds a secret, a query's with an encoded `?` included."""
     path = request.scope["path"].lower()
-    return not any(word in path for word in ("admin", "confirm"))
+    return not any(word in path for word in ("?", "#", "admin", "confirm"))
 
 
 def has_consent(request: Request) -> bool:
@@ -56,6 +56,8 @@ app = FastAPI(lifespan=lifespan)
 app.include_router(luxanalytics.router)
 ```
 
+Include the router in the site's outermost app and without a prefix, also when its pages are in apps mounted in it: the tag names the script there. One process serves one website.
+
 Give the templates `luxanalytics.tag` and print `{{ luxanalytics.tag(request) }}` in the `<head>` of every page.
 
 - **`visitor_address` is the one to get right.** Behind a proxy, `request.client` is the proxy unless the app's trusted-proxy code has set it. Without a valid address a post is not sent, and the module logs a warning.
@@ -68,7 +70,7 @@ Give the templates `luxanalytics.tag` and print `{{ luxanalytics.tag(request) }}
 - **A DSN that leaked is replaced from the website's panel** (New DSN). The one before it stops working at once: visits are not counted until the site's settings hold the new one. The website keeps its history.
 - **Development is a website of its own,** with its own hosts and DSN, so its visits are never among the real ones.
 
-**2. Which pages.** The server decides, once per page. `tag` prints nothing where `may_count` says no. Where it says yes it prints a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret, so look for the word anywhere in the path, and read it from `request.scope["path"]`: `request.url.path` ends at an encoded `?` or `#`.
+**2. Which pages.** The server decides, once per page. `tag` prints nothing where `may_count` says no. Where it says yes it prints a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret, so look for the word anywhere in the path, and read it from `request.scope["path"]`: `request.url.path` ends at an encoded `?` or `#`. Leave out a path that holds either: in `/reset%3Ftoken=…` the query is part of the path, and would be sent with it.
 
 What `tag` prints depends on the visitor's answer, so no shared cache may keep a page that has it: one visitor's yes would be served to the next.
 
