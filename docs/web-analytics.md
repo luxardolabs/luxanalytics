@@ -28,8 +28,9 @@ def visitor_address(request: Request) -> str | None:
 
 
 def may_count(request: Request) -> bool:
-    """Not an admin page, nor one whose path holds a secret."""
-    return not request.url.path.lower().startswith(("/admin", "/confirm"))
+    """Not an admin page, nor one whose path holds a secret, however the link was mangled."""
+    path = request.url.path.lower()
+    return not any(word in path for word in ("admin", "confirm"))
 
 
 def has_consent(request: Request) -> bool:
@@ -59,7 +60,7 @@ Give the templates `luxanalytics.tag` and print `{{ luxanalytics.tag(request) }}
 
 - **`visitor_address` is the one to get right.** Behind a proxy, `request.client` is the proxy unless the app's trusted-proxy code has set it. Without a valid address a post is not sent, and the module logs a warning.
 - **A DSN of the wrong shape stops the start.** The error does not repeat it. Settings that check it themselves must not either: Pydantic puts the value in its error unless `hide_input_in_errors` is set.
-- **The answer is 413** for a post over 64 KB, 429 over 120 posts a minute from one address, and 204 for anything else, whatever LuxAnalytics said. Each of the site's processes counts the limit for itself; LuxAnalytics has limits of its own behind it.
+- **The answer is 413** for a post over 64 KB, 429 over 120 posts a minute from one visitor (an IPv4 address, or an IPv6 /64), and 204 for anything else, whatever LuxAnalytics said. Each of the site's processes counts the limit for itself; LuxAnalytics has limits of its own behind it.
 - **LuxAnalytics cannot slow or break a page.** A page waits three seconds at most for the script, and only while there is no copy to serve. A failure of any kind is a warning in the site's log, without the key or the visitor's address.
 - **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors. The module keeps no cookie either: one client serves every visitor.
 - **The key must stay out of access logs too.** It travels as the Basic user name, which nginx's default log format writes (`$remote_user`): leave that out in front of LuxAnalytics.
@@ -67,11 +68,13 @@ Give the templates `luxanalytics.tag` and print `{{ luxanalytics.tag(request) }}
 - **A DSN that leaked is replaced from the website's panel** (New DSN). The one before it stops working at once: visits are not counted until the site's settings hold the new one. The website keeps its history.
 - **Development is a website of its own,** with its own hosts and DSN, so its visits are never among the real ones.
 
-**2. Which pages.** The server decides, once per page. `tag` prints nothing where `may_count` says no. Where it says yes it prints a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret.
+**2. Which pages.** The server decides, once per page. `tag` prints nothing where `may_count` says no. Where it says yes it prints a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret, so look for the word anywhere in the path.
+
+The decision holds for one full load. A site that swaps the body and keeps the `<head>` (`hx-boost`, a client-side router) keeps the tag of the page before, and the script counts the new path. Make every link to or from a page that may not be counted load it in full (`hx-boost="false"`).
 
 **3. The visitor's choice.** Copy [app/static/js/beacon-consent.js](../app/static/js/beacon-consent.js), unchanged, and load it on every page. When the visitor answers, send the document one of three events: `analytics-accepted`, `analytics-declined`, or `analytics-withdrawn` for one who had agreed before. An HTMX site sends it from its answer (`HX-Trigger`); another calls `document.dispatchEvent(new Event("analytics-accepted"))`. Why each event does what it does is in step 3 of the next section, and steps 4 and 5 there are the same for every site.
 
-To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a host missing from the website's list, another website's DSN, a website that is not active, or no valid visitor address: LuxAnalytics logs a warning that says which.
+To check it, open a page and look at **Events** for the website. A visit without a country has no location file or the wrong address; no visit at all is a post the site did not send, for want of a valid visitor address, which the site's own log says; or a host missing from the website's list, another website's DSN or a website that is not active, and then LuxAnalytics logs a warning that says which.
 
 ## Setting up a site from its proxy
 

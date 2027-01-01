@@ -43,6 +43,8 @@ MAX_VISITORS_COUNTED = 20_000
 # Posts under way at once; one past it goes uncounted. It must stay well under httpx's 100
 # connections: posts that queue for one slow the whole site down, and can lose connections for good.
 MAX_SENDING = 50
+# Of them, one visitor's line: nobody can keep the others from being counted.
+MAX_SENDING_EACH = 10
 
 MAX_SCRIPT_BYTES = 512 * 1024
 # How long a page may wait for the script. httpx limits each read, not the whole.
@@ -78,6 +80,16 @@ def _valid_address(value: str | None) -> str | None:
         return None
 
 
+def _network(address: str, ipv6_prefix: int) -> str:
+    """What is counted as one visitor: an IPv4 address, or the IPv6 network one line has whole."""
+    ip = ipaddress.ip_address(address.partition("%")[0])
+    if isinstance(ip, ipaddress.IPv4Address):
+        return str(ip)
+    if ip.ipv4_mapped is not None:
+        return str(ip.ipv4_mapped)
+    return str(ipaddress.ip_network((ip, ipv6_prefix), strict=False))
+
+
 class LuxAnalytics:
     """One website's script, tag and posts, for the life of the process."""
 
@@ -111,20 +123,13 @@ class LuxAnalytics:
         self._authorization = b"Basic " + base64.b64encode(
             f"{parts.username or ''}:".encode()
         )
-        # httpx's own limits, never `asyncio.timeout` around a call: cancelled midway, httpx can lose
-        # a connection for good. Nobody waits for a visit's answer, so it may take a while.
-        self._http = httpx.AsyncClient(
-            timeout=httpx.Timeout(2, read=7),
-            transport=transport,
-            # One client serves every visitor: a cookie kept from one answer would go out with the
-            # next visitor's post.
-            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
-        )
+        self._transport = transport
+        self._http = self._new_client()
 
         self._script = b""
         self._script_due = float("-inf")
         self._asking: asyncio.Task[None] | None = None
-        self._sending = 0
+        self._sending: dict[str, int] = {}
         self._minute = 0
         self._posts: dict[str, int] = {}
 
@@ -144,17 +149,37 @@ class LuxAnalytics:
         """
         if not self.enabled or not self._may_count(request):
             return Markup("")
-        printed = Markup('<meta name="lx-beacon" content="{}">').format(SCRIPT_PATH)
+        # The prefix a proxy takes off, of the app that has the routes: a mounted one has its own.
+        scope = request.scope
+        prefix = scope.get("app_root_path", scope.get("root_path", "")).rstrip("/")
+        src = prefix + SCRIPT_PATH
+        printed = Markup('<meta name="lx-beacon" content="{}">').format(src)
         if self._has_consent(request):
-            printed += Markup('<script defer src="{}"></script>').format(SCRIPT_PATH)
+            printed += Markup('<script defer src="{}"></script>').format(src)
         return printed
 
     async def close(self) -> None:
-        """Close the connections to LuxAnalytics."""
-        if self._asking is not None:
+        """Close the connections to LuxAnalytics. A site that starts again opens new ones."""
+        if self._asking is not None and not self._asking.done():
             self._asking.cancel()
             await asyncio.wait({self._asking})
         await self._http.aclose()
+
+    def _new_client(self) -> httpx.AsyncClient:
+        # httpx's own limits, never `asyncio.timeout` around a call: cancelled midway, httpx can lose
+        # a connection for good. Nobody waits for a visit's answer, so it may take a while.
+        return httpx.AsyncClient(
+            timeout=httpx.Timeout(2, read=7),
+            transport=self._transport,
+            # One client serves every visitor: a cookie kept from one answer would go out with the
+            # next visitor's post.
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+        )
+
+    def _client(self) -> httpx.AsyncClient:
+        if self._http.is_closed:
+            self._http = self._new_client()
+        return self._http
 
     async def _serve_script(self) -> Response:
         script = await self._current_script()
@@ -174,14 +199,14 @@ class LuxAnalytics:
         if self.enabled and idle and self._script_due <= self._now():
             self._script_due = self._now() + RETRY_SECONDS
             self._asking = asyncio.create_task(self._fetch_script())
-        if not self._script and self._asking is not None:
+        if not self._script and self._asking is not None and not self._asking.done():
             await asyncio.wait({self._asking}, timeout=MAX_SCRIPT_SECONDS)
         return self._script
 
     async def _fetch_script(self) -> None:
         give_up_at = self._now() + MAX_SCRIPT_SECONDS
         try:
-            async with self._http.stream("GET", self._script_url, timeout=2) as answer:
+            async with self._client().stream("GET", self._script_url, timeout=2) as answer:
                 kind = answer.headers.get("content-type", "")
                 if not answer.is_success or "javascript" not in kind:
                     logger.warning(
@@ -220,12 +245,17 @@ class LuxAnalytics:
         if address is None:
             # LuxAnalytics refuses a post without one.
             logger.warning("A visit is not counted: no valid visitor address")
-        elif self._sending < MAX_SENDING:
-            self._sending += 1
+            return Response(status_code=204)
+        line = _network(address, 48)
+        own = self._sending.get(line, 0)
+        if own < MAX_SENDING_EACH and sum(self._sending.values()) < MAX_SENDING:
+            self._sending[line] = own + 1
             try:
                 await self._send(request, body, address)
             finally:
-                self._sending -= 1
+                self._sending[line] -= 1
+                if not self._sending[line]:
+                    del self._sending[line]
         return Response(status_code=204)
 
     def _over_limit(self, address: str) -> bool:
@@ -233,9 +263,10 @@ class LuxAnalytics:
         if minute != self._minute:
             self._minute = minute
             self._posts = {}
-        posts = self._posts.get(address, 0)
+        visitor = _network(address, 64)
+        posts = self._posts.get(visitor, 0)
         if posts or len(self._posts) < MAX_VISITORS_COUNTED:
-            self._posts[address] = posts + 1
+            self._posts[visitor] = posts + 1
         return posts >= MAX_POSTS
 
     async def _send(self, request: Request, body: bytes, address: str) -> None:
@@ -249,7 +280,7 @@ class LuxAnalytics:
             b"X-Visitor-Address": address.encode("latin-1", "replace"),
         }
         try:
-            async with self._http.stream(
+            async with self._client().stream(
                 "POST", self._visits_url, content=body, headers=headers
             ) as answer:
                 if answer.status_code == httpx.codes.NO_CONTENT:

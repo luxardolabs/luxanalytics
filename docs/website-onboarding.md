@@ -34,7 +34,7 @@ Two files copied from this repository, and three small functions of the site's o
 1. **The routes' surroundings.** Leave `/_lx/e` out of a cross-site check that asks for a token, because the script has none. Leave both routes out of any visit count the site already keeps. The limit of 120 posts a minute for each visitor is in the module.
 1. **The content policy.** `connect-src 'self'` needs no change. `script-src` must allow a script from the site's own domain.
 1. **The tag.** `{{ luxanalytics.tag(request) }}` in the `<head>` of every layout, the error pages' included.
-1. **Pages to leave out.** Admin pages, pages only a signed-in admin is shown, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. That includes the 404 a mangled link gives: its path still holds the secret, so look for the word anywhere in the path and in any case. Query strings are never sent, but paths are.
+1. **Pages to leave out.** Admin pages, pages only a signed-in admin is shown, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. That includes the 404 a mangled link gives: its path still holds the secret, so look for the word anywhere in the path and in any case. Query strings are never sent, but paths are. Links to and from these pages load in full: `hx-boost` or a client-side router keeps the tag of the page before (`hx-boost="false"` on the link).
 1. **Consent.** Load the consent file on every page, and send it `analytics-accepted`, `analytics-declined` or `analytics-withdrawn` when the visitor answers. The server tells the last two apart: it is a withdrawal when the recorded answer was yes.
    - A first decline stores nothing. There is nothing to withdraw.
    - `has_consent` is true for a recorded yes alone. No answer, an unreadable one and an older one are all a no.
@@ -88,7 +88,7 @@ In a browser, on development:
 
 An automated browser is not counted, and nothing says so: the script does not start where `navigator.webdriver` is true, and LuxAnalytics answers 204 to a headless browser's user agent and drops its post. A browser test that expects a visit sets both as an ordinary browser has them.
 
-If nothing arrives, the host is missing from the website's list, the DSN is another website's, the website is not active, or there was no valid visitor address. The site's log has a warning from the module, and LuxAnalytics' log one that says which.
+If nothing arrives, look in the site's own log first: without a valid visitor address the module sends nothing and says so there. Otherwise the host is missing from the website's list, the DSN is another website's, or the website is not active, and LuxAnalytics logs a warning that says which.
 
 ## Hand back
 

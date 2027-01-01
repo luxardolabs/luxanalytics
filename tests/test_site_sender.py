@@ -5,6 +5,7 @@ import asyncio
 import base64
 import gc
 import importlib.util
+import ipaddress
 import itertools
 import logging
 import os
@@ -14,7 +15,6 @@ import runpy
 import ssl
 import sys
 import time
-import traceback
 import warnings
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -350,7 +350,7 @@ def _peer(request: Request) -> str | None:
 def _crowd() -> Callable[[Request], str]:
     """Every post from a visitor of its own, so the limit for each visitor stays out of it."""
     visitors = itertools.count()
-    return lambda _: f"2001:db8::{next(visitors):x}"
+    return lambda _: str(ipaddress.ip_address("198.18.0.0") + next(visitors))
 
 
 @pytest.fixture
@@ -1170,8 +1170,10 @@ def test_a_dsn_that_could_only_fail_is_refused_at_the_start_and_not_repeated(
 ) -> None:
     with pytest.raises(ValueError, match="DSN must be empty or") as refusal:
         start(dsn)
-    told = "".join(traceback.format_exception(refusal.value))
-    assert "sekret" not in told.replace(f'"{dsn}"', "")
+    told: BaseException | None = refusal.value
+    while told is not None:
+        assert "sekret" not in str(told)
+        told = told.__cause__ or told.__context__
 
 
 async def test_the_guides_site_runs_as_it_is_printed(
