@@ -1396,7 +1396,7 @@ async def test_a_page_is_sent_by_its_route_and_never_by_its_ids(
         FAKE_DSN, transport=httpx.MockTransport(analytics), pages_by_route=True
     )
     transport = ASGITransport(app=_product(example), root_path=root)
-    event = {"path": root + address, "file": root + address, "label": "Signed up"}
+    event = {"path": root + address, "file": f"{root}/static/a.pdf", "label": "Sent"}
     other = {"path": root + address, "file": "cdn.example.com"}
     body = {"visitor_id": "v", "events": [event, other]}
     async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
@@ -1405,7 +1405,7 @@ async def test_a_page_is_sent_by_its_route_and_never_by_its_ids(
     [post] = sent
     assert post["visitor_id"] == "v"
     assert post["events"] == [
-        {"path": name, "file": name, "label": "Signed up"},
+        {"path": name, "file": "/static/{file}", "label": "Sent"},
         {"path": name, "file": "cdn.example.com"},
     ]
 

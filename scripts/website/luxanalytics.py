@@ -56,7 +56,7 @@ VISITS_ROUTE = "luxanalytics.visits"
 MAX_BODY = 64 * 1024
 # What the different addresses of one post may come to. The script sends 2,000 characters of a page's
 # and 500 of a file's. Some routes take ever longer to match with an address' length.
-MAX_ADDRESSES = 8000
+MAX_ADDRESSES = 4000
 # Posts one visitor may make in a minute, counted by each of the site's processes for itself.
 MAX_POSTS = 120
 MAX_VISITORS_COUNTED = 20_000
@@ -86,6 +86,7 @@ UNKNOWN_PAGE = "/{unknown}"
 # redirect to an address that is none (InvalidURL, or a ValueError). TimeoutError is an OSError.
 _NO_ANSWER = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 _NOT_AN_ADDRESS = (httpx.InvalidURL, ValueError)
+_NOT_A_POST = (AttributeError, KeyError, RecursionError, TypeError, ValueError)
 
 _DSN = re.compile(
     r"https?://[\w.~-]+@(?:[\w.-]+|\[[0-9a-f:.]+\])(?::\d+)?/api/v2/web/[\w-]+/events",
@@ -142,8 +143,20 @@ class _Named:
 
 def _pattern(path: str) -> tuple[str, str]:
     """A route's path as a pattern without names, which a mounted app can repeat, and its name."""
-    pattern, name, _ = compile_path(path)
-    return re.sub(r"\(\?P<\w+>", "(?:", pattern.pattern[1:-1]), name
+    _, name, convertors = compile_path(path)
+    # Text and parameters by turns.
+    pieces = re.split(r"\{(\w+)\}", name)
+    return "".join(
+        f"({convertors[piece].regex})" if n % 2 else re.escape(piece)
+        for n, piece in enumerate(pieces)
+    ), name
+
+
+def _serves_files(app: Any) -> bool:
+    """Whether it is a directory, behind any middleware of its own."""
+    while app is not None and not isinstance(app, StaticFiles):
+        app = getattr(app, "app", None)
+    return app is not None
 
 
 def _named(
@@ -159,12 +172,12 @@ def _named(
             yield from _named(inner, above + path, called + name)
         elif isinstance(route, Host):
             # An app with a host of its own answers all there is on it.
-            yield _Named(re.compile(""), UNKNOWN_PAGE, rest=True, host=route)
+            yield _Named(re.compile(above), UNKNOWN_PAGE, rest=True, host=route)
         elif isinstance(route, Mount):
             path, name = _pattern(route.path)
             path, name = above + path, called + name
             yield from _named(route.routes, path, name)
-            files = isinstance(route.app, StaticFiles)
+            files = _serves_files(route.app)
             rest = f"{name}/{{file}}" if files else UNKNOWN_PAGE
             yield _Named(re.compile(f"{path}/"), rest, rest=True)
         elif isinstance(getattr(route, "path", None), str) and not isinstance(
@@ -173,7 +186,9 @@ def _named(
             path, name = _pattern(route.path)
             methods = getattr(route, "methods", None) or ("GET",)
             whole = re.compile(f"{above}{path}$")
-            yield _Named(whole, called + name, form="GET" not in methods)
+            # A browser opens a page with one of these two.
+            if "GET" in methods or "POST" in methods:
+                yield _Named(whole, called + name, form="GET" not in methods)
 
 
 def _apart(sending: Coroutine[None, None, None]) -> asyncio.Task[None]:
@@ -213,7 +228,6 @@ class LuxAnalytics:
         self._may_count = may_count
         self._has_consent = has_consent
         self._pages_by_route = pages_by_route
-        self._pages: list[_Named] = []
         self._now = clock
         self._asking: asyncio.Task[None] | None = None
         self._under_way: set[asyncio.Task[None]] = set()
@@ -262,6 +276,7 @@ class LuxAnalytics:
         self._script = b""
         self._script_due = float("-inf")
         self._asking = None
+        self._pages: list[_Named] = []
         self._sending: dict[str, int] = {}
         self._minute = 0
         self._posts: dict[str, int] = {}
@@ -292,10 +307,11 @@ class LuxAnalytics:
         prefix = scope.get("app_root_path", scope.get("root_path", "")).rstrip("/")
         return prefix, scope.get("router") or scope.get("app")
 
-    def page_name(self, request: Request, address: str) -> str:
+    def page_name(self, request: Request, address: str, *, file: bool = False) -> str:
         """An address by the route that answers it: /stations/42/wind is /stations/{station_id}/wind.
 
         The name is all the site's own code. Nothing of the address is in it, whatever it holds.
+        A `file` is never the answer to a form.
         """
         prefix, outermost = self._outermost(request)
         if not self._pages:
@@ -312,7 +328,7 @@ class LuxAnalytics:
                 continue
             if page.form:
                 # Its page stays at its address, which a page to open can have as well.
-                form = form or page.name
+                form = form or (None if file else page.name)
             elif page.rest:
                 return form or page.name
             else:
@@ -327,16 +343,19 @@ class LuxAnalytics:
             # A download, or the script an error was in, which can be the page itself. An error in
             # another site's script has that site's host here.
             files = [e for e in events if e.get("file", "").startswith("/")]
-            addresses = {e["path"] for e in events} | {e["file"] for e in files}
-            if sum(map(len, addresses)) > MAX_ADDRESSES:
+            pages = {e["path"] for e in events}
+            saved = {e["file"] for e in files}
+            if sum(map(len, pages)) + sum(map(len, saved)) > MAX_ADDRESSES:
                 return None
-            names = {each: self.page_name(request, each) for each in addresses}
-            for event in files:
-                event["file"] = names[event["file"]]
+            # Each once, however many events are of it.
+            named = {each: self.page_name(request, each) for each in pages}
             for event in events:
-                event["path"] = names[event["path"]]
+                event["path"] = named[event["path"]]
+            named = {each: self.page_name(request, each, file=True) for each in saved}
+            for event in files:
+                event["file"] = named[event["file"]]
             return json.dumps(post).encode()
-        except AttributeError, KeyError, RecursionError, TypeError, ValueError:
+        except _NOT_A_POST:
             return None
 
     async def close(self) -> None:

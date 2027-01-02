@@ -10,7 +10,7 @@ The site serves the beacon from its own domain, so a `connect-src 'self'` conten
 
 The site's app serves the script and passes the visits on, so nothing in front of it changes. What to build around it, and how to prove it works, is in [website-onboarding.md](website-onboarding.md). It needs one setting, the website's **DSN** from its panel. It is a secret: it stays on the server, never in a page or a log.
 
-**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and says what a page's `<head>` gets. The app it runs in, not only its tests, needs Starlette 0.35 or later (an earlier one shortens the path of a page in a mounted app), `httpx`, and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions, plain ones and not `async`:
+**1. The module.** Copy [scripts/website/luxanalytics.py](../scripts/website/luxanalytics.py) into a FastAPI app, unchanged. It answers `/_lx/b.js` with the script, passes a visitor's post to `/_lx/e` on, and says what a page's `<head>` gets. The app it runs in, not only its tests, needs Python 3.11, Starlette 0.35 or later (an earlier one shortens the path of a page in a mounted app), `httpx`, and `anyio` 4.16.0 or later (`httpx` installs it; an earlier one can leave a connection open when connecting takes as long as the limit). What belongs to the site goes in through three functions, plain ones and not `async`:
 
 ```python
 import os
