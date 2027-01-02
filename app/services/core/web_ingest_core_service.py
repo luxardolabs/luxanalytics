@@ -4,7 +4,7 @@ import logging
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
+from app.core.constants import SCREEN_SHOWN, SCRIPT_FAILED, VISITOR_NOT_KEPT
 from app.core.geoip import Location, locate
 from app.core.telemetry import create_service_span
 from app.core.user_agent import Browser, browser_from
@@ -23,6 +23,7 @@ _EVENT_NAMES = {
     "action": "action_performed",
     "rage_click": "rage_clicked",
     "error": SCRIPT_FAILED,
+    "shown": SCREEN_SHOWN,
 }
 _NOT_PROPERTIES = {"id", "type", "timestamp", "path"}
 
@@ -87,7 +88,8 @@ class WebIngestCoreService:
                     "id": event.id,
                     "name": _EVENT_NAMES[event.type],
                     "timestamp": event.timestamp,
-                    "session_id": batch.session_id,
+                    # A screen visits nothing, so it is in no visit.
+                    "session_id": None if event.type == "shown" else batch.session_id,
                     "metadata": _metadata(batch, event, host, browser, location),
                 }
                 for event in batch.events

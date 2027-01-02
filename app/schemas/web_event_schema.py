@@ -115,7 +115,15 @@ class WebEvent(BaseModel):
 
     id: Identifier
     type: Literal[
-        "view", "leave", "link", "download", "form", "action", "rage_click", "error"
+        "view",
+        "leave",
+        "link",
+        "download",
+        "form",
+        "action",
+        "rage_click",
+        "error",
+        "shown",
     ]
     view_id: Identifier
     timestamp: str = Field(max_length=40, description="ISO8601 timestamp string")
@@ -138,6 +146,8 @@ class WebEvent(BaseModel):
     lcp_ms: Milliseconds = None
     inp_ms: Milliseconds = None
     cls: LayoutShift = None
+    # A `shown`: how long the page was up on a screen with nobody at it, since the last one.
+    shown_ms: Milliseconds = None
 
     # The name the site gave an action, link, download or form.
     label: Label | None = None

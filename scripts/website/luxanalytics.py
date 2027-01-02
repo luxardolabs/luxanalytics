@@ -11,6 +11,7 @@ Copy this file into a FastAPI site unchanged. What belongs to the site is passed
         has_consent=...,  # whether this visitor agreed to analytics
         pages_by_route=True,  # a product whose addresses hold ids or names; a public site leaves it out
     )
+    # is_screen=...: whether this page is on a screen with nobody at it, such as a kiosk.
     # In the outermost app, without a prefix, before the site's own routes and mounts.
     app.include_router(luxanalytics.router)
 
@@ -203,6 +204,9 @@ class Tag:
 
     src: str  # where the script is: the mark holds it, so that accepting analytics can add it
     counted: bool  # the visitor agreed, so the script is there from the start
+    screen: bool = (
+        False  # nobody is at it: only what it shows is counted, and for how long
+    )
 
 
 class LuxAnalytics:
@@ -215,18 +219,23 @@ class LuxAnalytics:
         visitor_address: Callable[[Request], str | None],
         may_count: Callable[[Request], bool],
         has_consent: Callable[[Request], bool],
+        is_screen: Callable[[Request], bool] = lambda _: False,
         pages_by_route: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         # Calling an async one gives a coroutine, which would pass for a yes.
         if any(
-            map(inspect.iscoroutinefunction, (visitor_address, may_count, has_consent))
+            map(
+                inspect.iscoroutinefunction,
+                (visitor_address, may_count, has_consent, is_screen),
+            )
         ):
-            raise TypeError("LuxAnalytics' three functions are plain ones, not async")
+            raise TypeError("LuxAnalytics' functions are plain ones, not async")
         self._visitor_address = visitor_address
         self._may_count = may_count
         self._has_consent = has_consent
+        self._is_screen = is_screen
         self._pages_by_route = pages_by_route
         self._now = clock
         self._asking: asyncio.Task[None] | None = None
@@ -298,7 +307,11 @@ class LuxAnalytics:
         except NoMatchFound:
             logger.warning("No page is counted: the router is not in the outermost app")
             return None
-        return Tag(src=src, counted=self._has_consent(request) is True)
+        return Tag(
+            src=src,
+            counted=self._has_consent(request) is True,
+            screen=self._is_screen(request) is True,
+        )
 
     def _outermost(self, request: Request) -> tuple[str, Any]:
         """The prefix a proxy takes off, and the outermost app's routes. Never the prefix of a

@@ -20,6 +20,7 @@
         if (!mark) return;
         var tag = document.createElement('script');
         tag.src = mark.content;
+        tag.toggleAttribute('data-lx-screen', mark.hasAttribute('data-lx-screen'));
         document.head.append(tag);
     });
 
@@ -32,6 +33,7 @@
         try {
             localStorage.removeItem('lx_visitor');
             localStorage.removeItem('lx_session');
+            localStorage.removeItem('lx_screen');
             localStorage.setItem('lx_withdrawn', '1');
         } catch { /* no storage, so no id was kept either */ }
     }

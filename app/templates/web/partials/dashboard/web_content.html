@@ -113,4 +113,26 @@
 {% endif %}
 
 {% endif %}
+
+{# ── Screens with nobody at them ── #}
+{% if screens %}
+<div class="mt-6">
+{% call analytics_card("Screens") %}
+    <p class="text-xs text-fg-subtle mb-3">Pages on a kiosk or a wall, with nobody at them. They are in no other figure here. {{ screens.screens | number_format }} {{ "screen" if screens.screens == 1 else "screens" }} showed pages for {{ screens.hours }} hours.</p>
+    <div class="h-[200px] relative mb-4">
+        <canvas id="web-screens-chart" role="img" aria-label="Screens on, by day"
+                data-chart-config='{{ screens_chart_config | tojson_safe }}'></canvas>
+    </div>
+    {% call data_table(["Page", {"label": "Screens", "class": "text-right"}, {"label": "Hours shown", "class": "text-right"}]) %}
+        {% for path, count, hours in screens.pages %}
+        <tr class="hover:bg-surface-10/50 transition-colors">
+            {% call td() %}<span class="block max-w-xl truncate text-fg font-medium" title="{{ path }}">{{ path }}</span>{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ count | number_format }}{% endcall %}
+            {% call td(class="text-right tabular-nums") %}{{ hours }}{% endcall %}
+        </tr>
+        {% endfor %}
+    {% endcall %}
+{% endcall %}
+</div>
+{% endif %}
 {% endif %}

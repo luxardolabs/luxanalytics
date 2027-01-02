@@ -102,6 +102,17 @@ class TimelinePoint(BaseModel):
     views: int
 
 
+class ScreensShown(BaseModel):
+    """What the website's screens with nobody at them showed (docs/adrs/008)."""
+
+    screens: int
+    hours: float
+    # (the day, the screens on that day), a day with none too.
+    days: list[tuple[datetime, int]]
+    # (page, screens, hours), the longest shown first.
+    pages: list[tuple[str, int, float]]
+
+
 class WebsiteVisit(BaseModel):
     """One visit: how it arrived, where it began and ended, how much it did."""
 

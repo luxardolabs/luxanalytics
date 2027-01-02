@@ -15,6 +15,7 @@ from typing import Any
 from sqlalchemy import (
     ColumnElement,
     CompoundSelect,
+    DateTime,
     Integer,
     Result,
     Row,
@@ -30,6 +31,7 @@ from sqlalchemy import (
     desc,
     func,
     literal,
+    null,
     select,
     true,
     union_all,
@@ -37,13 +39,15 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.base import ReadOnlyColumnCollection
 
-from app.core.constants import VISITOR_NOT_KEPT
+from app.core.constants import SCREEN_SHOWN, VISITOR_NOT_KEPT
 from app.crud._event_predicates import (
     ACTION_NAMES,
     ACTIONS,
+    PATH_LENGTH,
     Conditions,
     action_done,
     bucket_of,
+    number_or_null,
 )
 from app.crud._planning import never_row_by_row
 from app.models.event_model import Event
@@ -654,6 +658,45 @@ class WebCRUD:
             .limit(PAGES_SHOWN + 1)
         )
         return list((await _read(db, query)).all())
+
+    async def screens_shown(
+        self, db: AsyncSession, selection: WebSelection
+    ) -> list[Row[Any]]:
+        """(day, path, screens, milliseconds) of the pages on screens with nobody at them: for each
+        day (no path), for each of the PAGES_SHOWN pages longest up (no day), and in all (neither)."""
+        shown = (
+            select(
+                bucket_of("1day", Event.received_at).label("day"),
+                func.left(Event.properties["screen"].astext, PATH_LENGTH).label("path"),
+                Event.device_id,
+                number_or_null(Event.properties["shown_ms"].astext).label("ms"),
+            )
+            .where(
+                Event.app_id == selection.app_id,
+                Event.name == SCREEN_SHOWN,
+                *([Event.received_at >= selection.start] if selection.start else []),
+                Event.received_at < selection.end,
+            )
+            .offset(0)
+            .subquery("shown")
+        )
+        figures = (
+            func.count(func.distinct(shown.c.device_id)).label("screens"),
+            func.coalesce(func.sum(shown.c.ms), 0).label("ms"),
+        )
+        no_day = cast(null(), DateTime(timezone=True)).label("day")
+        no_path = cast(null(), Text).label("path")
+        days = select(shown.c.day, no_path, *figures).group_by(shown.c.day)
+        pages = (
+            select(no_day, shown.c.path, *figures)
+            .where(shown.c.path.isnot(None))
+            .group_by(shown.c.path)
+            .order_by(desc("ms"), shown.c.path)
+            .limit(PAGES_SHOWN)
+            .subquery("pages")
+        )
+        ever = select(no_day, no_path, *figures)
+        return list((await _read(db, union_all(days, select(pages), ever))).all())
 
 
 web_crud = WebCRUD()

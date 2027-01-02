@@ -567,7 +567,7 @@ def test_the_beacon_reports_what_a_visitor_did_and_nothing_they_wrote(
     assert _events(batches, "leave")[0]["scroll_pct"] == 100
     # The status is the browser's to report, and not every browser does.
     assert view.get("status") in (404, None)
-    assert {b["beacon_version"] for b in batches} == {1}
+    assert {b["beacon_version"] for b in batches} == {2}
     assert "s3cret" not in json.dumps(batches)
 
 
@@ -1009,3 +1009,65 @@ def test_an_ignored_browser_is_not_counted_until_it_is_let_back_in(
     with page.expect_response(f"{SITE}/_lx/e"):
         page.goto(f"{SITE}/counted")
     assert [e["path"] for b in batches[sent:] for e in b["events"]] == ["/counted"]
+
+
+SCREEN_PAGE = SITE_PAGE.replace(
+    "<script defer", "<script defer data-lx-screen"
+).replace("</button>", '</button><a href="/wall">Wall</a>')
+
+
+def test_a_screen_sends_only_what_it_showed_and_for_how_long(anon_page: Page) -> None:
+    """From page to page, a quarter of an hour together."""
+    page = anon_page
+    page.clock.install()
+    batches = _beacon_site(page, html=SCREEN_PAGE)
+    for path in ("/rain", "/wall") * 3:
+        page.goto(f"{SITE}{path}")
+        page.get_by_role("button", name="Next").click()
+        page.clock.run_for(120_000)
+    assert batches == []
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.clock.run_for(300_000)
+    [batch] = batches
+    assert {(e["type"], e["path"]) for e in batch["events"]} == {
+        ("shown", "/rain"),
+        ("shown", "/wall"),
+    }
+    shown = {e["path"]: e["shown_ms"] / 60_000 for e in batch["events"]}
+    assert 5 <= shown["/rain"] <= 7
+    assert 8 <= shown["/wall"] <= 11
+    assert "lx_session" not in page.evaluate("Object.keys(localStorage)")
+    page.evaluate("window.lxForget()")
+    assert page.evaluate("Object.keys(localStorage)") == ["lx_withdrawn"]
+    page.clock.run_for(1_800_000)
+    assert len(batches) == 1
+
+
+def test_accepting_on_a_screen_starts_it_as_one(anon_page: Page) -> None:
+    page = anon_page
+    page.clock.install()
+    mark = '<meta name="lx-beacon"'
+    batches = _consent_site(page, CONSENT_PAGE.replace(mark, f"{mark} data-lx-screen"))
+    page.goto(f"{SITE}/wall")
+    _answer(page, "analytics-accepted")
+    page.wait_for_function("window.lxCounting")
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.clock.run_for(960_000)
+    assert {e["type"] for b in batches for e in b["events"]} == {"shown"}
+
+
+def test_a_page_left_open_is_a_visit_for_each_day(anon_page: Page) -> None:
+    page = anon_page
+    page.clock.install()
+    batches = _beacon_site(page)
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.goto(f"{SITE}/first")
+    for _ in range(3 * 24 * 2):
+        page.clock.run_for(1_800_000)
+    page.wait_for_timeout(200)
+    views = _events(batches, "view")
+    assert 3 <= len(views) <= 4
+    assert len({b["session_id"] for b in batches}) == len(views)
+    hours = sum(e["visible_ms"] for e in _events(batches, "leave")) / 3_600_000
+    assert 71 <= hours <= 72.1
+    assert all(e["visible_ms"] <= 1_200_100 for e in _events(batches, "leave"))

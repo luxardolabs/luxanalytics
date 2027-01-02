@@ -198,12 +198,18 @@ class WebViewService:
                     **page,
                     "requires_website": not websites,
                     "websites": websites,
+                    "screens": None,
                 }
             if kind is not AppKind.WEB:
                 return {**page, "requires_website": True, "websites": []}
             selection = web_selection(self._address, self._app_id)
             summary = await self._web.summary(selection)
-            shown = {**page, "requires_website": False, "websites": []}
+            shown = {
+                **page,
+                "requires_website": False,
+                "websites": [],
+                **await self._screens(selection),
+            }
             if not summary.views:
                 return {**shown, "summary": summary}
             before = await self._web.summary_before(selection)
@@ -291,6 +297,22 @@ class WebViewService:
                     self._app_id,
                 ),
             }
+
+    async def _screens(self, selection: WebSelection) -> Context:
+        """The screens with nobody at them, for a page that no filter narrows to some visits."""
+        screens = (
+            None if selection.filters else await self._web.screens_shown(selection)
+        )
+        if screens is None:
+            return {"screens": None}
+        return {
+            "screens": screens,
+            "screens_chart_config": timeline_chart_config(
+                [day.isoformat() for day, _ in screens.days],
+                [count for _, count in screens.days],
+                "Screens on",
+            ),
+        }
 
     async def _websites(self) -> list[Context]:
         """Every website with its visits in the range, the most visited first."""

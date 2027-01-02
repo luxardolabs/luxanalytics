@@ -24,6 +24,8 @@ What to track is the site owner's decision, so settle it before anything is buil
 
 1. **What they want to learn.** The rest follows from it: which pages bring people in, what people use once they are in, where they give up.
 1. **Which pages count, and which do not.** Count every page unless there is a reason not to. In a product with sign-in, the signed-in pages are most of it. Name each group of pages left out, and why.
+1. **Whether it has screens with nobody at them,** such as kiosks or displays on a wall. Propose whether to count them, and how the site knows one (`is_screen`): they are shown apart, by the hours each page was up.
+1. **Who is asked, and when,** in a product with sign-in: the consent question at sign-up or at the first sign-in after it, and for a screen when someone sets it up. A yes is recorded with the account, and the page's cookie follows it on each browser.
 1. **What a page is called.** A product whose addresses hold ids, tokens or customers' names sends each page by its route (`pages_by_route=True`): `/stations/{station_id}/{page}`. Show the owner the names, and which pages would share one.
 1. **Which actions get a name.** A page view says that a page was opened, not that anything came of it. Propose the handful that matter to the business, such as "Signed up", "Invited a user" or "App Store", each with the button or form it is on.
 1. **Whether their own visits count,** and their team's and the admin area's.

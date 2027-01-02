@@ -45,6 +45,8 @@ from app.models.app_model import App
 from app.models.device_model import Device
 from app.models.enum_model import AppKind
 from app.models.event_model import Event
+from app.models.page_view_model import PageView
+from app.models.visit_model import Visit
 
 pytestmark = pytest.mark.db
 
@@ -1461,3 +1463,37 @@ async def test_luxanalytics_keeps_a_page_by_its_route(
     for event in events:
         page = (event.properties or {})["screen"]
         assert page == "/wx/{tenant}/stations/{station_id}/{page}"
+
+
+# ── a screen with nobody at it ──
+
+
+@pytest.mark.parametrize("answer", [True, False, "yes", None])
+def test_a_page_says_that_it_is_on_a_screen(
+    start: Callable[..., Example], answer: object
+) -> None:
+    example = start(FAKE_DSN, is_screen=lambda _: answer)
+    scope = {"type": "http", "headers": [], "app": _shop(example)}
+    printed = Environment(autoescape=True).from_string(HEAD.read_text())
+    page = printed.render(luxanalytics_tag=example.tag(Request(scope)))
+    assert page.count(" data-lx-screen>") == (2 if answer is True else 0)
+    assert page.count('"/_lx/b.js"') == 2
+
+
+async def test_what_a_screen_shows_is_stored_without_a_visit(
+    client: AsyncClient, db: AsyncSession, site: App, start: Callable[..., Example]
+) -> None:
+    example = start(_dsn(site))
+    example._transport = client._transport
+    batch = _batch()
+    batch["events"] = [
+        batch["events"][0] | {"type": "shown", "path": "/wall", "shown_ms": 900_000.4}
+    ]
+    async with _browser(example) as browser:
+        await browser.post("/_lx/e", json=batch, headers=BROWSER)
+    [event] = (await db.execute(select(Event))).scalars()
+    assert (event.name, event.session_id) == ("screen_shown", None)
+    assert event.device_id == batch["visitor_id"]
+    assert (event.properties or {})["shown_ms"] == "900000"
+    for table in (Visit, PageView):
+        assert await db.scalar(select(func.count()).select_from(table)) == 0

@@ -55,7 +55,7 @@ async def _store(
     path: str,
     *,
     visitor: str = "ann",
-    visit: str = "visit-1",
+    visit: str | None = "visit-1",
     at: datetime | None = None,
     after: int = 0,
     app_id: str = SITE,
@@ -523,3 +523,55 @@ async def test_a_deleted_website_still_shows_its_visits(
     await db.flush()
     page = await dashboard_client.get(f"/dashboard/web/content?app_id={SITE}")
     assert "/kept" in page.text
+
+
+# ── screens with nobody at them ──
+
+
+async def _shown(
+    db: AsyncSession, path: str, screen: str, minutes: float, **event: Any
+) -> None:
+    ms = minutes * 60_000
+    await _store(
+        db, "screen_shown", path, visitor=screen, visit=None, shown_ms=str(ms), **event
+    )
+
+
+async def test_screens_are_counted_apart_from_people(
+    dashboard_client: AsyncClient, db: AsyncSession, site: App
+) -> None:
+    await _view(db, "/", visitor="ann", visit="a1")
+    people = await WebAnalyticsCoreService(db).summary(last_hours(SITE, 24 * 7))
+    days_ago = START - timedelta(days=3)
+    await _shown(db, "/wall", "kiosk-1", 90, at=days_ago)
+    await _shown(db, "/wall", "kiosk-1", 30)
+    await _shown(db, "/wall", "kiosk-2", 60)
+    await _shown(db, "/rain", "kiosk-2", 12)
+    await _shown(db, "/wall", "kiosk-9", 600, at=START - timedelta(days=30))
+    service = WebAnalyticsCoreService(db)
+
+    assert await service.summary(last_hours(SITE, 24 * 7)) == people
+    assert [page["path"] for page in await service.pages(last_hours(SITE, 0))] == ["/"]
+    shown = await service.screens_shown(last_hours(SITE, 24 * 7))
+    assert shown is not None
+    assert (shown.screens, shown.hours) == (2, 3.2)
+    assert shown.pages == [("/wall", 2, 3.0), ("/rain", 1, 0.2)]
+    assert shown.days[0][1] == 1
+    assert sum(count for _, count in shown.days) == 3
+    assert len(shown.days) >= 4, "the days with none are there too"
+
+    page = (await dashboard_client.get(f"/dashboard/web?app_id={SITE}&hours=168")).text
+    assert "2 screens showed pages for" in page
+    assert "web-screens-chart" in page
+    saw = (await dashboard_client.get(f"/dashboard/web?app_id={SITE}&saw=%2F")).text
+    assert "web-screens-chart" not in saw
+
+
+async def test_a_website_of_screens_alone_shows_them(
+    dashboard_client: AsyncClient, db: AsyncSession, site: App
+) -> None:
+    assert await WebAnalyticsCoreService(db).screens_shown(last_hours(SITE, 24)) is None
+    await _shown(db, "/wall", "kiosk-1", 30)
+    page = (await dashboard_client.get(f"/dashboard/web?app_id={SITE}")).text
+    assert "No Visits" in page
+    assert "1 screen showed pages for" in page

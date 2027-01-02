@@ -7,7 +7,7 @@ from sqlalchemy import Date, Row, and_, cast, delete, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import SCRIPT_FAILED, VISITOR_NOT_KEPT
+from app.core.constants import SCREEN_SHOWN, SCRIPT_FAILED, VISITOR_NOT_KEPT
 from app.crud._website_lock import share_website
 from app.db.soft_delete import INCLUDE_DELETED
 from app.models.app_model import App
@@ -109,7 +109,7 @@ class RetentionCRUD:
             Event.received_at >= _day_start(day),
             Event.received_at < _day_start(day + timedelta(days=1)),
         )
-        by_someone = Event.name != SCRIPT_FAILED
+        by_someone = Event.name.not_in((SCRIPT_FAILED, SCREEN_SHOWN))
         totals = (
             await db.execute(
                 select(

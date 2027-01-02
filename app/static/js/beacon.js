@@ -6,6 +6,8 @@
 // host, a file's path, a name the site gave an action, a form sent, a rage click, a script error's
 // type and place), and two random ids kept in localStorage. Never a query string, fragment, title,
 // cookie, link address or text, anything typed, or an error's message.
+// On a screen with nobody at it (the tag's data-lx-screen: a kiosk, a display on a wall) none of that is
+// sent, only which pages were up and for how long, a few times an hour.
 // The site prints the script tag only for a visitor it may count. window.lxForget(), for a visitor
 // who withdraws consent, ends the counting, removes the ids and leaves a mark: a page printed before
 // the withdrawal still holds the tag, and Back or a prefetch can start it afterwards. The site
@@ -15,11 +17,12 @@
 
     var VISITOR_KEY = 'lx_visitor';
     var SESSION_KEY = 'lx_session';
+    var SCREEN_KEY = 'lx_screen';
     var WITHDRAWN_KEY = 'lx_withdrawn';
     // Set by lxIgnore() in the browsers of the site's own people. Consent does not touch it.
     var IGNORE_KEY = 'lx_ignore';
     // Rises when what is measured changes meaning, so stored events can be told apart.
-    var VERSION = 1;
+    var VERSION = 2;
 
     // Defined first, whatever the browser: the site's consent button calls it.
     window.lxForget = function() {
@@ -27,6 +30,7 @@
         try {
             localStorage.removeItem(VISITOR_KEY);
             localStorage.removeItem(SESSION_KEY);
+            localStorage.removeItem(SCREEN_KEY);
             localStorage.setItem(WITHDRAWN_KEY, '1');
         } catch { /* no storage, so no id was kept either */ }
     };
@@ -52,6 +56,10 @@
 
     var ENDPOINT = script.src.replace(/b\.js(\?.*)?$/, 'e');
     var SESSION_IDLE_MS = 30 * 60 * 1000;
+    // A page left open is a visit for each day it is. It says that it is in sight before the visit's
+    // idle time is up, or each time would begin another.
+    var SESSION_MOST_MS = 24 * 60 * 60 * 1000;
+    var STILL_OPEN_MS = 20 * 60 * 1000;
     var LONGEST_PATH = 2000;
     var UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
 
@@ -111,12 +119,14 @@
         return id;
     }
 
-    // One visit across tabs, ended by 30 idle minutes. Every call is activity.
+    // One visit across tabs, ended by 30 idle minutes or a day after it began. Every call is activity.
     function sessionId() {
         var parts = (read(SESSION_KEY) || '').split('.');
-        var fresh = /^[0-9a-f]{32}$/.test(parts[0]) && Date.now() - Number(parts[1]) < SESSION_IDLE_MS;
+        var now = Date.now();
+        var began = Number(parts[2] || parts[1]);
+        var fresh = /^[0-9a-f]{32}$/.test(parts[0]) && now - Number(parts[1]) < SESSION_IDLE_MS && now - began < SESSION_MOST_MS;
         var id = fresh ? parts[0] : randomId();
-        write(SESSION_KEY, id + '.' + Date.now());
+        write(SESSION_KEY, [id, now, fresh ? began : now].join('.'));
         return id;
     }
 
@@ -472,13 +482,70 @@
         window.addEventListener('unhandledrejection', unhandled(function(event) { failed(event.reason); }));
     }
 
+    // ── A screen with nobody at it ──
+
+    // Its pages can change every few seconds for weeks, so the time each was up is added up in the
+    // browser, from one page to the next, and sent together.
+    var SCREEN_MS = 15 * 60 * 1000;
+    var TICK_MS = 60 * 1000;
+
+    function showing() {
+        var path = location.pathname.slice(0, LONGEST_PATH);
+        var since = document.visibilityState === 'visible' ? performance.now() : null;
+
+        function kept() {
+            try {
+                var all = JSON.parse(read(SCREEN_KEY));
+                if (all && all.since <= Date.now() && all.pages) return all;
+            } catch { /* not ours: begin again */ }
+            return { since: Date.now(), pages: {} };
+        }
+
+        // `last`: this page is going, and a browser that refuses storage remembers nothing after it.
+        function add(last) {
+            if (forgotten()) return;
+            var all = kept();
+            if (since !== null) {
+                // A machine that slept was not showing anything.
+                var shown = Math.min(performance.now() - since, 2 * TICK_MS);
+                all.pages[path] = Math.round((all.pages[path] || 0) + shown);
+            }
+            since = document.visibilityState === 'visible' ? performance.now() : null;
+            visitorId();
+            if (Date.now() - all.since >= SCREEN_MS || (last && !stored)) {
+                var events = Object.keys(all.pages).map(function(each) {
+                    return { id: randomId(), type: 'shown', view_id: randomId(), timestamp: new Date().toISOString(), path: each, shown_ms: all.pages[each] };
+                });
+                while (events.length) post(randomId(), events.splice(0, MOST_QUEUED));
+                all = { since: Date.now(), pages: {} };
+            }
+            write(SCREEN_KEY, JSON.stringify(all));
+        }
+
+        setInterval(safely(function() { add(false); }), TICK_MS);
+        document.addEventListener('visibilitychange', safely(function() {
+            if (document.visibilityState === 'hidden') add(true);
+            else since = performance.now();
+        }));
+        window.addEventListener('pagehide', safely(function() { add(true); since = null; }));
+        window.addEventListener('pageshow', safely(function(event) { if (event.persisted) since = performance.now(); }));
+    }
+
     // Between the browser putting this page away whole and showing it again.
     var putAway = false;
 
     function start() {
         if (forgotten()) return;
+        if (script.hasAttribute('data-lx-screen')) return showing();
         open(true);
         watch();
+        setInterval(safely(function() {
+            if (!view || view.visibleSince === null || forgotten()) return;
+            var another = sessionId() !== view.session;
+            leave();
+            if (another) open(false);
+            else view.visibleSince = performance.now();
+        }), STILL_OPEN_MS);
 
         document.addEventListener('visibilitychange', function() {
             if (document.visibilityState === 'hidden') {

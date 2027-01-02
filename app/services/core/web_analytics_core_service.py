@@ -18,6 +18,7 @@ from app.crud.web_crud import MISSING, STEPS_SHOWN, TIMINGS, web_crud
 from app.models.visit_model import Visit
 from app.schemas.web_analytics_schema import (
     PageDwell,
+    ScreensShown,
     TimelinePoint,
     ValueVisits,
     VisitStep,
@@ -66,6 +67,10 @@ def _website_visit(visit: Visit) -> WebsiteVisit:
         place=_known(visit.city, visit.country),
         used=_known(visit.device_type, visit.browser, visit.os),
     )
+
+
+def _hours(milliseconds: float) -> float:
+    return round(milliseconds / 3_600_000, 1)
 
 
 class WebAnalyticsCoreService:
@@ -136,6 +141,27 @@ class WebAnalyticsCoreService:
                 TimelinePoint(start=start, end=next_bucket(key, start), views=views)
                 for start, views in filled_timeline(counted, key, since, until)
             ]
+
+    async def screens_shown(self, selection: WebSelection) -> ScreensShown | None:
+        """The website's screens with nobody at them; None when none was on. No filter picks one: a
+        filter picks visits, and a screen makes none."""
+        with create_service_span(
+            "WebAnalyticsCoreService", "screens_shown", app_id=selection.app_id
+        ):
+            rows = await web_crud.screens_shown(self.db, selection)
+            days = sorted((row.day, row.screens) for row in rows if row.day)
+            if not days:
+                return None
+            [ever] = [row for row in rows if not row.day and row.path is None]
+            until = selection.end - timedelta(microseconds=1)
+            return ScreensShown(
+                screens=ever.screens,
+                hours=_hours(ever.ms),
+                days=filled_timeline(days, "1day", days[0][0], until),
+                pages=[
+                    (row.path, row.screens, _hours(row.ms)) for row in rows if row.path
+                ],
+            )
 
     async def pages(self, selection: WebSelection) -> list[dict[str, Any]]:
         """The most viewed pages: views, visitors, and seconds looked at (None when no browser
