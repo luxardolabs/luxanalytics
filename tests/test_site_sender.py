@@ -1368,10 +1368,10 @@ def _product(example: Example) -> FastAPI:
         ("/", "/"),
         (
             "/wx/acme/stations/42/wind/day",
-            "/wx/{tenant}/stations/{station_id}/wind/day",
+            "/wx/{tenant}/stations/{station_id}/{page}",
         ),
-        ("/wx/acme/stations/42/a%20b", "/wx/{tenant}/stations/{station_id}/a%20b"),
-        ("/wx/%7Bpage%7D/stations/42/x", "/wx/{tenant}/stations/{station_id}/x"),
+        ("/wx/acme/stations/42/a%20b", "/wx/{tenant}/stations/{station_id}/{page}"),
+        ("/wx/%7Bpage%7D/stations/42/x", "/wx/{tenant}/stations/{station_id}/{page}"),
         ("/wx/acme/stations/42", "/wx/{tenant}/stations/{station_id}"),
         ("/wx/acme/stations/new", "/wx/{tenant}/stations/new"),
         ("/auth/magic/s3cret", "/auth/magic/{token}"),
@@ -1393,7 +1393,7 @@ async def test_a_page_is_sent_by_its_route_and_never_by_its_ids(
         return Response(204)
 
     example = start(
-        FAKE_DSN, transport=httpx.MockTransport(analytics), shown_params={"page"}
+        FAKE_DSN, transport=httpx.MockTransport(analytics), pages_by_route=True
     )
     transport = ASGITransport(app=_product(example), root_path=root)
     event = {"path": root + address, "file": root + address, "label": "Signed up"}
@@ -1402,16 +1402,17 @@ async def test_a_page_is_sent_by_its_route_and_never_by_its_ids(
     async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
         answer = await browser.post(f"{root}/_lx/e", json=body, headers=BROWSER)
     assert answer.status_code == 204
-    shown = name if name == "/{unknown}" else root + name
     [post] = sent
     assert post["visitor_id"] == "v"
     assert post["events"] == [
-        {"path": shown, "file": shown, "label": "Signed up"},
-        {"path": shown, "file": "cdn.example.com"},
+        {"path": name, "file": name, "label": "Signed up"},
+        {"path": name, "file": "cdn.example.com"},
     ]
 
 
-@pytest.mark.parametrize("names", [None, set()], ids=["control-as-it-is", "by-route"])
+@pytest.mark.parametrize(
+    "by_route", [False, True], ids=["control-as-it-is", "by-route"]
+)
 @pytest.mark.parametrize(
     "body",
     [
@@ -1421,12 +1422,14 @@ async def test_a_page_is_sent_by_its_route_and_never_by_its_ids(
         b'{"events": [{"path": 7}]}',
         b'{"events": [{"file": "/s3cret"}]}',
         b'{"events": [{"path": "/", "file": 7}]}',
-        json.dumps({"events": [{"path": "/"}] * 21}).encode(),
+        json.dumps(
+            {"events": [{"path": f"/{n}" + "x" * 1999} for n in range(5)]}
+        ).encode(),
         b"[" * 60_000,
     ],
 )
 async def test_a_post_whose_pages_cannot_be_named_goes_no_further(
-    start: Callable[..., Example], body: bytes, names: set[str] | None
+    start: Callable[..., Example], body: bytes, by_route: bool
 ) -> None:
     sent: list[bytes] = []
 
@@ -1435,22 +1438,17 @@ async def test_a_post_whose_pages_cannot_be_named_goes_no_further(
         return Response(204)
 
     example = start(
-        FAKE_DSN, transport=httpx.MockTransport(analytics), shown_params=names
+        FAKE_DSN, transport=httpx.MockTransport(analytics), pages_by_route=by_route
     )
     async with _browser(example) as browser:
         answer = await browser.post("/_lx/e", content=body, headers=BROWSER)
-    assert (answer.status_code, sent) == (204, [body] if names is None else [])
-
-
-def test_one_name_is_no_collection_of_names(start: Callable[..., Example]) -> None:
-    with pytest.raises(TypeError, match="collection of names"):
-        start(FAKE_DSN, shown_params="slug")
+    assert (answer.status_code, sent) == (204, [] if by_route else [body])
 
 
 async def test_luxanalytics_keeps_a_page_by_its_route(
     client: AsyncClient, db: AsyncSession, site: App, start: Callable[..., Example]
 ) -> None:
-    example = start(_dsn(site), shown_params=())
+    example = start(_dsn(site), pages_by_route=True)
     example._transport = client._transport
     batch = _batch()
     for event in batch["events"]:

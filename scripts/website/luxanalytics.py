@@ -9,7 +9,7 @@ Copy this file into a FastAPI site unchanged. What belongs to the site is passed
         visitor_address=...,  # the address the site's own trusted-proxy code finds, or None
         may_count=...,  # whether this page may be counted
         has_consent=...,  # whether this visitor agreed to analytics
-        shown_params=...,  # a product whose addresses hold ids: see page_name below; else leave it out
+        pages_by_route=True,  # a product whose addresses hold ids or names; a public site leaves it out
     )
     # In the outermost app, without a prefix, before the site's own routes and mounts.
     app.include_router(luxanalytics.router)
@@ -28,11 +28,11 @@ import json
 import logging
 import re
 import time
-from collections.abc import Callable, Collection, Coroutine, Iterator, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Sequence
 from contextvars import Context
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpx
 from fastapi import APIRouter, Request, Response
@@ -45,6 +45,7 @@ from starlette.routing import (
     WebSocketRoute,
     compile_path,
 )
+from starlette.staticfiles import StaticFiles
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +54,9 @@ SCRIPT_ROUTE = "luxanalytics.script"
 VISITS_ROUTE = "luxanalytics.visits"
 
 MAX_BODY = 64 * 1024
-# The most LuxAnalytics takes in one post.
-MAX_EVENTS = 20
-# The longest address the script sends. Matching a route takes ever longer with an address' length.
-MAX_ADDRESS = 2000
+# What the different addresses of one post may come to. The script sends 2,000 characters of a page's
+# and 500 of a file's. Some routes take ever longer to match with an address' length.
+MAX_ADDRESSES = 8000
 # Posts one visitor may make in a minute, counted by each of the site's processes for itself.
 MAX_POSTS = 120
 MAX_VISITORS_COUNTED = 20_000
@@ -134,41 +134,46 @@ class _Named:
     """One of the site's routes."""
 
     path: re.Pattern[str]
-    name: str  # as it is written: /stations/{station_id}
-    rest: bool  # everything else of a mounted app or directory
-    form: bool  # answers another method than GET
+    name: str  # as the site's code has it: /stations/{station_id}
+    form: bool = False  # it answers no GET, so a page of it is the answer to a form
+    rest: bool = False  # what is left of an app or a directory, where no route of it is
+    host: Host | None = None
 
 
-def _named(routes: Sequence[Any], prefix: str = "") -> Iterator[_Named]:
-    """The routes that can answer a page, in the order the site tries them. One that is not understood
-    is left out, and its pages are unknown."""
+def _pattern(path: str) -> tuple[str, str]:
+    """A route's path as a pattern without names, which a mounted app can repeat, and its name."""
+    pattern, name, _ = compile_path(path)
+    return re.sub(r"\(\?P<\w+>", "(?:", pattern.pattern[1:-1]), name
+
+
+def _named(
+    routes: Sequence[Any], above: str = "", called: str = ""
+) -> Iterator[_Named]:
+    """The routes that can answer a page, in the order the site tries them."""
     for route in routes:
         # FastAPI keeps an included router's prefix beside its routes.
         included = getattr(route, "include_context", None)
         if included is not None:
+            path, name = _pattern(included.prefix or "")
             inner = included.included_router.routes
-            yield from _named(inner, prefix + (included.prefix or ""))
-            continue
-        own = getattr(route, "path", None)
-        if not isinstance(own, str) or isinstance(route, WebSocketRoute):
-            continue
-        mounted = isinstance(route, Mount)
-        if mounted:
-            yield from _named(route.routes, prefix + own)
-        try:
-            path, name, _ = compile_path(
-                prefix + own + ("/{lx_rest:path}" if mounted else "")
-            )
-        except ValueError:
-            # It names a parameter twice, as an app can that is mounted at one.
-            continue
-        methods = getattr(route, "methods", None) or ()
-        form = bool(methods) and "GET" not in methods
-        # What is left of an app is no page of it; of a directory, a file.
-        name = name.replace("{lx_rest}", "{file}")
-        yield _Named(
-            path, UNKNOWN_PAGE if mounted and route.routes else name, mounted, form
-        )
+            yield from _named(inner, above + path, called + name)
+        elif isinstance(route, Host):
+            # An app with a host of its own answers all there is on it.
+            yield _Named(re.compile(""), UNKNOWN_PAGE, rest=True, host=route)
+        elif isinstance(route, Mount):
+            path, name = _pattern(route.path)
+            path, name = above + path, called + name
+            yield from _named(route.routes, path, name)
+            files = isinstance(route.app, StaticFiles)
+            rest = f"{name}/{{file}}" if files else UNKNOWN_PAGE
+            yield _Named(re.compile(f"{path}/"), rest, rest=True)
+        elif isinstance(getattr(route, "path", None), str) and not isinstance(
+            route, WebSocketRoute
+        ):
+            path, name = _pattern(route.path)
+            methods = getattr(route, "methods", None) or ("GET",)
+            whole = re.compile(f"{above}{path}$")
+            yield _Named(whole, called + name, form="GET" not in methods)
 
 
 def _apart(sending: Coroutine[None, None, None]) -> asyncio.Task[None]:
@@ -195,7 +200,7 @@ class LuxAnalytics:
         visitor_address: Callable[[Request], str | None],
         may_count: Callable[[Request], bool],
         has_consent: Callable[[Request], bool],
-        shown_params: Collection[str] | None = None,
+        pages_by_route: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -204,14 +209,11 @@ class LuxAnalytics:
             map(inspect.iscoroutinefunction, (visitor_address, may_count, has_consent))
         ):
             raise TypeError("LuxAnalytics' three functions are plain ones, not async")
-        if isinstance(shown_params, str):
-            raise TypeError("shown_params is a collection of names, such as {'slug'}")
         self._visitor_address = visitor_address
         self._may_count = may_count
         self._has_consent = has_consent
-        self._shown_params = None if shown_params is None else frozenset(shown_params)
-        self._pages: list[_Named] | None = None
-        self._hosts: list[Host] = []
+        self._pages_by_route = pages_by_route
+        self._pages: list[_Named] = []
         self._now = clock
         self._asking: asyncio.Task[None] | None = None
         self._under_way: set[asyncio.Task[None]] = set()
@@ -291,62 +293,48 @@ class LuxAnalytics:
         return prefix, scope.get("router") or scope.get("app")
 
     def page_name(self, request: Request, address: str) -> str:
-        """An address as LuxAnalytics gets it, where the site gives `shown_params`: its route, with
-        the value of each parameter named there and the name of every other.
+        """An address by the route that answers it: /stations/42/wind is /stations/{station_id}/wind.
 
-        With {"page"}, /stations/42/wind of /stations/{station_id}/{page} is /stations/{station_id}/wind.
+        The name is all the site's own code. Nothing of the address is in it, whatever it holds.
         """
         prefix, outermost = self._outermost(request)
-        if self._pages is None:
+        if not self._pages:
             # At the first visit: every router is included by then.
             self._pages = list(_named(outermost.routes))
-            self._hosts = [r for r in outermost.routes if isinstance(r, Host)]
         path = unquote(address)
-        if prefix:
-            if path != prefix and not path.startswith(prefix + "/"):
-                return UNKNOWN_PAGE
+        if prefix and (path == prefix or path.startswith(prefix + "/")):
             path = path.removeprefix(prefix) or "/"
-        # An app with a host of its own answers there, with routes that are not these.
-        if len(address) > MAX_ADDRESS or any(
-            host.matches(request.scope)[0] is not Match.NONE for host in self._hosts
-        ):
-            return UNKNOWN_PAGE
-        # The first page that answers the address, and the first form.
-        found: dict[bool, tuple[_Named, dict[str, str]]] = {}
+        form = None
         for page in self._pages:
-            if page.form in found and not page.rest:
+            if not page.path.match(path) or (
+                page.host and page.host.matches(request.scope)[0] is Match.NONE
+            ):
                 continue
-            if match := page.path.match(path):
-                found.setdefault(page.form, (page, match.groupdict()))
-                if page.rest:
-                    # It answers all there is below it: no route after it does.
-                    break
-        if not found:
-            return UNKNOWN_PAGE
-        opened, values = found.get(False) or found[True]
-        sent, _ = found.get(True) or found[False]
-        name = sent.name if opened.rest else opened.name
-        # A form's answer stays at the form's address, which a more general page can match as well:
-        # a value is shown only where the two are one route.
-        if sent.name == opened.name:
-            for param in self._shown_params or ():
-                if param in values:
-                    value = quote(values[param], safe="/:@!$&'()*+,;=~")
-                    name = name.replace(f"{{{param}}}", value)
-        return name if name == UNKNOWN_PAGE else prefix + name
+            if page.form:
+                # Its page stays at its address, which a page to open can have as well.
+                form = form or page.name
+            elif page.rest:
+                return form or page.name
+            else:
+                return page.name
+        return form or UNKNOWN_PAGE
 
     def _with_names(self, request: Request, body: bytes) -> bytes | None:
         """The post with its pages by name; None for one that does not read as the script's."""
         try:
             post = json.loads(body)
-            if len(post["events"]) > MAX_EVENTS:
+            events = post["events"]
+            # A download, or the script an error was in, which can be the page itself. An error in
+            # another site's script has that site's host here.
+            files = [e for e in events if e.get("file", "").startswith("/")]
+            addresses = {e["path"] for e in events} | {e["file"] for e in files}
+            if sum(map(len, addresses)) > MAX_ADDRESSES:
                 return None
-            for event in post["events"]:
-                event["path"] = self.page_name(request, event["path"])
-                # A download, or the script an error was in, which can be the page itself. An
-                # error in another site's script has that site's host here.
-                if event.get("file", "").startswith("/"):
-                    event["file"] = self.page_name(request, event["file"])
+            names = {each: self.page_name(request, each) for each in addresses}
+            for event in files:
+                event["file"] = names[event["file"]]
+            for event in events:
+                event["path"] = names[event["path"]]
             return json.dumps(post).encode()
         except AttributeError, KeyError, RecursionError, TypeError, ValueError:
             return None
@@ -444,7 +432,7 @@ class LuxAnalytics:
             # LuxAnalytics refuses a post without one.
             logger.warning("A visit is not counted: no valid visitor address")
             return Response(status_code=204)
-        if self._shown_params is not None:
+        if self._pages_by_route:
             named = self._with_names(request, body)
             if named is None:
                 return Response(status_code=204)

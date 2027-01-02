@@ -33,7 +33,7 @@ class Site:
     """A site with the module in it, and what left it for LuxAnalytics."""
 
     def __init__(
-        self, monkeypatch: pytest.MonkeyPatch, shown: Any, root: str = ""
+        self, monkeypatch: pytest.MonkeyPatch, root: str = "", app: Any = None
     ) -> None:
         spec = importlib.util.spec_from_file_location("luxanalytics", MODULE)
         assert spec is not None and spec.loader is not None
@@ -47,11 +47,11 @@ class Site:
             visitor_address=lambda request: request.headers.get("x-real-ip"),
             may_count=lambda _: True,
             has_consent=lambda _: True,
-            shown_params=shown,
+            pages_by_route=True,
             transport=httpx.MockTransport(self._analytics),
             clock=lambda: 0.0,
         )
-        self.app = FastAPI(openapi_url=None)
+        self.app = app or FastAPI(openapi_url=None)
         self.app.include_router(self.lux.router)
 
     def _analytics(self, request: httpx.Request) -> httpx.Response:
@@ -94,8 +94,8 @@ def add_page(router: Any, path: str, says: str, methods: Any = ("GET",)) -> None
 
 @pytest.fixture
 def site(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Site]:
-    def run(shown: Any = (), root: str = "") -> Site:
-        return Site(monkeypatch, shown, root)
+    def run(root: str = "", app: Any = None) -> Site:
+        return Site(monkeypatch, root, app)
 
     return run
 
@@ -170,13 +170,13 @@ async def test_a_page_that_answers_a_form_keeps_its_token_beside_files_at_the_ro
 async def test_a_page_that_answers_a_form_keeps_its_token_beside_a_general_page(
     site: Callable[..., Site],
 ) -> None:
-    it = site({"section", "page"})
+    it = site()
     it.page("/invite/{token}", methods=["POST"])
     it.page("/{section}/{page}")
     async with it.browser() as browser:
         assert (await browser.post(f"/invite/{SECRET}")).text == "/invite/{token}"
-    assert await it.name("/help/billing") == "/help/billing", "control"
-    assert SECRET not in await it.name(f"/invite/{SECRET}")
+    for address in ("/help/billing", f"/invite/{SECRET}"):
+        assert await it.name(address) == "/{section}/{page}"
 
 
 @pytest.mark.parametrize("nested", [False, True], ids=["mount", "app-in-a-mount"])
@@ -218,26 +218,16 @@ async def test_files_behind_a_sign_in_do_not_leave_by_name(
 
 
 @pytest.mark.parametrize("first", ["files", "page"])
-async def test_a_file_is_not_named_by_a_general_page_after_it(
+async def test_a_file_and_a_general_page_are_told_apart_by_their_order(
     site: Callable[..., Site], files: Path, first: str
 ) -> None:
-    it = site({"page"})
+    it = site()
     if first == "page":
         it.page("/{page:path}")
     it.app.mount("/docs", StaticFiles(directory=files))
-    if first == "files":
-        it.page("/{page:path}")
-    name = "/docs/{file}" if first == "files" else "/docs/app.js"
+    it.page("/{page:path}")
+    name = "/docs/{file}" if first == "files" else "/{page}"
     assert await it.name("/docs/app.js") == name
-
-
-async def test_a_shown_value_is_as_the_browser_has_it(
-    site: Callable[..., Site],
-) -> None:
-    it = site({"slug"})
-    it.page("/blog/{slug}")
-    for address in ("/blog/what's-new", "/blog/plan(1)", "/blog/a%20b"):
-        assert await it.name(address) == address
 
 
 # ── which route answers ──
@@ -271,7 +261,7 @@ async def test_a_page_of_an_app_on_a_host_of_its_own(
     site: Callable[..., Site], overlap: bool
 ) -> None:
     """Starlette's Host route. Its pages are not the main host's, even one of the same shape."""
-    it = site({"page"})
+    it = site()
     admin = FastAPI(openapi_url=None)
     add_page(admin, "/reports/{customer}", "admin")
     it.app.host("admin.example.com", admin)
@@ -282,7 +272,7 @@ async def test_a_page_of_an_app_on_a_host_of_its_own(
     name = await it.name("/reports/jane-doe", "https://admin.example.com")
     assert name == UNKNOWN
     if overlap:
-        assert await it.name("/reports/week") == "/reports/week", "control: main host"
+        assert await it.name("/reports/week") == "/reports/{page}", "control: main host"
 
 
 async def test_a_form_answered_by_a_mounted_app_has_its_routes_name(
@@ -307,7 +297,7 @@ async def test_the_home_page_behind_a_proxys_prefix(
     `/app`: the browser's address has no slash at its end. The control is the one with it."""
     it = site(root="/app")
     it.page("/")
-    assert await it.name(address) == "/app/"
+    assert await it.name(address) == "/"
 
 
 @pytest.mark.parametrize("names", ["control", "file", "nested"])
@@ -331,6 +321,100 @@ async def test_a_mounts_parameter_does_not_end_the_counting(
     async with it.browser() as browser:
         assert (await browser.get(address)).text == "inner"
     assert await it.name("/") == "/", "every visit of the whole site is dropped"
+
+
+class _Rewrites:
+    """Takes `/t/{customer}` off as a prefix, and serves `/de/…` as the page without it."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"].startswith("/t/"):
+            scope = scope | {"root_path": "/".join(scope["path"].split("/")[:3])}
+        elif scope["type"] == "http" and scope["path"].startswith("/de/"):
+            scope = scope | {"path": scope["path"][3:]}
+        await self.app(scope, receive, send)
+
+
+@pytest.mark.parametrize(
+    ("post", "address", "name"),
+    [
+        ("", "/invoices/7", "/invoices/{invoice_id}"),
+        ("/t/jane-doe", "/t/jane-doe/invoices/7", "/invoices/{invoice_id}"),
+        ("", "/de/invoices/7", UNKNOWN),
+    ],
+    ids=["control", "customer-in-the-prefix", "language"],
+)
+async def test_an_address_a_middleware_rewrites_does_not_leave(
+    site: Callable[..., Site], post: str, address: str, name: str
+) -> None:
+    it = site()
+    it.page("/invoices/{invoice_id}")
+    it.app.add_middleware(_Rewrites)
+    async with it.browser() as browser:
+        assert (await browser.get(address)).text == "/invoices/{invoice_id}"
+    it.root = post
+    event = await it.counted({"path": address})
+    assert event["path"] == name
+
+
+async def test_an_app_that_repeats_its_mounts_parameter(
+    site: Callable[..., Site],
+) -> None:
+    it = site()
+    tenant = FastAPI(openapi_url=None)
+    it.page("/users/{id}", tenant)
+    it.page("/{section}/{page}", tenant)
+    it.app.mount("/t/{id}", tenant)
+    assert await it.name("/t/7/users/jane-doe") == "/t/{id}/users/{id}"
+
+
+async def test_a_host_of_its_own_in_an_included_router(
+    site: Callable[..., Site],
+) -> None:
+    it = site()
+    admin = FastAPI(openapi_url=None)
+    add_page(admin, "/reports/{customer}", "admin")
+    router = APIRouter()
+    router.host("admin.example.com", admin)
+    it.app.include_router(router)
+    it.page("/reports/{page}")
+    async with it.browser("https://admin.example.com") as browser:
+        assert (await browser.get("/reports/jane-doe")).text == "admin"
+    assert await it.name("/reports/1", "https://admin.example.com") == UNKNOWN
+
+
+async def test_a_page_answered_before_the_host_route_keeps_its_name(
+    site: Callable[..., Site],
+) -> None:
+    """Customers' own hosts as the last resort, after the site's pages: www is none of them."""
+    it = site()
+    it.page("/pricing")
+    it.app.host("{customer}.example.com", FastAPI(openapi_url=None))
+    assert await it.name("/pricing") == "/pricing"
+    assert await it.name("/prices") == UNKNOWN
+
+
+async def test_what_is_left_of_a_mounted_app_is_no_file(
+    site: Callable[..., Site],
+) -> None:
+    async def opaque(scope: Any, receive: Any, send: Any) -> None:
+        await PlainTextResponse("any")(scope, receive, send)
+
+    it = site()
+    it.app.mount("/staff", opaque)
+    assert await it.name("/staff/jane-doe") == UNKNOWN
+
+
+async def test_a_page_opened_without_the_proxy_has_its_name(
+    site: Callable[..., Site],
+) -> None:
+    """`FastAPI(root_path="/app")`: the same process answers with and without the prefix."""
+    it = site(app=FastAPI(openapi_url=None, root_path="/app"))
+    it.page("/pricing")
+    for address in ("/pricing", "/app/pricing"):
+        assert await it.name(address) == "/pricing"
 
 
 # ── a difference between the site's answer and the name, looked for at random ──
@@ -406,6 +490,7 @@ async def test_control_every_page_is_named_as_the_route_that_answers_it(
                         expected = form.text if form.status_code == 200 else UNKNOWN
                     answered += is_page
                     name = await it.name(address)
+                    assert name == UNKNOWN or name in {p.name for p in it.lux._pages}
                     if name != expected:
                         wrong.append(
                             (seed, address, answer.status_code, expected, name)
@@ -429,7 +514,37 @@ async def _serve(app: Any) -> AsyncIterator[str]:
     await task
 
 
-@pytest.mark.parametrize("length", [2_000, 60_000], ids=["control-script", "by-hand"])
+async def _held(app: Any, events: list[dict[str, str]]) -> float:
+    """How long another visitor waits for the home page while this post is answered."""
+    body = json.dumps({"events": events}).encode()
+    assert len(body) <= 64 * 1024
+    async with (
+        asyncio.timeout(100),
+        _serve(app) as url,
+        AsyncClient(timeout=90) as http,
+    ):
+        # The routes are read once, at the first post.
+        warm = {"events": [{"path": "/"}]}
+        await http.post(f"{url}/_lx/e", json=warm, headers=HEADERS)
+        # From here: this client is in the server's own event loop, and waits with it.
+        began = time.perf_counter()
+        post = asyncio.create_task(
+            http.post(f"{url}/_lx/e", content=body, headers=HEADERS)
+        )
+        await asyncio.sleep(0.02)
+        assert (await http.get(f"{url}/")).status_code == 200
+        took = time.perf_counter() - began
+        assert (await post).status_code == 204
+    return took
+
+
+def _full_post(start: str, piece: str, end: str) -> list[dict[str, str]]:
+    """As many different addresses, each as long as the script's longest, as one post may have."""
+    filler = piece * (1_900 // len(piece))
+    return [{"path": f"{start}{filler}{n}{end}"} for n in range(4)] * 5
+
+
+@pytest.mark.parametrize("events", ["full", "one-of-60-kb"])
 @pytest.mark.parametrize(
     ("route", "piece", "end"),
     [
@@ -441,47 +556,28 @@ async def _serve(app: Any) -> AsyncIterator[str]:
     ids=["two-names", "slug-and-id", "two-paths", "one-path"],
 )
 async def test_one_post_does_not_hold_every_other_visitor(
-    site: Callable[..., Site], route: str, piece: str, end: str, length: int
+    site: Callable[..., Site], route: str, piece: str, end: str, events: str
 ) -> None:
-    """The script cuts a path at 2,000 characters and LuxAnalytics refuses a longer one. 60,000 fit in
-    a post, where a proxy's limit on an address (8 KB in nginx) does not reach."""
     it = site()
     it.page(route)
     it.page("/")
     start = route.partition("{")[0]
-    path = start + piece * ((length - len(start)) // len(piece)) + end
-    body = json.dumps({"events": [{"path": path}]}).encode()
-    async with (
-        asyncio.timeout(100),
-        _serve(it.app) as url,
-        AsyncClient(timeout=90) as http,
-    ):
-        assert (await http.get(f"{url}/")).status_code == 200
-        # From here: this client is in the server's own event loop, and waits with it.
-        began = time.perf_counter()
-        post = asyncio.create_task(
-            http.post(f"{url}/_lx/e", content=body, headers=HEADERS)
-        )
-        await asyncio.sleep(0.02)
-        assert (await http.get(f"{url}/")).status_code == 200
-        took = time.perf_counter() - began
-        answer = await post
-    assert answer.status_code == 204
-    assert took < 0.25, f"{len(body)} bytes held another visitor {took:.2f} s"
+    post = _full_post(start, piece, end)
+    if events != "full":
+        post = [{"path": start + piece * (60_000 // len(piece)) + end}]
+    took = await _held(it.app, post)
+    assert took < 0.25, f"one post held another visitor {took:.2f} s"
 
 
-async def test_twenty_events_on_a_large_site(site: Callable[..., Site]) -> None:
+async def test_a_full_post_on_a_site_of_a_thousand_routes(
+    site: Callable[..., Site],
+) -> None:
     it = site()
-    for n in range(400):
+    it.page("/")
+    for n in range(1_000):
         it.page(f"/t/{{tenant}}/section-{n}/{{item}}")
-    event = {"path": "/t/" + "x" * 2_900 + "/none/1"}
-    body = json.dumps({"events": [event] * 20}).encode()
-    async with asyncio.timeout(60), it.browser() as browser:
-        await browser.post("/_lx/e", content=body, headers=HEADERS)
-        began = time.perf_counter()
-        await browser.post("/_lx/e", content=body, headers=HEADERS)
-        took = time.perf_counter() - began
-    assert took < 0.25, f"{took:.2f} s"
+    took = await _held(it.app, _full_post("/t/", "x", "/none/1"))
+    assert took < 0.25, f"one post held another visitor {took:.2f} s"
 
 
 # ── nothing of an address in the site's own log or its errors ──
@@ -502,7 +598,7 @@ async def test_twenty_events_on_a_large_site(site: Callable[..., Site]) -> None:
 async def test_control_an_odd_post_is_no_error_and_no_log_line(
     site: Callable[..., Site], caplog: pytest.LogCaptureFixture, body: bytes
 ) -> None:
-    it = site({"slug"})
+    it = site()
     it.page("/post/{slug}")
     async with asyncio.timeout(20), it.browser() as browser:
         content = body.replace(b"%s", SECRET.encode())
