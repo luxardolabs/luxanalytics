@@ -318,8 +318,10 @@ class LuxAnalytics:
             # At the first visit: every router is included by then.
             self._pages = list(_named(outermost.routes))
         path = unquote(address)
-        if prefix and (path == prefix or path.startswith(prefix + "/")):
-            path = path.removeprefix(prefix) or "/"
+        if f"{path}/".startswith(f"{prefix}/"):
+            # A proxy sends the home page for its prefix alone, without the slash.
+            path = f"{path}/" if path == prefix else path
+            path = path.removeprefix(prefix)
         form = None
         for page in self._pages:
             if not page.path.match(path) or (
