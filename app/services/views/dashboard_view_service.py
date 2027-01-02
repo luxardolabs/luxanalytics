@@ -139,7 +139,7 @@ def timeline_chart_config(
                 },
                 "y": {
                     "beginAtZero": True,
-                    "ticks": {"color": "#64748b"},
+                    "ticks": {"color": "#64748b", "precision": 0},
                     "grid": {"color": "#282828"},
                 },
             },

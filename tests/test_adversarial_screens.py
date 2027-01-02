@@ -130,9 +130,10 @@ async def test_the_chart_of_all_time_reaches_today(
 
 
 @pytest.mark.parametrize("days", [1, 2])
-async def test_the_chart_of_a_picked_day_draws_something(
+async def test_a_chart_is_drawn_from_two_days_on(
     dashboard_client: AsyncClient, db: AsyncSession, site: App, days: int
 ) -> None:
+    """One day is one point, and a time axis around one point counts milliseconds."""
     noon = datetime.now(UTC).replace(hour=12) - timedelta(days=3)
     for back in range(days):
         await _shown_at(db, noon - timedelta(days=back))
@@ -140,9 +141,12 @@ async def test_the_chart_of_a_picked_day_draws_something(
     page = await dashboard_client.get(
         f"/dashboard/web?app_id={SITE}&from={first}&to={noon.date()}"
     )
-    config = _chart(page.text)
-    [line] = config["data"]["datasets"]
-    assert len(line["data"]) > 1 or line["pointRadius"] > 0
+    assert "1 screen showed pages for" in page.text
+    assert ("web-screens-chart" in page.text) == (days > 1)
+    if days > 1:
+        scales = _chart(page.text)["options"]["scales"]
+        assert scales["x"]["time"]["unit"] == "day"
+        assert scales["y"]["ticks"]["precision"] == 0, "there is no half a screen"
 
 
 # ── figures about people ──

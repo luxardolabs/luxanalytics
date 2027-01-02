@@ -119,10 +119,13 @@
 <div class="mt-6">
 {% call analytics_card("Screens") %}
     <p class="text-xs text-fg-subtle mb-3">Pages on a kiosk or a wall, with nobody at them. They are no visitors and make no visits. {{ screens.screens | number_format }} {{ "screen" if screens.screens == 1 else "screens" }} showed pages for {{ screens.hours }} hours.</p>
+    {# One day is one point: the sentence above says it, and a time axis around it counts milliseconds. #}
+    {% if screens.days | length > 1 %}
     <div class="h-[200px] relative mb-4">
         <canvas id="web-screens-chart" role="img" aria-label="Screens on over time"
                 data-chart-config='{{ screens_chart_config | tojson_safe }}'></canvas>
     </div>
+    {% endif %}
     {% call data_table(["Page", {"label": "Screens", "class": "text-right"}, {"label": "Hours shown", "class": "text-right"}]) %}
         {% for path, count, hours in screens.pages %}
         <tr class="hover:bg-surface-10/50 transition-colors">

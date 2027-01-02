@@ -311,8 +311,10 @@ class WebViewService:
                 [count for _, count in screens.days],
                 "Screens on",
             )
-            # A range of one day is one point, which no line shows.
-            chart["data"]["datasets"][0]["pointRadius"] = 3
+            chart["options"]["scales"]["x"]["time"] = {
+                "unit": "day",
+                "tooltipFormat": "MMM d",
+            }
             return {"screens": screens, "screens_chart_config": chart}
 
     async def _websites(self) -> list[Context]:
