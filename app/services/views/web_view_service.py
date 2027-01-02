@@ -300,19 +300,20 @@ class WebViewService:
 
     async def _screens(self, selection: WebSelection) -> Context:
         """The screens with nobody at them, for a page that no filter narrows to some visits."""
-        screens = (
-            None if selection.filters else await self._web.screens_shown(selection)
-        )
-        if screens is None:
-            return {"screens": None}
-        chart = timeline_chart_config(
-            [day.isoformat() for day, _ in screens.days],
-            [count for _, count in screens.days],
-            "Screens on",
-        )
-        # A range of one day is one point, which no line shows.
-        chart["data"]["datasets"][0]["pointRadius"] = 3
-        return {"screens": screens, "screens_chart_config": chart}
+        with create_service_span("WebViewService", "_screens", app_id=self._app_id):
+            screens = (
+                None if selection.filters else await self._web.screens_shown(selection)
+            )
+            if screens is None:
+                return {"screens": None}
+            chart = timeline_chart_config(
+                [day.isoformat() for day, _ in screens.days],
+                [count for _, count in screens.days],
+                "Screens on",
+            )
+            # A range of one day is one point, which no line shows.
+            chart["data"]["datasets"][0]["pointRadius"] = 3
+            return {"screens": screens, "screens_chart_config": chart}
 
     async def _websites(self) -> list[Context]:
         """Every website with its visits in the range, the most visited first."""

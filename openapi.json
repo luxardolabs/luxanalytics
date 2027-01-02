@@ -1026,6 +1026,18 @@
             "default": null,
             "title": "Scroll Pct"
           },
+          "shown_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shown Ms"
+          },
           "status": {
             "anyOf": [
               {
@@ -1065,7 +1077,8 @@
               "form",
               "action",
               "rage_click",
-              "error"
+              "error",
+              "shown"
             ],
             "title": "Type",
             "type": "string"

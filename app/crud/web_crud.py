@@ -677,8 +677,8 @@ class WebCRUD:
                 *([Event.received_at >= selection.start] if selection.start else []),
                 Event.received_at < selection.end,
             )
-            .offset(0)
-            .subquery("shown")
+            # Read once for the three questions below, which a subquery would be read for each of.
+            .cte("shown")
         )
         figures = (
             func.count(func.distinct(shown.c.device_id)).label("screens"),

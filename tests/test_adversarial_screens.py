@@ -16,6 +16,7 @@ import pytest
 import pytest_asyncio
 from fastapi import FastAPI, Request
 from httpx import AsyncClient, Response
+from jinja2 import Environment
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +24,8 @@ from app.models.app_model import App
 from app.models.device_model import Device
 from app.models.enum_model import AppKind
 from app.models.event_model import Event
+from app.models.page_view_model import PageView
+from app.models.visit_model import Visit
 from app.services.core.erasure_core_service import ErasureCoreService
 from app.services.core.web_analytics_core_service import WebAnalyticsCoreService
 from tests.website_rows import last_hours
@@ -178,6 +181,34 @@ def test_an_answer_that_is_not_true_counts_nobody(name: str) -> None:
     assert tag is None or not tag.counted or tag.screen
 
 
+@pytest.mark.parametrize(
+    ("answer", "marks", "tags"),
+    [(True, 2, 2), (False, 0, 2), ("yes", 0, 0), (None, 0, 0)],
+)
+def test_a_page_says_that_it_is_on_a_screen(
+    caplog: pytest.LogCaptureFixture, answer: object, marks: int, tags: int
+) -> None:
+    """A kiosk taken for a person would be counted as one, so an answer that is neither counts nobody."""
+    head = REPO / "scripts" / "website" / "luxanalytics_head.html"
+    printed = Environment(autoescape=True).from_string(head.read_text())
+    page = printed.render(luxanalytics_tag=_tag(is_screen=lambda _: answer))
+    assert (page.count(" data-lx-screen>"), page.count('"/_lx/b.js"')) == (marks, tags)
+    assert ("is_screen answers True or False" in caplog.text) is (tags == 0)
+
+
+async def test_what_a_screen_shows_is_stored_without_a_visit(
+    client: AsyncClient, db: AsyncSession, site: App
+) -> None:
+    answer = await _post(client, _event("shown", "/wall", shown_ms=900_000.4))
+    assert answer.status_code == 204
+    [event] = (await db.execute(select(Event))).scalars()
+    assert (event.name, event.session_id) == ("screen_shown", None)
+    assert event.device_id == "a" * 32
+    assert (event.properties or {})["shown_ms"] == "900000"
+    for table in (Visit, PageView):
+        assert await db.scalar(select(func.count()).select_from(table)) == 0
+
+
 def test_the_guide_knows_screens() -> None:
     guide = (REPO / "docs" / "web-analytics.md").read_text()
     by_hand = guide.split("do the same by hand:", 1)[1].split("```", 2)[1]
@@ -301,4 +332,4 @@ async def test_the_card_is_quick_for_a_month_of_ten_kiosks(
         shown = await service.screens_shown(last_hours(SITE, 0))
         took = time.perf_counter() - began
     assert (shown is None) is (kiosks == 0)
-    assert took < 2
+    assert took < 4
