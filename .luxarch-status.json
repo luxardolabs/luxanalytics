@@ -3378,13 +3378,13 @@
       },
       {
         "rule": "repo.hooks_wired",
-        "status": "PASS",
+        "status": "INERT",
         "since": "0.154.0",
         "violations": 0,
         "crashed": false,
         "deferred": false,
-        "inert": false,
-        "inert_reason": "",
+        "inert": true,
+        "inert_reason": "hooks are installed and wired, but there is NO heartbeat \u2014 so it cannot be confirmed they ever executed. Hooks can be disabled centrally (enterprise/user settings) while the repo looks fully protected; that is a hollow green no file scan can see. Run any agent tool call and re-check \u2014 if the heartbeat stays absent, the hooks are not running.",
         "unjudged": [],
         "fix": "",
         "example": ""
@@ -4030,20 +4030,20 @@
       }
     ],
     "summary": {
-      "PASS": 86,
+      "PASS": 85,
       "FAIL": 1,
       "XFAIL": 0,
       "XPASS": 0,
-      "INERT": 7
+      "INERT": 8
     }
   },
   "summary": {
-    "PASS": 271,
+    "PASS": 270,
     "FAIL": 1,
     "XFAIL": 0,
     "XPASS": 0,
-    "INERT": 36
+    "INERT": 37
   },
-  "commit": "29e9efbae8e4aaba1c3df1979be28c2300a28aaf",
-  "generated_at": "2027-01-01T23:09:14Z"
+  "commit": "6058e522851952a0a7708fad735f01840a22f190",
+  "generated_at": "2027-01-02T02:24:24Z"
 }
