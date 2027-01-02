@@ -24,6 +24,7 @@ What to track is the site owner's decision, so settle it before anything is buil
 
 1. **What they want to learn.** The rest follows from it: which pages bring people in, what people use once they are in, where they give up.
 1. **Which pages count, and which do not.** Count every page unless there is a reason not to. In a product with sign-in, the signed-in pages are most of it. Name each group of pages left out, and why.
+1. **What a page is called,** where addresses hold ids, tokens or customers' names. List the routes with parameters, and propose which values may be seen (`shown_params`): the kind of dashboard, never the station or the account. All the others are sent by the parameter's name.
 1. **Which actions get a name.** A page view says that a page was opened, not that anything came of it. Propose the handful that matter to the business, such as "Signed up", "Invited a user" or "App Store", each with the button or form it is on.
 1. **Whether their own visits count,** and their team's and the admin area's.
 1. **How long** visits are kept (the website's **Retention**), and how long a visitor's answer lasts.
@@ -107,6 +108,7 @@ The module's own tests are here (`tests/test_site_sender.py`): what is passed on
 - [ ] A post reaches LuxAnalytics (a fake one: the guide has the fixture) with the visitor's own address behind the site's proxy, and a forged `X-Forwarded-For` does not change it.
 - [ ] The route that saves the answer refuses a post with another site's `Origin`, and stores nothing.
 - [ ] The site's cross-site check lets a visitor's post through, and its own visit count leaves both routes out.
+- [ ] On a product: after opening a page of each kind, **Pages** lists routes (`/stations/{station_id}/wind`) and no id, token or customer's name.
 - [ ] The DSN and its key are in no page, answer or log line, an admin's settings page included.
 
 In a browser, on development:

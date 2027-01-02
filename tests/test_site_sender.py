@@ -7,6 +7,7 @@ import gc
 import importlib.util
 import ipaddress
 import itertools
+import json
 import logging
 import os
 import random
@@ -27,12 +28,13 @@ import maxminddb
 import pytest
 import pytest_asyncio
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from httpx import ASGITransport, AsyncClient, Response
 from jinja2 import Environment, FileSystemLoader
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.staticfiles import StaticFiles
 
 from app.core.config import settings
 from app.core.redis_client import close_redis_client, get_redis_client
@@ -1331,3 +1333,133 @@ def test_no_access_log_of_ours_writes_the_key(conf: str) -> None:
     directives = re.sub(r"#.*", "", text)
     assert directives, "control: there is a configuration"
     assert not re.search(r"\$remote_user|\$http_authorization|\bcombined\b", directives)
+
+
+# ── a product whose addresses hold its customers' ids ──
+
+
+def _product(example: Example) -> FastAPI:
+    """Routes as a product has them: routers in routers, an app of its own, files, other methods."""
+
+    def page() -> None: ...
+
+    stations = APIRouter()
+    stations.add_api_route("/{station_id:int}", page, methods=["POST"])
+    stations.add_api_route("/{name}", page, methods=["DELETE"])
+    stations.add_api_route("/new", page)
+    stations.add_api_route("/{station_id:int}/{page:path}", page)
+    tenant = APIRouter()
+    tenant.include_router(stations, prefix="/stations")
+    staff = FastAPI(openapi_url=None)
+    staff.add_api_route("/users/{user_id}", page)
+    shop = _shop(example)
+    shop.include_router(tenant, prefix="/wx/{tenant}")
+    shop.add_api_route("/auth/magic/{token}", page)
+    shop.add_api_route("/", page)
+    shop.mount("/staff/{team}", staff)
+    shop.mount("/static", StaticFiles(directory=MODULE.parent))
+    return shop
+
+
+@pytest.mark.parametrize("root", ["", "/app"])
+@pytest.mark.parametrize(
+    ("address", "name"),
+    [
+        ("/", "/"),
+        (
+            "/wx/acme/stations/42/wind/day",
+            "/wx/{tenant}/stations/{station_id}/wind/day",
+        ),
+        ("/wx/acme/stations/42/a%20b", "/wx/{tenant}/stations/{station_id}/a%20b"),
+        ("/wx/%7Bpage%7D/stations/42/x", "/wx/{tenant}/stations/{station_id}/x"),
+        ("/wx/acme/stations/42", "/wx/{tenant}/stations/{station_id}"),
+        ("/wx/acme/stations/new", "/wx/{tenant}/stations/new"),
+        ("/auth/magic/s3cret", "/auth/magic/{token}"),
+        ("/auth/magic/s3cret%3Fa=b", "/auth/magic/{token}"),
+        ("/auth/magic/s3cret/more", "/{unknown}"),
+        ("/staff/red/users/jane", "/staff/{team}/users/{user_id}"),
+        ("/staff/red/jane", "/{unknown}"),
+        ("/static/files/plan.pdf", "/static/files/plan.pdf"),
+        ("/jane@example.com", "/{unknown}"),
+    ],
+)
+async def test_a_page_is_sent_by_its_route_and_never_by_its_ids(
+    start: Callable[..., Example], address: str, name: str, root: str
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def analytics(request: httpx.Request) -> Response:
+        sent.append(json.loads(request.content))
+        return Response(204)
+
+    example = start(
+        FAKE_DSN, transport=httpx.MockTransport(analytics), shown_params={"page"}
+    )
+    transport = ASGITransport(app=_product(example), root_path=root)
+    event = {"path": root + address, "file": root + address, "label": "Signed up"}
+    other = {"path": root + address, "file": "cdn.example.com"}
+    body = {"visitor_id": "v", "events": [event, other]}
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        answer = await browser.post(f"{root}/_lx/e", json=body, headers=BROWSER)
+    assert answer.status_code == 204
+    shown = name if name == "/{unknown}" else root + name
+    [post] = sent
+    assert post["visitor_id"] == "v"
+    assert post["events"] == [
+        {"path": shown, "file": shown, "label": "Signed up"},
+        {"path": shown, "file": "cdn.example.com"},
+    ]
+
+
+@pytest.mark.parametrize("names", [None, set()], ids=["control-as-it-is", "by-route"])
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json /auth/magic/s3cret",
+        b"[]",
+        b'{"events": "s3cret"}',
+        b'{"events": [{"path": 7}]}',
+        b'{"events": [{"file": "/s3cret"}]}',
+        b'{"events": [{"path": "/", "file": 7}]}',
+        json.dumps({"events": [{"path": "/"}] * 21}).encode(),
+        b"[" * 60_000,
+    ],
+)
+async def test_a_post_whose_pages_cannot_be_named_goes_no_further(
+    start: Callable[..., Example], body: bytes, names: set[str] | None
+) -> None:
+    sent: list[bytes] = []
+
+    def analytics(request: httpx.Request) -> Response:
+        sent.append(request.content)
+        return Response(204)
+
+    example = start(
+        FAKE_DSN, transport=httpx.MockTransport(analytics), shown_params=names
+    )
+    async with _browser(example) as browser:
+        answer = await browser.post("/_lx/e", content=body, headers=BROWSER)
+    assert (answer.status_code, sent) == (204, [body] if names is None else [])
+
+
+def test_one_name_is_no_collection_of_names(start: Callable[..., Example]) -> None:
+    with pytest.raises(TypeError, match="collection of names"):
+        start(FAKE_DSN, shown_params="slug")
+
+
+async def test_luxanalytics_keeps_a_page_by_its_route(
+    client: AsyncClient, db: AsyncSession, site: App, start: Callable[..., Example]
+) -> None:
+    example = start(_dsn(site), shown_params=())
+    example._transport = client._transport
+    batch = _batch()
+    for event in batch["events"]:
+        event["path"] = "/wx/acme/stations/42/wind"
+    transport = ASGITransport(app=_product(example), client=(VISITOR, 40000))
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        await browser.post("/_lx/e", json=batch, headers=BROWSER)
+    events = (await db.execute(select(Event))).scalars().all()
+    assert events, "control: it is stored"
+    for event in events:
+        page = (event.properties or {})["screen"]
+        assert page == "/wx/{tenant}/stations/{station_id}/{page}"

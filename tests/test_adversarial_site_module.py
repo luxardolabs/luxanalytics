@@ -54,6 +54,8 @@ def start(module: ModuleType) -> Callable[..., Any]:
             "visitor_address": lambda request: request.headers.get("x-real-ip"),
             "may_count": lambda _: True,
             "has_consent": lambda _: True,
+            # It stands still: a minute that turns over starts every visitor's limit again.
+            "clock": lambda: 0.0,
         }
         return module.LuxAnalytics(dsn, **(site | given))
 

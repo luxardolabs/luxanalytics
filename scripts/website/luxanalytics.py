@@ -9,6 +9,7 @@ Copy this file into a FastAPI site unchanged. What belongs to the site is passed
         visitor_address=...,  # the address the site's own trusted-proxy code finds, or None
         may_count=...,  # whether this page may be counted
         has_consent=...,  # whether this visitor agreed to analytics
+        shown_params=...,  # a product whose addresses hold ids: see page_name below; else leave it out
     )
     # In the outermost app, without a prefix, before the site's own routes and mounts.
     app.include_router(luxanalytics.router)
@@ -23,18 +24,21 @@ import asyncio
 import base64
 import inspect
 import ipaddress
+import json
 import logging
 import re
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Collection, Coroutine, Iterator, Sequence
 from contextvars import Context
 from dataclasses import dataclass
-from urllib.parse import urlsplit
+from typing import Any
+from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 from fastapi import APIRouter, Request, Response
 from starlette.requests import ClientDisconnect
-from starlette.routing import NoMatchFound
+from starlette.routing import Mount, NoMatchFound, compile_path
+from starlette.staticfiles import StaticFiles
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,8 @@ SCRIPT_ROUTE = "luxanalytics.script"
 VISITS_ROUTE = "luxanalytics.visits"
 
 MAX_BODY = 64 * 1024
+# The most LuxAnalytics takes in one post.
+MAX_EVENTS = 20
 # Posts one visitor may make in a minute, counted by each of the site's processes for itself.
 MAX_POSTS = 120
 MAX_VISITORS_COUNTED = 20_000
@@ -64,6 +70,9 @@ MAX_SCRIPT_BYTES = 512 * 1024
 MAX_SCRIPT_SECONDS = 3.0
 SCRIPT_KEPT_SECONDS = 3600.0
 RETRY_SECONDS = 60.0
+
+# A page none of the site's routes answers: its address can hold anything.
+UNKNOWN_PAGE = "/{unknown}"
 
 # httpx's own errors, and what it lets through: the operating system's (a corrupt TLS record), and a
 # redirect to an address that is none (InvalidURL, or a ValueError). TimeoutError is an OSError.
@@ -112,6 +121,39 @@ def _network(address: str, ipv6_prefix: int) -> str:
     return str(ipaddress.ip_network((ip, ipv6_prefix), strict=False))
 
 
+@dataclass(frozen=True)
+class _Named:
+    """One of the site's routes, or a directory of files."""
+
+    path: re.Pattern[str]
+    name: str  # as it is written: /stations/{station_id}
+    files: bool = False
+
+
+def _named(routes: Sequence[Any], prefix: str = "") -> Iterator[tuple[bool, _Named]]:
+    """(whether it answers a GET, the route) in the order the site tries them."""
+    for route in routes:
+        # FastAPI keeps an included router's prefix beside its routes.
+        included = getattr(route, "include_context", None)
+        if included is not None:
+            inner = included.included_router.routes
+            yield from _named(inner, prefix + (included.prefix or ""))
+        elif isinstance(route, Mount):
+            yield from _named(route.routes, prefix + route.path)
+            # Everything else below it: a file's name for a directory of files, else unknown.
+            path, name, _ = compile_path(f"{prefix}{route.path}/{{file:path}}")
+            files = isinstance(route.app, StaticFiles)
+            yield True, _Named(path, name if files else UNKNOWN_PAGE, files)
+        elif isinstance(getattr(route, "path", None), str):
+            try:
+                path, name, _ = compile_path(prefix + route.path)
+            except ValueError:
+                # A mounted app that names a parameter as its mount does: its page stays unknown.
+                continue
+            methods = getattr(route, "methods", None)
+            yield not methods or "GET" in methods, _Named(path, name)
+
+
 def _apart(sending: Coroutine[None, None, None]) -> asyncio.Task[None]:
     """A task with none of the request's context. A site that traces keeps its user there, and its
     tracing would add that to what goes to LuxAnalytics."""
@@ -136,6 +178,7 @@ class LuxAnalytics:
         visitor_address: Callable[[Request], str | None],
         may_count: Callable[[Request], bool],
         has_consent: Callable[[Request], bool],
+        shown_params: Collection[str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -144,9 +187,13 @@ class LuxAnalytics:
             map(inspect.iscoroutinefunction, (visitor_address, may_count, has_consent))
         ):
             raise TypeError("LuxAnalytics' three functions are plain ones, not async")
+        if isinstance(shown_params, str):
+            raise TypeError("shown_params is a collection of names, such as {'slug'}")
         self._visitor_address = visitor_address
         self._may_count = may_count
         self._has_consent = has_consent
+        self._shown_params = None if shown_params is None else frozenset(shown_params)
+        self._pages: list[_Named] | None = None
         self._now = clock
         self._asking: asyncio.Task[None] | None = None
         self._under_way: set[asyncio.Task[None]] = set()
@@ -207,11 +254,7 @@ class LuxAnalytics:
         """
         if not self.enabled or self._may_count(request) is not True:
             return None
-        # The outermost app's route, behind the prefix a proxy takes off. Never the prefix of a
-        # mounted app, which can hold what the visitor's link says.
-        scope = request.scope
-        prefix = scope.get("app_root_path", scope.get("root_path", "")).rstrip("/")
-        outermost = scope.get("router") or scope.get("app")
+        prefix, outermost = self._outermost(request)
         try:
             # None for a page made before the site's app sees the request, by what is wrapped around it.
             if outermost is None:
@@ -221,6 +264,57 @@ class LuxAnalytics:
             logger.warning("No page is counted: the router is not in the outermost app")
             return None
         return Tag(src=src, counted=self._has_consent(request) is True)
+
+    def _outermost(self, request: Request) -> tuple[str, Any]:
+        """The prefix a proxy takes off, and the outermost app's routes. Never the prefix of a
+        mounted app, which can hold what the visitor's link says."""
+        scope = request.scope
+        prefix = scope.get("app_root_path", scope.get("root_path", "")).rstrip("/")
+        return prefix, scope.get("router") or scope.get("app")
+
+    def page_name(self, request: Request, address: str) -> str:
+        """An address as LuxAnalytics gets it, where the site gives `shown_params`: its route, with
+        the value of each parameter named there and the name of every other.
+
+        With {"page"}, /stations/42/wind of /stations/{station_id}/{page} is /stations/{station_id}/wind.
+        """
+        prefix, outermost = self._outermost(request)
+        if self._pages is None:
+            # At the first visit: every router is included by then. A page is a GET, so a route for
+            # another method names it only where no page does.
+            found = list(_named(outermost.routes))
+            self._pages = [named for _, named in sorted(found, key=lambda f: not f[0])]
+        path = unquote(address)
+        if prefix:
+            if not path.startswith(prefix + "/"):
+                return UNKNOWN_PAGE
+            path = path.removeprefix(prefix)
+        for page in self._pages:
+            match = page.path.match(path)
+            if match is None:
+                continue
+            name = page.name
+            for param, value in match.groupdict().items():
+                if page.files or param in (self._shown_params or ()):
+                    name = name.replace(f"{{{param}}}", quote(value))
+            return name if name == UNKNOWN_PAGE else prefix + name
+        return UNKNOWN_PAGE
+
+    def _with_names(self, request: Request, body: bytes) -> bytes | None:
+        """The post with its pages by name; None for one that does not read as the script's."""
+        try:
+            post = json.loads(body)
+            if len(post["events"]) > MAX_EVENTS:
+                return None
+            for event in post["events"]:
+                event["path"] = self.page_name(request, event["path"])
+                # A download, or the script an error was in, which can be the page itself. An
+                # error in another site's script has that site's host here.
+                if event.get("file", "").startswith("/"):
+                    event["file"] = self.page_name(request, event["file"])
+            return json.dumps(post).encode()
+        except AttributeError, KeyError, RecursionError, TypeError, ValueError:
+            return None
 
     async def close(self) -> None:
         """End what is under way, the posts only after MAX_CLOSE_SECONDS. A site may start again."""
@@ -315,6 +409,11 @@ class LuxAnalytics:
             # LuxAnalytics refuses a post without one.
             logger.warning("A visit is not counted: no valid visitor address")
             return Response(status_code=204)
+        if self._shown_params is not None:
+            named = self._with_names(request, body)
+            if named is None:
+                return Response(status_code=204)
+            body = named
         line = _network(address, 48)
         sending = self._sending
         own = sending.get(line, 0)
