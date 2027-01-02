@@ -74,7 +74,7 @@ Copy [luxanalytics_head.html](../scripts/website/luxanalytics_head.html) beside 
 - **A post is passed on only with a yes that holds now.** `has_consent` is asked for every post too: a tab opened before the answer expired, or before the policy changed, sends its visits no further than the site.
 - **Every limit on a body lets `/_lx/e` take 64 KB,** the proxy's and the app's own middleware included. One that stops at 16 KB loses the larger posts before the module sees them.
 - **LuxAnalytics cannot slow or break a page.** A page waits three seconds at most for the script, and only while there is no copy to serve. A failure of any kind is a warning in the site's log, without the key or the visitor's address.
-- **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors. The module keeps no cookie either: one client serves every visitor.
+- **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors. The module keeps no cookie either: each post has a client of its own.
 - **A site that traces its requests** instruments `httpx` where it starts (`HTTPXClientInstrumentor`), and leaves the module as it is. The key is in a header, never in an address a span records, and a visit is sent outside the request's trace: its span is a trace of its own, and nothing the site keeps in the trace, such as its user, goes along.
 - **The key must stay out of access logs too.** It travels as the Basic user name, which nginx's default log format writes (`$remote_user`): leave that out in front of LuxAnalytics.
 - **Leave both routes out** of anything that counts the site's visits on its server, and out of a cross-site request check that asks for a token: the beacon has none. One that reads the `Origin` can stay.
@@ -83,7 +83,7 @@ Copy [luxanalytics_head.html](../scripts/website/luxanalytics_head.html) beside 
 
 **2. Which pages.** The server decides, once per page. The page gets nothing where `may_count` says no. Where it says yes it gets a mark, `<meta name="lx-beacon">`, so that the code behind "accept" knows the page too, and the script only for a visitor who agreed. An error page is a page: a mangled sign-in link answers 404, and its path still holds the secret, so look for the word that marks one anywhere in the path, and read it from `request.scope["path"]`: `request.url.path` ends at an encoded `?` or `#`. Leave out a path that holds either, or a `%` that is left after decoding: in `/reset%3Ftoken=…` the query is part of the path, and would be sent with it.
 
-Match the admin area by its place in the path, not as a word: `/people/administrator` is a page like any other. Where the site does not know who is asking, as on a 404 that is answered before it looks for a signed-in admin, do not count.
+Match the admin area by its place in the path, not as a word: `/people/administrator` is a page like any other. Where a page counts or not by who is asking, such as an admin, do not count one that is answered before the site has looked, as some 404s are. A signed-out visitor's page is not one of those.
 
 What a page gets depends on the visitor's answer, so no shared cache may keep it: one visitor's yes would be served to the next. Send `Cache-Control: private, no-cache` with every page.
 

@@ -404,7 +404,7 @@ async def test_the_module_counts_a_visit_where_the_visitor_is(
     start: Callable[..., Example],
 ) -> None:
     example = start(_dsn(site))
-    example._http = client
+    example._transport = client._transport
     async with _browser(example) as browser:
         answer = await browser.post("/_lx/e", json=_batch(), headers=BROWSER)
         script = await browser.get("/_lx/b.js")
@@ -426,7 +426,7 @@ async def test_the_module_passes_on_nothing_of_the_sites(
     example = start(_dsn(site))
     transport = httpx.MockTransport(analytics)
     async with AsyncClient(transport=transport) as fake:
-        example._http = fake
+        example._transport = fake._transport
         async with _browser(example) as browser:
             headers = httpx.Headers({**BROWSER, "User-Agent": "Caf\u00e9"}, "latin-1")
             answer = await browser.post("/_lx/e", content=b"{}", headers=headers)
@@ -454,7 +454,7 @@ async def test_the_module_does_not_notice_that_analytics_is_gone(
     example = start("" if failure == "no-dsn" else _dsn(site))
     transport = httpx.MockTransport(analytics)
     async with AsyncClient(transport=transport) as fake:
-        example._http = fake
+        example._transport = fake._transport
         async with _browser(example) as browser:
             answer = await browser.post("/_lx/e", json=_batch(), headers=BROWSER)
             script = await browser.get("/_lx/b.js")
@@ -485,7 +485,7 @@ async def test_one_visitor_does_not_silence_a_quiet_site(
     attack: int,
 ) -> None:
     example = start(_dsn(site))
-    example._http = client
+    example._transport = client._transport
     for _ in range(attack):  # under the 120 a minute the module allows
         await _visit(example, ATTACKER, origin="https://evil.example")
     for n in range(10):
@@ -725,13 +725,13 @@ async def test_a_refused_website_does_not_silence_another_on_the_same_server(
         other_site.is_active = False
         await db.flush()
     old = start(f"https://{key}@localhost/api/v2/web/{other_site.project_id}/events")
-    old._http = client
+    old._transport = client._transport
     for _ in range(110):
         await _visit(old, ATTACKER)
     refused = await _send(client, other_site, authorization=_basic(key))
     assert refused.status_code == 429, "control: the server's budget is spent"
     good = start(_dsn(site))
-    good._http = client
+    good._transport = client._transport
     for n in range(10):
         await _visit(good, f"198.51.100.{n}")
     assert await _stored(db) == 10
@@ -740,11 +740,18 @@ async def test_a_refused_website_does_not_silence_another_on_the_same_server(
 # ── the example's connections, over real sockets ──
 
 
-def _held(client: AsyncClient) -> int:
-    """Connections still busy, though every request is over."""
-    transport = client._transport
-    assert isinstance(transport, httpx.AsyncHTTPTransport)
-    return sum(not c.is_idle() for c in transport._pool.connections)
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[httpx.AsyncHTTPTransport]:
+    """Every real transport the example makes."""
+    made: list[httpx.AsyncHTTPTransport] = []
+    begin = httpx.AsyncHTTPTransport.__init__
+
+    def noted(self: httpx.AsyncHTTPTransport, *args: Any, **given: Any) -> None:
+        begin(self, *args, **given)
+        made.append(self)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "__init__", noted)
+    return made
 
 
 async def _burst(example: Example, visits: int) -> None:
@@ -770,7 +777,7 @@ async def test_no_post_queues_for_a_connection(
 
     example = start(_dsn(site), visitor_address=_crowd())
     async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
-        example._http = fake
+        example._transport = fake._transport
         async with _browser(example) as browser:
             posts = [
                 asyncio.create_task(browser.post("/_lx/e", content=b"{}"))
@@ -815,7 +822,7 @@ async def test_a_page_that_is_not_the_script_is_not_served_as_it(
 
     example = start("https://key@analytics.example.com/api/v2/web/1/events")
     async with AsyncClient(transport=httpx.MockTransport(analytics)) as fake:
-        example._http = fake
+        example._transport = fake._transport
         async with _browser(example) as browser:
             script = await browser.get("/_lx/b.js")
     assert (script.content, script.headers["cache-control"]) == (b"", "no-store")
@@ -823,6 +830,9 @@ async def test_a_page_that_is_not_the_script_is_not_served_as_it(
 
 async def test_an_analytics_as_slow_as_the_timeout_costs_no_connection(
     start: Callable[..., Example],
+    module: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    opened: list[httpx.AsyncHTTPTransport],
 ) -> None:
     """Answers that come just as the example gives up, on a faster clock."""
     timeout = 0.2
@@ -845,17 +855,17 @@ async def test_an_analytics_as_slow_as_the_timeout_costs_no_connection(
     example = start(
         f"http://key@127.0.0.1:{port}/api/v2/web/1/events", visitor_address=_crowd()
     )
-    async with AsyncClient(timeout=timeout) as client:
-        example._http = client
-        ends = time.monotonic() + SLOW_SECONDS
-        while time.monotonic() < ends:
-            await _burst(example, 40)
-        assert _held(client) == 0
+    monkeypatch.setattr(module, "STEP_SECONDS", httpx.Timeout(timeout))
+    ends = time.monotonic() + SLOW_SECONDS
+    while time.monotonic() < ends:
+        await _burst(example, 40)
+    assert len(opened) >= 40, "control: real connections were made"
+    assert [c for made in opened for c in made._pool.connections] == []
     server.close()
 
 
 async def test_connecting_as_slow_as_the_timeout_leaves_no_socket_open(
-    start: Callable[..., Example],
+    start: Callable[..., Example], module: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A site too busy to notice in time that it is connected, on a faster clock."""
     timeout = 0.1
@@ -876,16 +886,15 @@ async def test_connecting_as_slow_as_the_timeout_leaves_no_socket_open(
     example = start(
         f"http://key@127.0.0.1:{port}/api/v2/web/1/events", visitor_address=_crowd()
     )
+    monkeypatch.setattr(module, "STEP_SECONDS", httpx.Timeout(timeout))
     loop = asyncio.get_running_loop()
     gc.collect()
     with warnings.catch_warnings(record=True) as told:
         warnings.simplefilter("always", ResourceWarning)
         for n in range(30):
-            async with AsyncClient(timeout=timeout) as client:
-                example._http = client
-                for wait in (0.001 * n, 0.001 * n + 0.01):
-                    loop.call_later(wait, time.sleep, timeout)
-                await _burst(example, 40)
+            for wait in (0.001 * n, 0.001 * n + 0.01):
+                loop.call_later(wait, time.sleep, timeout)
+            await _burst(example, 40)
         await asyncio.sleep(0.05)
         gc.collect()
     assert [str(w.message) for w in told if w.category is ResourceWarning] == []
@@ -893,7 +902,7 @@ async def test_connecting_as_slow_as_the_timeout_leaves_no_socket_open(
 
 
 async def test_an_analytics_that_never_finishes_tls_leaves_no_socket_open(
-    start: Callable[..., Example],
+    start: Callable[..., Example], module: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     held = 0  # by this server, which lets go when the example does
 
@@ -912,13 +921,12 @@ async def test_an_analytics_that_never_finishes_tls_leaves_no_socket_open(
     server = await asyncio.start_server(never, "127.0.0.1", 0, backlog=1000)
     port = server.sockets[0].getsockname()[1]
     example = start(f"https://key@127.0.0.1:{port}/api/v2/web/1/events")
-    async with AsyncClient(timeout=0.2) as client:
-        example._http = client
-        before = len(os.listdir("/proc/self/fd"))
-        for _ in range(5):
-            await _burst(example, 20)
-        await asyncio.sleep(0.5)
-        left = len(os.listdir("/proc/self/fd")) - before - held
+    monkeypatch.setattr(module, "STEP_SECONDS", httpx.Timeout(0.2))
+    before = len(os.listdir("/proc/self/fd"))
+    for _ in range(5):
+        await _burst(example, 20)
+    await asyncio.sleep(0.5)
+    left = len(os.listdir("/proc/self/fd")) - before - held
     server.close()
     assert left <= 5
 
@@ -929,13 +937,12 @@ async def test_an_analytics_that_never_finishes_tls_leaves_no_socket_open(
 class _Drip(httpx.AsyncByteStream):
     """An answer that comes a byte at a time, each well inside httpx's limit for one read."""
 
-    def __init__(self, clock: list[float]) -> None:
-        self.clock = clock
+    def __init__(self) -> None:
         self.sent = 0
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         while self.sent < 1000:
-            self.clock[0] += 1
+            await asyncio.sleep(0.01)
             self.sent += 1
             yield b"x"
 
@@ -999,10 +1006,13 @@ async def test_no_broken_answer_is_an_error_for_the_visitor(
 
 @pytest.mark.parametrize("what", ["slow", "large"])
 async def test_a_script_too_slow_or_too_large_is_given_up(
-    start: Callable[..., Example], module: ModuleType, what: str
+    start: Callable[..., Example],
+    module: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    what: str,
 ) -> None:
-    now = [0.0]
-    drip = _Drip(now)
+    monkeypatch.setattr(module, "MAX_ANSWER_SECONDS", 0.3)
+    drip = _Drip()
 
     def analytics(request: httpx.Request) -> Response:
         if what == "slow":
@@ -1010,19 +1020,18 @@ async def test_a_script_too_slow_or_too_large_is_given_up(
         large = b"x" * (module.MAX_SCRIPT_BYTES + 1)
         return Response(200, content=large, headers=JAVASCRIPT)
 
-    example = start(
-        FAKE_DSN, transport=httpx.MockTransport(analytics), clock=lambda: now[0]
-    )
+    example = start(FAKE_DSN, transport=httpx.MockTransport(analytics))
     async with _browser(example) as browser:
         script = await browser.get("/_lx/b.js")
     assert (script.content, script.headers["cache-control"]) == (b"", "no-store")
-    assert drip.sent <= module.MAX_SCRIPT_SECONDS + 1
+    assert example._asking.done()
+    assert drip.sent < 100
 
 
 async def test_headers_that_drip_do_not_hold_a_page(
     start: Callable[..., Example], module: ModuleType, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No read is slow and no body has begun, so neither httpx's limit nor the clock sees it."""
+    """No read is slow, so httpx's limits do not see it."""
     monkeypatch.setattr(module, "MAX_SCRIPT_SECONDS", 0.3)
 
     async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -1050,7 +1059,7 @@ async def test_headers_that_drip_do_not_hold_a_page(
 
 
 async def test_the_answer_to_a_post_is_not_read(start: Callable[..., Example]) -> None:
-    drip = _Drip([0.0])
+    drip = _Drip()
     example = start(
         FAKE_DSN, transport=httpx.MockTransport(lambda _: Response(200, stream=drip))
     )
@@ -1204,7 +1213,6 @@ async def test_the_guides_site_and_its_test_fixture_run_as_they_are_printed(
     fixture = runpy.run_path(str(tmp_path / "site_fixture.py"))
     site = sys.modules["site_app"]
     monkeypatch.setitem(sys.modules, "site_app", site)
-    example = site.luxanalytics
     (tmp_path / "templates").mkdir()
     (tmp_path / "templates" / "luxanalytics_head.html").write_text(HEAD.read_text())
     site.templates.env.loader = FileSystemLoader(tmp_path / "templates")
@@ -1230,7 +1238,6 @@ async def test_the_guides_site_and_its_test_fixture_run_as_they_are_printed(
         assert "lx-beacon" not in (await browser.get("/about", headers=agreed)).text
     async with site.lifespan(site.app):
         pass
-    assert example._http.is_closed
 
 
 async def test_a_post_without_a_yes_that_holds_goes_no_further(

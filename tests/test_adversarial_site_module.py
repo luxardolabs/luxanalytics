@@ -2,6 +2,7 @@
 Each asserts the behavior that is claimed; the `control` cases show the harness works."""
 
 import asyncio
+import gc
 import importlib.util
 import logging
 import re
@@ -298,9 +299,30 @@ async def test_no_answer_on_a_real_socket_is_an_error_of_the_sites(
     server.close()
 
 
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[httpx.AsyncHTTPTransport]:
+    """Every real transport made from here on, the module's among them."""
+    made: list[httpx.AsyncHTTPTransport] = []
+    begin = httpx.AsyncHTTPTransport.__init__
+
+    def noted(self: httpx.AsyncHTTPTransport, *args: Any, **given: Any) -> None:
+        begin(self, *args, **given)
+        made.append(self)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "__init__", noted)
+    return made
+
+
+def _left(opened: list[httpx.AsyncHTTPTransport]) -> list[Any]:
+    return [c for made in opened for c in made._pool.connections]
+
+
 @pytest.mark.parametrize("wrapped", [False, True], ids=["bare", "behind-middleware"])
 async def test_visitors_who_hang_up_on_a_real_server_leave_no_error_and_no_slot(
-    start: Callable[..., Any], wrapped: bool, caplog: pytest.LogCaptureFixture
+    start: Callable[..., Any],
+    wrapped: bool,
+    caplog: pytest.LogCaptureFixture,
+    opened: list[httpx.AsyncHTTPTransport],
 ) -> None:
     async def analytics(request: Request) -> Response:
         await request.body()
@@ -332,9 +354,9 @@ async def test_visitors_who_hang_up_on_a_real_server_leave_no_error_and_no_slot(
                     writer.close()
             await asyncio.sleep(1.5)
             under_way = dict(lux._sending)
-        pool = lux._http._transport._pool.connections
-        busy = [c for c in pool if not c.is_idle() and not c.is_closed()]
+        busy = _left(opened)
         await lux.close()
+    assert opened, "control: real connections were made"
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert (under_way, busy, errors) == ({}, [], [])
 
@@ -460,7 +482,6 @@ async def test_close_ends_the_request_for_the_script(start: Callable[..., Any]) 
     assert not lux._asking.done(), "control: it is under way"
     await asyncio.wait_for(lux.close(), 2)
     assert lux._asking.done()
-    assert lux._http.is_closed
 
 
 async def test_a_real_stop_with_posts_under_way_has_no_error(
@@ -501,7 +522,6 @@ async def test_a_real_stop_with_posts_under_way_has_no_error(
                 await asyncio.sleep(0.3)
             codes = [(await post).status_code for post in posts]
     assert codes == [204] * 10
-    assert lux._http.is_closed
     assert not [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
 
 
@@ -856,7 +876,7 @@ async def _passes(request: Request, call_next: Any) -> Any:
 
 @pytest.mark.parametrize("cancels", [None, CancelsOnHangUp, TimesOut])
 async def test_cancelled_requests_lose_no_connection(
-    start: Callable[..., Any], cancels: Any
+    start: Callable[..., Any], cancels: Any, opened: list[httpx.AsyncHTTPTransport]
 ) -> None:
     """One visitor's 110 posts, under the limit of 120, then another visitor's."""
     arrived: list[str] = []
@@ -891,8 +911,7 @@ async def test_cancelled_requests_lose_no_connection(
                 await asyncio.gather(*(post("203.0.113.66", 0.15) for _ in range(10)))
                 await asyncio.sleep(0.25)
             await asyncio.sleep(0.5)
-            pool = lux._http._transport._pool.connections
-            lost = [c for c in pool if not c.is_idle() and not c.is_closed()]
+            lost = _left(opened)
             places = dict(lux._sending)
             await post("198.51.100.1", 1)
         await lux.close()
@@ -955,4 +974,133 @@ async def test_close_waits_for_the_posts_under_way_but_not_for_long(
     assert lux._under_way, "control: a post is under way"
     await asyncio.wait_for(lux.close(), 3)
     assert (bool(answered), lux._under_way, lux._sending) == (arrives, set(), {})
-    assert lux._http.is_closed
+
+
+# ── what each post has for itself ──
+
+
+class SlowServer:
+    """A LuxAnalytics on a real socket, which knows which connections are still open."""
+
+    def __init__(self) -> None:
+        self.drips = False
+        self.open = 0
+        self.arrived: list[str] = []
+
+    async def serve(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        self.open += 1
+        try:
+            head = (await reader.readuntil(b"\r\n\r\n")).decode("latin-1").lower()
+            self.arrived += re.findall(r"x-visitor-address: (\S+)", head)
+            writer.write(b"HTTP/1.1 204 No Content\r\n")
+            while self.drips:
+                writer.write(b"X-A: b\r\n")
+                await writer.drain()
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.05)
+            writer.write(b"\r\n")
+            await reader.read()
+        except OSError:
+            pass
+        finally:
+            self.open -= 1
+            writer.close()
+
+    @asynccontextmanager
+    async def running(self) -> AsyncIterator[str]:
+        server = await asyncio.start_server(self.serve, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        yield f"http://key@127.0.0.1:{port}/api/v2/web/1/events"
+        server.close()
+
+
+@pytest.mark.parametrize("drips", [False, True], ids=["control", "drips"])
+async def test_an_answer_that_drips_gives_its_place_back(
+    module: ModuleType,
+    start: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    drips: bool,
+) -> None:
+    """Each read is quick, so only a limit on the whole ends it."""
+    monkeypatch.setattr(module, "MAX_ANSWER_SECONDS", 0.5)
+    fake = SlowServer()
+    fake.drips = drips
+    async with fake.running() as dsn:
+        lux = start(dsn)
+        async with AsyncClient(
+            transport=ASGITransport(app=_shop(lux)), base_url=ORIGIN
+        ) as browser:
+
+            async def post(address: str) -> int:
+                headers = {"X-Real-IP": address}
+                answer = await browser.post("/_lx/e", content=b"{}", headers=headers)
+                return answer.status_code
+
+            posts = [post(f"198.51.{n}.1") for n in range(50)]
+            codes = await asyncio.wait_for(asyncio.gather(*posts), 5)
+            assert len(fake.arrived) == 50, "control: every place was taken"
+            assert await asyncio.wait_for(post("203.0.113.9"), 5) == 204
+        await asyncio.sleep(0.2)
+        assert (set(codes), lux._sending, fake.open) == ({204}, {}, 0)
+        assert "203.0.113.9" in fake.arrived
+
+
+@pytest.mark.parametrize("then", ["nothing", "afresh", "closes-first"])
+async def test_every_post_arrives_and_leaves_no_connection(
+    start: Callable[..., Any], caplog: pytest.LogCaptureFixture, then: str
+) -> None:
+    """Started afresh while a post is under way, or a post that comes while the site stops."""
+    fake = SlowServer()
+    async with fake.running() as dsn:
+        lux = start(dsn)
+        async with AsyncClient(
+            transport=ASGITransport(app=_shop(lux)), base_url=ORIGIN
+        ) as browser:
+
+            def post(address: str) -> asyncio.Task[httpx.Response]:
+                headers = {"X-Real-IP": address}
+                return asyncio.create_task(
+                    browser.post("/_lx/e", content=b"{}", headers=headers)
+                )
+
+            first = post("198.51.100.1")
+            await asyncio.sleep(0.03)
+            if then == "afresh":
+                lux.connect(dsn)
+            closing = asyncio.create_task(lux.close())
+            if then == "closes-first":
+                await asyncio.sleep(0.01)
+            second = post("198.51.100.2")
+            codes = [(await first).status_code, (await second).status_code]
+            await closing
+        await asyncio.sleep(0.2)
+        assert (codes, lux._under_way, fake.open) == ([204, 204], set(), 0)
+    assert sorted(fake.arrived) == ["198.51.100.1", "198.51.100.2"]
+    assert "did not reach" not in caplog.text
+
+
+@pytest.mark.parametrize("debug", [False, True])
+async def test_a_post_that_raises_tells_the_log_no_key_and_no_visitor(
+    start: Callable[..., Any], caplog: pytest.LogCaptureFixture, debug: bool
+) -> None:
+    def analytics(_: httpx.Request) -> httpx.Response:
+        raise RuntimeError("unexpected")
+
+    loop = asyncio.get_running_loop()
+    loop.set_debug(debug)
+    lux = start(transport=httpx.MockTransport(analytics))
+    async with AsyncClient(
+        transport=ASGITransport(app=_shop(lux)), base_url=ORIGIN
+    ) as browser:
+        headers = {"X-Real-IP": "198.51.100.9"}
+        answer = await browser.post("/_lx/e", content=b"{}", headers=headers)
+    await asyncio.sleep(0)
+    gc.collect()
+    loop.set_debug(False)
+    assert (answer.status_code, lux._sending, lux._under_way) == (204, {}, set())
+    lines = [logging.Formatter().format(record) for record in caplog.records]
+    assert [x for x in lines if "never retrieved" in x], "control: it is logged"
+    for secret in ("k3y-of-the-website", "azN5LW9m", "198.51.100.9"):
+        assert not [x for x in lines if secret in x], secret

@@ -29,7 +29,6 @@ import time
 from collections.abc import Callable, Coroutine
 from contextvars import Context
 from dataclasses import dataclass
-from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urlsplit
 
 import httpx
@@ -47,22 +46,27 @@ MAX_BODY = 64 * 1024
 # Posts one visitor may make in a minute, counted by each of the site's processes for itself.
 MAX_POSTS = 120
 MAX_VISITORS_COUNTED = 20_000
-# Posts under way at once; one past it goes uncounted. It must stay well under httpx's 100
-# connections: posts that queue for one slow the whole site down, and can lose connections for good.
+# Posts under way at once, each with a connection of its own; one past it goes uncounted.
 MAX_SENDING = 50
 # Of them, one visitor's line, so that one cannot fill them all.
 MAX_SENDING_EACH = 10
-# How long the site's stop waits for the posts that are under way.
-MAX_CLOSE_SECONDS = 3.0
+# httpx limits each step: connecting, its TLS, each write and each read.
+STEP_SECONDS = httpx.Timeout(2, read=7)
+# And this the whole, for an answer that comes a little at a time. The site's stop waits for its
+# requests, and `docker stop` kills after 10 seconds.
+MAX_ANSWER_SECONDS = 8.0
+# How long the site's stop waits for the posts that are under way. It is longer than connecting and
+# its TLS take: cancelled there, httpx leaves the connection open until Python clears it away.
+MAX_CLOSE_SECONDS = 5.0
 
 MAX_SCRIPT_BYTES = 512 * 1024
-# How long a page may wait for the script. httpx limits each read, not the whole.
+# How long a page may wait for the script.
 MAX_SCRIPT_SECONDS = 3.0
 SCRIPT_KEPT_SECONDS = 3600.0
 RETRY_SECONDS = 60.0
 
-# httpx's own errors, and three it lets through: the operating system's (a corrupt TLS record), and
-# a redirect to an address that is none (InvalidURL, or a ValueError).
+# httpx's own errors, and what it lets through: the operating system's (a corrupt TLS record), and a
+# redirect to an address that is none (InvalidURL, or a ValueError). TimeoutError is an OSError.
 _NO_ANSWER = (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError)
 _NOT_AN_ADDRESS = (httpx.InvalidURL, ValueError)
 
@@ -146,6 +150,7 @@ class LuxAnalytics:
         self._now = clock
         self._asking: asyncio.Task[None] | None = None
         self._under_way: set[asyncio.Task[None]] = set()
+        self._tls = httpx.create_ssl_context()
         self.connect(dsn, transport)
 
         self.router = APIRouter()
@@ -184,7 +189,6 @@ class LuxAnalytics:
             f"{parts.username or ''}:".encode()
         )
         self._transport = transport
-        self._http = self._new_client()
         if self._asking is not None:
             self._asking.cancel()
 
@@ -219,7 +223,7 @@ class LuxAnalytics:
         return Tag(src=src, counted=self._has_consent(request) is True)
 
     async def close(self) -> None:
-        """Close the connections to LuxAnalytics. A site that starts again opens new ones."""
+        """End what is under way, the posts only after MAX_CLOSE_SECONDS. A site may start again."""
         if self._asking is not None and not self._asking.done():
             self._asking.cancel()
             await asyncio.wait({self._asking})
@@ -230,23 +234,16 @@ class LuxAnalytics:
                 post.cancel()
             if late:
                 await asyncio.wait(late)
-        await self._http.aclose()
-
-    def _new_client(self) -> httpx.AsyncClient:
-        # httpx's own limits, never `asyncio.timeout` around a call: cancelled midway, httpx can lose
-        # a connection for good. Nobody waits for a visit's answer, so it may take a while.
-        return httpx.AsyncClient(
-            timeout=httpx.Timeout(2, read=7),
-            transport=self._transport,
-            # One client serves every visitor: a cookie kept from one answer would go out with the
-            # next visitor's post.
-            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
-        )
 
     def _client(self) -> httpx.AsyncClient:
-        if self._http.is_closed:
-            self._http = self._new_client()
-        return self._http
+        """A client for one request, closed with it.
+
+        A shared one would hand on what a request leaves behind: a connection that is stuck or lost,
+        a cookie of another visitor's answer, an event loop that has ended.
+        """
+        return httpx.AsyncClient(
+            verify=self._tls, timeout=STEP_SECONDS, transport=self._transport
+        )
 
     async def _serve_script(self) -> Response:
         script = await self._current_script()
@@ -271,11 +268,12 @@ class LuxAnalytics:
         return self._script
 
     async def _fetch_script(self) -> None:
-        give_up_at = self._now() + MAX_SCRIPT_SECONDS
         try:
-            async with self._client().stream(
-                "GET", self._script_url, timeout=2
-            ) as answer:
+            async with (
+                asyncio.timeout(MAX_ANSWER_SECONDS),
+                self._client() as http,
+                http.stream("GET", self._script_url) as answer,
+            ):
                 kind = answer.headers.get("content-type", "")
                 if not answer.is_success or "javascript" not in kind:
                     logger.warning(
@@ -286,8 +284,8 @@ class LuxAnalytics:
                 script = b""
                 async for chunk in answer.aiter_bytes():
                     script += chunk
-                    if len(script) > MAX_SCRIPT_BYTES or self._now() > give_up_at:
-                        logger.warning("LuxAnalytics' script is too large or too slow")
+                    if len(script) > MAX_SCRIPT_BYTES:
+                        logger.warning("LuxAnalytics' script is too large")
                         return
         except _NO_ANSWER as exc:
             logger.warning("LuxAnalytics' script failed: %s", type(exc).__name__)
@@ -332,8 +330,7 @@ class LuxAnalytics:
                     del sending[line]
 
             # The post ends by itself and holds its place until then, also when the site cancels
-            # this request (the visitor left, or its time is up): cancelled midway, httpx can lose
-            # a connection for good.
+            # this request (the visitor left, or its time is up): the visit still counts.
             post.add_done_callback(over)
             await asyncio.wait({post})
         return Response(status_code=204)
@@ -360,14 +357,15 @@ class LuxAnalytics:
             b"X-Visitor-Address": address.encode("latin-1", "replace"),
         }
         try:
-            async with self._client().stream(
-                "POST", self._visits_url, content=body, headers=headers
-            ) as answer:
-                if answer.status_code == httpx.codes.NO_CONTENT:
-                    # Nothing follows a 204: reading it keeps the connection for the next post.
-                    await answer.aread()
-                else:
-                    # Its text stays unread, whatever its size.
+            async with (
+                asyncio.timeout(MAX_ANSWER_SECONDS),
+                self._client() as http,
+                http.stream(
+                    "POST", self._visits_url, content=body, headers=headers
+                ) as answer,
+            ):
+                # Its text stays unread, whatever its size.
+                if answer.status_code != httpx.codes.NO_CONTENT:
                     logger.warning(
                         "LuxAnalytics refused a visit: status %s", answer.status_code
                     )
