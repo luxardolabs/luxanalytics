@@ -37,8 +37,14 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 from fastapi import APIRouter, Request, Response
 from starlette.requests import ClientDisconnect
-from starlette.routing import Mount, NoMatchFound, compile_path
-from starlette.staticfiles import StaticFiles
+from starlette.routing import (
+    Host,
+    Match,
+    Mount,
+    NoMatchFound,
+    WebSocketRoute,
+    compile_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +55,8 @@ VISITS_ROUTE = "luxanalytics.visits"
 MAX_BODY = 64 * 1024
 # The most LuxAnalytics takes in one post.
 MAX_EVENTS = 20
+# The longest address the script sends. Matching a route takes ever longer with an address' length.
+MAX_ADDRESS = 2000
 # Posts one visitor may make in a minute, counted by each of the site's processes for itself.
 MAX_POSTS = 120
 MAX_VISITORS_COUNTED = 20_000
@@ -123,35 +131,44 @@ def _network(address: str, ipv6_prefix: int) -> str:
 
 @dataclass(frozen=True)
 class _Named:
-    """One of the site's routes, or a directory of files."""
+    """One of the site's routes."""
 
     path: re.Pattern[str]
     name: str  # as it is written: /stations/{station_id}
-    files: bool = False
+    rest: bool  # everything else of a mounted app or directory
+    form: bool  # answers another method than GET
 
 
-def _named(routes: Sequence[Any], prefix: str = "") -> Iterator[tuple[bool, _Named]]:
-    """(whether it answers a GET, the route) in the order the site tries them."""
+def _named(routes: Sequence[Any], prefix: str = "") -> Iterator[_Named]:
+    """The routes that can answer a page, in the order the site tries them. One that is not understood
+    is left out, and its pages are unknown."""
     for route in routes:
         # FastAPI keeps an included router's prefix beside its routes.
         included = getattr(route, "include_context", None)
         if included is not None:
             inner = included.included_router.routes
             yield from _named(inner, prefix + (included.prefix or ""))
-        elif isinstance(route, Mount):
-            yield from _named(route.routes, prefix + route.path)
-            # Everything else below it: a file's name for a directory of files, else unknown.
-            path, name, _ = compile_path(f"{prefix}{route.path}/{{file:path}}")
-            files = isinstance(route.app, StaticFiles)
-            yield True, _Named(path, name if files else UNKNOWN_PAGE, files)
-        elif isinstance(getattr(route, "path", None), str):
-            try:
-                path, name, _ = compile_path(prefix + route.path)
-            except ValueError:
-                # A mounted app that names a parameter as its mount does: its page stays unknown.
-                continue
-            methods = getattr(route, "methods", None)
-            yield not methods or "GET" in methods, _Named(path, name)
+            continue
+        own = getattr(route, "path", None)
+        if not isinstance(own, str) or isinstance(route, WebSocketRoute):
+            continue
+        mounted = isinstance(route, Mount)
+        if mounted:
+            yield from _named(route.routes, prefix + own)
+        try:
+            path, name, _ = compile_path(
+                prefix + own + ("/{lx_rest:path}" if mounted else "")
+            )
+        except ValueError:
+            # It names a parameter twice, as an app can that is mounted at one.
+            continue
+        methods = getattr(route, "methods", None) or ()
+        form = bool(methods) and "GET" not in methods
+        # What is left of an app is no page of it; of a directory, a file.
+        name = name.replace("{lx_rest}", "{file}")
+        yield _Named(
+            path, UNKNOWN_PAGE if mounted and route.routes else name, mounted, form
+        )
 
 
 def _apart(sending: Coroutine[None, None, None]) -> asyncio.Task[None]:
@@ -194,6 +211,7 @@ class LuxAnalytics:
         self._has_consent = has_consent
         self._shown_params = None if shown_params is None else frozenset(shown_params)
         self._pages: list[_Named] | None = None
+        self._hosts: list[Host] = []
         self._now = clock
         self._asking: asyncio.Task[None] | None = None
         self._under_way: set[asyncio.Task[None]] = set()
@@ -280,25 +298,42 @@ class LuxAnalytics:
         """
         prefix, outermost = self._outermost(request)
         if self._pages is None:
-            # At the first visit: every router is included by then. A page is a GET, so a route for
-            # another method names it only where no page does.
-            found = list(_named(outermost.routes))
-            self._pages = [named for _, named in sorted(found, key=lambda f: not f[0])]
+            # At the first visit: every router is included by then.
+            self._pages = list(_named(outermost.routes))
+            self._hosts = [r for r in outermost.routes if isinstance(r, Host)]
         path = unquote(address)
         if prefix:
-            if not path.startswith(prefix + "/"):
+            if path != prefix and not path.startswith(prefix + "/"):
                 return UNKNOWN_PAGE
-            path = path.removeprefix(prefix)
+            path = path.removeprefix(prefix) or "/"
+        # An app with a host of its own answers there, with routes that are not these.
+        if len(address) > MAX_ADDRESS or any(
+            host.matches(request.scope)[0] is not Match.NONE for host in self._hosts
+        ):
+            return UNKNOWN_PAGE
+        # The first page that answers the address, and the first form.
+        found: dict[bool, tuple[_Named, dict[str, str]]] = {}
         for page in self._pages:
-            match = page.path.match(path)
-            if match is None:
+            if page.form in found and not page.rest:
                 continue
-            name = page.name
-            for param, value in match.groupdict().items():
-                if page.files or param in (self._shown_params or ()):
-                    name = name.replace(f"{{{param}}}", quote(value))
-            return name if name == UNKNOWN_PAGE else prefix + name
-        return UNKNOWN_PAGE
+            if match := page.path.match(path):
+                found.setdefault(page.form, (page, match.groupdict()))
+                if page.rest:
+                    # It answers all there is below it: no route after it does.
+                    break
+        if not found:
+            return UNKNOWN_PAGE
+        opened, values = found.get(False) or found[True]
+        sent, _ = found.get(True) or found[False]
+        name = sent.name if opened.rest else opened.name
+        # A form's answer stays at the form's address, which a more general page can match as well:
+        # a value is shown only where the two are one route.
+        if sent.name == opened.name:
+            for param in self._shown_params or ():
+                if param in values:
+                    value = quote(values[param], safe="/:@!$&'()*+,;=~")
+                    name = name.replace(f"{{{param}}}", value)
+        return name if name == UNKNOWN_PAGE else prefix + name
 
     def _with_names(self, request: Request, body: bytes) -> bytes | None:
         """The post with its pages by name; None for one that does not read as the script's."""

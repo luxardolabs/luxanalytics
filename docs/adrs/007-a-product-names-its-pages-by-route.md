@@ -20,16 +20,19 @@ Every visit passes through the site's own server (ADR-003, ADR-006), and that se
 
 **3. An address that no route answers is sent as `/{unknown}`.** A mangled sign-in link still holds its secret. The site's own log has the address.
 
-**4. A file keeps its name** when it is in a directory of files the site serves to anyone.
+**4. So is what a directory of files holds:** a download or a script is `/static/{file}`. Whether a directory is open to everyone, or a file in it exists, is not in the route.
 
-**5. A post whose pages cannot be named is dropped.** Passing it on would pass on what this exists to keep back.
+**5. When two routes could have answered, no value is shown.** A form's answer stays at the form's address, which a more general page can match too.
+
+**6. A post whose pages cannot be named is dropped.** Passing it on would pass on what this exists to keep back.
 
 What a site configures: whether its pages are named by route at all, and which parameters are shown. Without `shown_params` an address is sent as it is, which suits a site whose pages are public.
 
 ## Consequences
 
 - Pages of a product can be compared and counted, and there are as many as there are routes.
-- "Pages not found" says how many there were, not which.
+- "Pages not found" says how many there were, not which. A download or a script error says the directory, not the file: name a download that matters with `data-lx-action`.
+- Only addresses are named. A campaign tag is sent as the link had it, and a visit says which of the site's hosts it was on, so a product with a host for each customer tells the customer by it.
 - What a customer does cannot be looked up by customer. That belongs in the product's own database.
 - A site that sets `shown_params` later has both kinds of names for the time it overlaps.
 - It needs the site's own server. A site set up from its proxy sends its addresses as they are.

@@ -1379,7 +1379,7 @@ def _product(example: Example) -> FastAPI:
         ("/auth/magic/s3cret/more", "/{unknown}"),
         ("/staff/red/users/jane", "/staff/{team}/users/{user_id}"),
         ("/staff/red/jane", "/{unknown}"),
-        ("/static/files/plan.pdf", "/static/files/plan.pdf"),
+        ("/static/files/plan.pdf", "/static/{file}"),
         ("/jane@example.com", "/{unknown}"),
     ],
 )
