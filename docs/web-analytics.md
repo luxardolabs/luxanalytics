@@ -75,7 +75,7 @@ Copy [luxanalytics_head.html](../scripts/website/luxanalytics_head.html) beside 
 - **Every limit on a body lets `/_lx/e` take 64 KB,** the proxy's and the app's own middleware included. One that stops at 16 KB loses the larger posts before the module sees them.
 - **LuxAnalytics cannot slow or break a page.** A page waits three seconds at most for the script, and only while there is no copy to serve. A failure of any kind is a warning in the site's log, without the key or the visitor's address.
 - **LuxAnalytics' answer stays on the server.** Its headers hold cookies and an HTTPS policy for its own host, and must not reach the site's visitors. The module keeps no cookie either: one client serves every visitor.
-- **A site that traces its requests** instruments `httpx` where it starts (`HTTPXClientInstrumentor`), and leaves the module as it is. The key is in a header, never in an address a span records.
+- **A site that traces its requests** instruments `httpx` where it starts (`HTTPXClientInstrumentor`), and leaves the module as it is. The key is in a header, never in an address a span records, and a visit is sent outside the request's trace: its span is a trace of its own, and nothing the site keeps in the trace, such as its user, goes along.
 - **The key must stay out of access logs too.** It travels as the Basic user name, which nginx's default log format writes (`$remote_user`): leave that out in front of LuxAnalytics.
 - **Leave both routes out** of anything that counts the site's visits on its server, and out of a cross-site request check that asks for a token: the beacon has none. One that reads the `Origin` can stay.
 - **A DSN that leaked is replaced from the website's panel** (New DSN). The one before it stops working at once: visits are not counted until the site's settings hold the new one. The website keeps its history.
@@ -118,7 +118,7 @@ def visits() -> Iterator[list[httpx.Request]]:
     luxanalytics.connect("")
 ```
 
-The client in such a test sends the consent cookie, and its address is a real one: with Starlette's `TestClient`, `TestClient(app, client=("203.0.113.7", 1))`. Its own `testclient` is no address, so nothing would be passed on.
+The client in such a test sends the consent cookie, and its address is a real one: with Starlette's `TestClient`, `TestClient(app, client=("203.0.113.7", 1))` where the installed version takes `client`. Its own `testclient` is no address, so nothing would be passed on.
 
 **4. The visitor's choice.** Copy [app/static/js/beacon-consent.js](../app/static/js/beacon-consent.js), unchanged, and load it on every page. When the visitor's answer is saved, and not before, send the document one of three events: `analytics-accepted`, `analytics-declined`, or `analytics-withdrawn` for one who had agreed before. An HTMX site sends it from its answer (`HX-Trigger`); another calls `document.dispatchEvent(new Event("analytics-accepted"))`. Why each event does what it does is in step 3 of the next section, and steps 4 and 5 there are the same for every site.
 

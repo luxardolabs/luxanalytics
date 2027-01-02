@@ -26,7 +26,8 @@ import ipaddress
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from contextvars import Context
 from dataclasses import dataclass
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from urllib.parse import urlsplit
@@ -103,6 +104,12 @@ def _network(address: str, ipv6_prefix: int) -> str:
     if ip in _NAT64:
         return str(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
     return str(ipaddress.ip_network((ip, ipv6_prefix), strict=False))
+
+
+def _apart(sending: Coroutine[None, None, None]) -> asyncio.Task[None]:
+    """A task with none of the request's context. A site that traces keeps its user there, and its
+    tracing would add that to what goes to LuxAnalytics."""
+    return Context().run(asyncio.create_task, sending)
 
 
 @dataclass(frozen=True)
@@ -191,7 +198,7 @@ class LuxAnalytics:
         None on a page that may not be counted. On one that may, the script's address, for the mark
         that lets accepting analytics add it, and whether this visitor has agreed already.
         """
-        if not self.enabled or not self._may_count(request):
+        if not self.enabled or self._may_count(request) is not True:
             return None
         # The outermost app's route, behind the prefix a proxy takes off. Never the prefix of a
         # mounted app, which can hold what the visitor's link says.
@@ -248,7 +255,7 @@ class LuxAnalytics:
         idle = self._asking is None or self._asking.done()
         if self.enabled and idle and self._script_due <= self._now():
             self._script_due = self._now() + RETRY_SECONDS
-            self._asking = asyncio.create_task(self._fetch_script())
+            self._asking = _apart(self._fetch_script())
         if not self._script and self._asking is not None and not self._asking.done():
             await asyncio.wait({self._asking}, timeout=MAX_SCRIPT_SECONDS)
         return self._script
@@ -306,7 +313,7 @@ class LuxAnalytics:
         if own < MAX_SENDING_EACH and sum(sending.values()) < MAX_SENDING:
             sending[line] = own + 1
             try:
-                await self._send(request, body, address)
+                await _apart(self._send(request, body, address))
             finally:
                 sending[line] -= 1
                 if not sending[line]:

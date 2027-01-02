@@ -1220,7 +1220,9 @@ async def test_the_guides_site_and_its_test_fixture_run_as_they_are_printed(
         given = fixture["visits"]()
         passed_on = next(given)
         assert "b.js" in (await browser.get("/about", headers=agreed)).text
-        for headers in (BROWSER, agreed):
+        declined = {**BROWSER, "Cookie": "consent=no"}
+        earlier = {**BROWSER, "Cookie": "consent=analytics-v1"}
+        for headers in (BROWSER, declined, earlier, agreed):
             post = await browser.post("/_lx/e", content=b"{}", headers=headers)
             assert post.status_code == 204
         assert len(passed_on) == 1, "only the one with a yes"

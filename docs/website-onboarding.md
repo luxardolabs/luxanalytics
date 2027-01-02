@@ -18,8 +18,22 @@ Three files copied from this repository, and three small functions of the site's
 
 **Copy the files unchanged.** They are [MIT](../scripts/website/LICENSE), not under this repository's license. A site on another framework writes the same from the Python file, which says why each limit is there. If a FastAPI site has to change one, the file is wrong: correct it here.
 
+## Ask the owner
+
+What to track is the site owner's decision, so settle it before anything is built. Go through the site first: list its pages and its real buttons, forms and links, and what each would tell. Then send the owner one proposal to approve, with a recommendation for each of these:
+
+1. **What they want to learn.** The rest follows from it: which pages bring people in, what people use once they are in, where they give up.
+1. **Which pages count, and which do not.** Count every page unless there is a reason not to. In a product with sign-in, the signed-in pages are most of it. Name each group of pages left out, and why.
+1. **Which actions get a name.** A page view says that a page was opened, not that anything came of it. Propose the handful that matter to the business, such as "Signed up", "Invited a user" or "App Store", each with the button or form it is on.
+1. **Whether their own visits count,** and their team's and the admin area's.
+1. **How long** visits are kept (the website's **Retention**), and how long a visitor's answer lasts.
+1. **The words** of the consent question and of the privacy text below.
+
+Say what it cannot tell them as well: it counts browsers that agreed, and never which person or customer did something. Build what the owner approved, and put the approved list in the site's own docs, where the next change starts from it.
+
 ## Before you start
 
+- [ ] The owner has approved what is tracked ([Ask the owner](#ask-the-owner)).
 - [ ] The operator has made the website in LuxAnalytics (Manage Apps, New App, type **Website**) with every host its pages are served from: the one a visitor ends up on, not one that redirects there. To check, post `{}` to the website's events endpoint with `Origin: https://<host>` and an ordinary browser's `User-Agent`: 422 is a listed host, 403 one that is not. Development is a website of its own, with its own DSN.
 - [ ] Its App ID was chosen with care, because it cannot be changed: the product's name and `-web`, the same on every LuxAnalytics server ([Naming your apps](../README.md#naming-your-apps)). Where one server holds both, development needs an ID of its own, such as `-web-dev`: an ID is used once, a deleted website's too.
 - [ ] The DSN is in the site's env file, one for each environment. It is a secret, so it is not in the repository, a page, a log or a chat.
@@ -33,7 +47,7 @@ Three files copied from this repository, and three small functions of the site's
 1. **The module.** Copy it, pass the three functions in, include its router in the outermost app before the site's own routes and mounts, and close it when the app stops, as the guide shows. `visitor_address` is the part to get right: behind a proxy, `request.client` is the proxy, and every visitor would look like one.
 1. **The DSN.** The module checks its shape at the start and never repeats it. Settings code that checks it as well must not print the value either, and an admin page that lists settings masks it.
 1. **The routes' surroundings.** Leave `/_lx/e` out of a cross-site check that asks for a token, because the script has none. Leave both routes out of any visit count the site already keeps. Every limit on a body, the proxy's and the app's own, lets `/_lx/e` take 64 KB. The limit of 120 posts a minute for each visitor is in the module.
-1. **The content policy.** `connect-src 'self'` needs no change. `script-src` must allow a script from the site's own domain. With `'strict-dynamic'` it does not, whatever else it lists: the tag has no nonce.
+1. **The content policy.** `connect-src 'self'` needs no change. `script-src` must allow a script from the site's own domain. With `'strict-dynamic'` it does not, whatever else it lists: the tag has no nonce. `require-trusted-types-for 'script'` stops the consent file from adding it.
 1. **The tag.** Give every template `luxanalytics.tag(request)` as `luxanalytics_tag`, and include `luxanalytics_head.html` in the `<head>` of every layout, the error pages' too. A page with it depends on the visitor's answer, so it stays out of any shared cache (a CDN, a proxy's page cache): send `Cache-Control: private, no-cache` with every page.
 1. **Pages to leave out.** Admin pages (by their place in the path: `/people/administrator` is not one), anything a signed-in admin opens, a page where the site does not know who is asking, and any page whose path holds a secret, such as a confirm, unsubscribe or sign-in link. That includes the 404 a mangled link gives: its path still holds the secret, so look for the word anywhere in the path and in any case, in `request.scope["path"]` (`request.url.path` ends at an encoded `?` or `#`). Leave out a path that holds a `?`, `#` or `%` as well: a mangled `/reset%3Ftoken=…` has its query in the path. A page that links to a download whose path holds a secret is one too, because a downloaded file's path is sent. Query strings are never sent, but paths are. Links and forms that lead to or from these pages load in full: `hx-boost` or a client-side router keeps the tag of the page before (`hx-boost="false"` on the link or form). With htmx, set `historyCacheSize` to 0: it keeps copies of pages, where Back can show a question that is answered by now.
 1. **Consent.** Load the consent file on every page, and send it `analytics-accepted`, `analytics-declined` or `analytics-withdrawn` when the visitor's answer is saved. The server tells the last two apart: it is a withdrawal when the recorded answer was yes.
@@ -51,7 +65,7 @@ For a site that has never asked. What the law wants differs from place to place,
 - **Two buttons of equal weight,** such as "Accept" and "Decline": the same size, style and number of clicks. Closing the question, scrolling and silence are no yes.
 - **Changing the answer:** a link on every page, in the footer, that opens the question again. Saying no later is as easy as saying yes was.
 - **The record:** one cookie that holds the answer and the policy's version and nothing about the visitor, readable by the server (`HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`). Six months is a common term; then the visitor is asked again. Say it in the cookie policy.
-- **The route that saves it** is a public POST that refuses another site's: it answers 403 when the `Origin` is not the site's own. Without that, a page anywhere can send a yes the visitor never gave. A check that every route has a sign-in needs an exception for it and for `/_lx/e`, as a row in `[allowlist].auth_public` where luxarch guards the site. That row is the owner's to approve.
+- **The route that saves it** is a public POST that refuses another site's: it answers 403 when the `Origin` is not the site's own. A browser sends `Origin: null` with a plain form on a site whose `Referrer-Policy` is `no-referrer`: take that one when `Sec-Fetch-Site` is `same-origin`, or send the answer with htmx or `fetch`. Without that, a page anywhere can send a yes the visitor never gave. A check that every route has a sign-in needs an exception for it, for `/_lx/b.js`, `/_lx/e` and the consent file, as a row in `[allowlist].auth_public` where luxarch guards the site. That row is the owner's to approve.
 
 ## What not to build
 
@@ -104,8 +118,8 @@ In a browser, on development:
 
 An automated browser is not counted, and nothing says so: the script does not start where `navigator.webdriver` is true, and LuxAnalytics answers 204 to a headless browser's user agent and drops its post. A browser test that expects a visit sets both as an ordinary browser has them.
 
-If nothing arrives, open `/_lx/b.js`: a 404 or a page of the site means that a route or mount of its own comes before the module's router. Then look in the site's own log: without a valid visitor address the module sends nothing and says so there, and without a yes that holds it sends nothing and says nothing. Otherwise the host is missing from the website's list, the DSN is another website's, or the website is not active, and LuxAnalytics logs a warning that says which.
+If nothing arrives, open `/_lx/b.js`: a 404 or a page of the site means that a route or mount of its own comes before the module's router. Open it signed out as well: a sign-in page there means that visitors who are not signed in are never counted. Then look in the site's own log: without a valid visitor address the module sends nothing and says so there, and without a yes that holds it sends nothing and says nothing. Otherwise the host is missing from the website's list, the DSN is another website's, or the website is not active, and LuxAnalytics logs a warning that says which.
 
 ## Hand back
 
-When it runs, write down what the next site needs to know: the three functions as this site filled them in, anything in the three files that had to change and why, and anything here that was wrong or missing. Corrections to the files, this page and the guide belong in this repository.
+When it runs, write down what the next site needs to know: what the owner was asked and chose, the three functions as this site filled them in, anything in the three files that had to change and why, and anything here that was wrong or missing. Corrections to the files, this page and the guide belong in this repository.

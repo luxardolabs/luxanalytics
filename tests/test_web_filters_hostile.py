@@ -392,14 +392,17 @@ async def test_a_visit_opens_at_the_time_its_list_says(
 ) -> None:
     """A computer whose clock is wrong: the server's time is the visit's."""
     visit = "d" * 32
-    sent = datetime.now(UTC).isoformat()
+    before = datetime.now(UTC)
+    sent = before.isoformat()
     await _post(
         dashboard_client, visit, "view", timestamp=sent.replace(sent[:4], str(year), 1)
     )
     listed = await dashboard_client.get(f"/dashboard/web/visits?app_id={SITE}")
-    assert f"{NOW:%b %d}, " in _text(listed.text)
+    # The server's day, on either side of midnight.
+    days = {before, datetime.now(UTC)}
+    assert any(f"{day:%b %d}, " in _text(listed.text) for day in days)
     panel = await dashboard_client.get(f"/dashboard/web/visit/{visit}?app_id={SITE}")
-    assert f"{NOW:%b %d %Y}" in _text(panel.text)
+    assert any(f"{day:%b %d %Y}" in _text(panel.text) for day in days)
 
 
 async def test_control_the_same_ids_on_two_apps_stay_apart(

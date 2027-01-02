@@ -9,6 +9,7 @@ import runpy
 import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -714,3 +715,85 @@ def test_a_page_made_outside_the_sites_app_is_made(start: Callable[..., Any]) ->
     )
     page = environment.from_string('{% include "h" %}PAGE').render()
     assert page.strip() == "PAGE"
+
+
+@pytest.mark.parametrize("kind", ["plain", "lambda-around-async", "async-call"])
+async def test_a_page_counts_only_when_the_site_says_true(
+    start: Callable[..., Any], kind: str
+) -> None:
+    """What an async function gives is a coroutine, which is no answer."""
+
+    async def says_no(_: Request) -> bool:
+        return False
+
+    class Asks:
+        async def __call__(self, _: Request) -> bool:
+            return False
+
+    given: list[Any] = []
+
+    def kept(function: Callable[[Request], Any]) -> Callable[[Request], Any]:
+        def ask(request: Request) -> Any:
+            given.append(function(request))
+            return given[-1]
+
+        return ask
+
+    functions: dict[str, Callable[[Request], Any]] = {
+        "plain": lambda _: False,
+        "lambda-around-async": says_no,
+        "async-call": Asks(),
+    }
+    lux = start(may_count=kept(functions[kind]))
+    page = Request({"type": "http", "headers": [], "app": _shop(lux)})
+    assert lux.tag(page) is None
+    for answer in given:
+        if asyncio.iscoroutine(answer):
+            answer.close()
+
+
+async def test_nothing_of_the_requests_context_goes_along(
+    start: Callable[..., Any],
+) -> None:
+    """Tracing keeps the site's user in the context, and adds it to what httpx sends."""
+    user: ContextVar[str | None] = ContextVar("user", default=None)
+    seen: list[tuple[str, str | None]] = []
+
+    def analytics(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, user.get()))
+        return httpx.Response(204)
+
+    lux = start(transport=httpx.MockTransport(analytics))
+    transport = ASGITransport(app=_shop(lux))
+    user.set("jane@example.com")
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        await browser.get("/_lx/b.js")
+        headers = {"X-Real-IP": "198.51.100.1"}
+        await browser.post("/_lx/e", content=b"{}", headers=headers)
+    assert seen == [("GET", None), ("POST", None)]
+
+
+async def test_starting_afresh_keeps_nothing_of_before(
+    start: Callable[..., Any],
+) -> None:
+    asked = 0
+
+    def analytics(request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        asked += request.method == "GET"
+        return httpx.Response(200, content=b"script", headers=JAVASCRIPT)
+
+    fake = httpx.MockTransport(analytics)
+    lux = start(transport=fake, clock=lambda: 0.0)
+    transport = ASGITransport(app=_shop(lux))
+    headers = {"X-Real-IP": "198.51.100.1"}
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        for _ in range(2):
+            for _ in range(120):
+                post = await browser.post("/_lx/e", content=b"{}", headers=headers)
+                assert post.status_code == 204
+            assert (await browser.get("/_lx/b.js")).content == b"script"
+            lux.connect(FAKE_DSN, fake)
+        lux.connect("")
+        assert (await browser.get("/_lx/b.js")).content == b""
+    assert asked == 2
