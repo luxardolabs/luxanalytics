@@ -52,6 +52,8 @@ MAX_VISITORS_COUNTED = 20_000
 MAX_SENDING = 50
 # Of them, one visitor's line, so that one cannot fill them all.
 MAX_SENDING_EACH = 10
+# How long the site's stop waits for the posts that are under way.
+MAX_CLOSE_SECONDS = 3.0
 
 MAX_SCRIPT_BYTES = 512 * 1024
 # How long a page may wait for the script. httpx limits each read, not the whole.
@@ -143,6 +145,7 @@ class LuxAnalytics:
         self._has_consent = has_consent
         self._now = clock
         self._asking: asyncio.Task[None] | None = None
+        self._under_way: set[asyncio.Task[None]] = set()
         self.connect(dsn, transport)
 
         self.router = APIRouter()
@@ -220,6 +223,13 @@ class LuxAnalytics:
         if self._asking is not None and not self._asking.done():
             self._asking.cancel()
             await asyncio.wait({self._asking})
+        posts = {post for post in self._under_way if not post.done()}
+        if posts:
+            _, late = await asyncio.wait(posts, timeout=MAX_CLOSE_SECONDS)
+            for post in late:
+                post.cancel()
+            if late:
+                await asyncio.wait(late)
         await self._http.aclose()
 
     def _new_client(self) -> httpx.AsyncClient:
@@ -312,12 +322,20 @@ class LuxAnalytics:
         own = sending.get(line, 0)
         if own < MAX_SENDING_EACH and sum(sending.values()) < MAX_SENDING:
             sending[line] = own + 1
-            try:
-                await _apart(self._send(request, body, address))
-            finally:
+            post = _apart(self._send(request, body, address))
+            self._under_way.add(post)
+
+            def over(ended: asyncio.Task[None]) -> None:
+                self._under_way.discard(ended)
                 sending[line] -= 1
                 if not sending[line]:
                     del sending[line]
+
+            # The post ends by itself and holds its place until then, also when the site cancels
+            # this request (the visitor left, or its time is up): cancelled midway, httpx can lose
+            # a connection for good.
+            post.add_done_callback(over)
+            await asyncio.wait({post})
         return Response(status_code=204)
 
     def _over_limit(self, address: str) -> bool:

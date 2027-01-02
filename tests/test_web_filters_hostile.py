@@ -386,7 +386,7 @@ async def test_one_visit_of_large_actions_opens_quickly(
     assert took < 3
 
 
-@pytest.mark.parametrize("year", [NOW.year, 2001])
+@pytest.mark.parametrize("year", [NOW.year, 2004])
 async def test_a_visit_opens_at_the_time_its_list_says(
     dashboard_client: AsyncClient, site: App, year: int
 ) -> None:

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import anyio
 import httpx
 import pytest
 import uvicorn
@@ -797,3 +798,161 @@ async def test_starting_afresh_keeps_nothing_of_before(
         lux.connect("")
         assert (await browser.get("/_lx/b.js")).content == b""
     assert asked == 2
+
+
+# ── a request the site cancels ──
+
+
+class CancelsOnHangUp:
+    """A middleware some sites have: a visitor who left costs no more work."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        queue: asyncio.Queue[Any] = asyncio.Queue()
+        handler = asyncio.create_task(self.app(scope, queue.get, send))
+
+        async def poll() -> None:
+            while True:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    handler.cancel()
+                    return
+                await queue.put(message)
+
+        polling = asyncio.create_task(poll())
+        try:
+            await handler
+        except asyncio.CancelledError:
+            pass
+        finally:
+            polling.cancel()
+
+
+class TimesOut:
+    """A limit on every request."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        try:
+            with anyio.fail_after(0.1):
+                await self.app(scope, receive, send)
+        except TimeoutError:
+            await Response(status_code=504)(scope, receive, send)
+
+
+async def _passes(request: Request, call_next: Any) -> Any:
+    return await call_next(request)
+
+
+@pytest.mark.parametrize("cancels", [None, CancelsOnHangUp, TimesOut])
+async def test_cancelled_requests_lose_no_connection(
+    start: Callable[..., Any], cancels: Any
+) -> None:
+    """One visitor's 110 posts, under the limit of 120, then another visitor's."""
+    arrived: list[str] = []
+
+    async def analytics(request: Request) -> Response:
+        await request.body()
+        arrived.append(request.headers["x-visitor-address"])
+        await asyncio.sleep(0.3)
+        return Response(status_code=204)
+
+    fake = FastAPI()
+    fake.add_api_route("/api/v2/web/1/events", analytics, methods=["POST"])
+    async with _serve(fake) as there:
+        lux = start(f"http://key@127.0.0.1:{there}/api/v2/web/1/events")
+        shop = _shop(lux)
+        shop.add_middleware(BaseHTTPMiddleware, dispatch=_passes)
+        if cancels is not None:
+            shop.add_middleware(cancels)
+        async with _serve(shop) as here:
+
+            async def post(address: str, stays: float) -> None:
+                _, writer = await asyncio.open_connection("127.0.0.1", here)
+                writer.write(
+                    b"POST /_lx/e HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n"
+                    + f"X-Real-IP: {address}\r\n\r\n{{}}".encode()
+                )
+                await writer.drain()
+                await asyncio.sleep(stays)
+                writer.close()
+
+            for _ in range(11):
+                await asyncio.gather(*(post("203.0.113.66", 0.15) for _ in range(10)))
+                await asyncio.sleep(0.25)
+            await asyncio.sleep(0.5)
+            pool = lux._http._transport._pool.connections
+            lost = [c for c in pool if not c.is_idle() and not c.is_closed()]
+            places = dict(lux._sending)
+            await post("198.51.100.1", 1)
+        await lux.close()
+    assert arrived.count("203.0.113.66") >= 90, "control: the posts went out"
+    assert (places, len(lost), "198.51.100.1" in arrived) == ({}, 0, True)
+
+
+async def _cancelled_posts(lux: Any, posts: int) -> None:
+    """Requests from one visitor, each cancelled while its post is under way."""
+    transport = ASGITransport(app=_shop(lux))
+    async with AsyncClient(transport=transport, base_url=ORIGIN) as browser:
+        for _ in range(posts):
+            request = asyncio.create_task(
+                browser.post(
+                    "/_lx/e", content=b"{}", headers={"X-Real-IP": "198.51.100.1"}
+                )
+            )
+            await asyncio.sleep(0.02)
+            request.cancel()
+            await asyncio.wait({request})
+
+
+async def test_a_visitor_who_hangs_up_keeps_the_place_until_the_post_ends(
+    start: Callable[..., Any],
+) -> None:
+    answers = asyncio.Event()
+    begun: list[None] = []
+
+    async def analytics(_: httpx.Request) -> httpx.Response:
+        begun.append(None)
+        await answers.wait()
+        return httpx.Response(204)
+
+    lux = start(transport=httpx.MockTransport(analytics))
+    await _cancelled_posts(lux, 15)
+    assert (len(begun), sum(lux._sending.values())) == (10, 10)
+    answers.set()
+    await lux.close()
+    assert (lux._sending, lux._under_way) == ({}, set())
+
+
+@pytest.mark.parametrize(("takes", "arrives"), [(0.3, True), (60, False)])
+async def test_close_waits_for_the_posts_under_way_but_not_for_long(
+    module: ModuleType,
+    start: Callable[..., Any],
+    monkeypatch: pytest.MonkeyPatch,
+    takes: float,
+    arrives: bool,
+) -> None:
+    monkeypatch.setattr(module, "MAX_CLOSE_SECONDS", 1.0)
+    answered: list[None] = []
+
+    async def analytics(_: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(takes)
+        answered.append(None)
+        return httpx.Response(204)
+
+    lux = start(transport=httpx.MockTransport(analytics))
+    await _cancelled_posts(lux, 1)
+    assert lux._under_way, "control: a post is under way"
+    await asyncio.wait_for(lux.close(), 3)
+    assert (bool(answered), lux._under_way, lux._sending) == (arrives, set(), {})
+    assert lux._http.is_closed
