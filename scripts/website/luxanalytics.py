@@ -307,11 +307,13 @@ class LuxAnalytics:
         except NoMatchFound:
             logger.warning("No page is counted: the router is not in the outermost app")
             return None
-        return Tag(
-            src=src,
-            counted=self._has_consent(request) is True,
-            screen=self._is_screen(request) is True,
-        )
+        screen: object = self._is_screen(request)
+        if not isinstance(screen, bool):
+            # Taken for a no, it would count a kiosk as a person, and nobody would see it.
+            logger.warning("No page is counted: is_screen answers True or False")
+            return None
+        counted = self._has_consent(request) is True
+        return Tag(src=src, counted=counted, screen=screen)
 
     def _outermost(self, request: Request) -> tuple[str, Any]:
         """The prefix a proxy takes off, and the outermost app's routes. Never the prefix of a

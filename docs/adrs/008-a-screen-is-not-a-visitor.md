@@ -16,13 +16,13 @@ What an operator asks of them is another question: how many are on, and what the
 
 **1. The site says which pages are on a screen.** `is_screen` answers for each page, as `may_count` does. Nothing is guessed from a browser or a pattern of use, and a site without screens leaves it out.
 
-**2. A screen makes no page view, visit or visitor.** Its script sends the time each page was up, and nothing else: no clicks, errors, timings or referrer. It is stored under an event name of its own, without a visit, so no figure about people can hold it.
+**2. A screen makes no page view, visit or visitor.** Its script sends the time each page was up: no clicks, errors, timings, referrer, language or screen size. As with every post, the server adds the browser's name and, where it is set up, the approximate location. It is stored under an event name of its own, without a visit, so no figure about people can hold it.
 
-**3. The time is added up in the browser and sent about every 15 minutes,** from one page to the next. A screen that loses its power loses what it had not sent. A machine that slept showed nothing.
+**3. The time is added up in the browser and sent once an hour,** from one page to the next. A screen that loses its power loses what it had not sent. A machine that slept showed nothing.
 
 **4. A screen has the same random id a browser has,** to tell how many there are. It is under the same consent: `has_consent` is asked for it as for any page, and `lxForget()` removes it.
 
-**5. A person's page left open is a visit for each day it is.** A visit ends after 30 idle minutes, or a day after it began, and a page in sight says so every 20 minutes. So a dashboard that stays open for a week is used on seven days.
+**5. `is_screen` answers `True` or `False`.** Any other answer counts nobody and says so in the site's log: taken for a no, it would count a kiosk as a person.
 
 What a site configures: whether it has screens, and which pages are on one.
 
@@ -31,7 +31,8 @@ What a site configures: whether it has screens, and which pages are on one.
 - The Web page has a card for screens: how many were on each day, and the hours each page was shown. Filters pick visits, so the card is hidden while one is set.
 - A screen's events are in the stored daily total of events, and not in its visitors or visits.
 - It needs a LuxAnalytics that knows the `shown` event: an older one refuses the post, and those hours are not counted.
-- The visit's longest day makes more visits of the same use than before. The script's version is 2 from here on.
+- The list of devices, where an operator looks at every app's together, has each screen as one.
+- A dashboard that someone leaves open all day at their desk is a person's page, and is counted as one. One on a wall is a screen, if the site says so.
 
 ## Alternatives considered
 

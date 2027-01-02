@@ -85,7 +85,7 @@ Copy [luxanalytics_head.html](../scripts/website/luxanalytics_head.html) beside 
 
 **A product whose addresses hold ids** names its pages by route instead: with `LuxAnalytics(..., pages_by_route=True)`, `/stations/42/wind` is sent as its route, `/stations/{station_id}/{page}`. A file is `/static/{file}`, and an address no route answers `/{unknown}`. A name holds nothing of the address, so an id, a token or a customer's name in one stays with the site. Campaign tags (`utm_*`) and the site's own host are sent as they are. Behind a prefix, names are without it. Pages the module cannot tell apart are all `/{unknown}`: those of `app.frontend()`, of an app on a host of its own (`app.host()`), and those a middleware serves at another address than their route's, such as `/de/pricing`. Leave it out on a public site, where `/blog/how-to-prune` is what you want to read. See [ADR-007](adrs/007-a-product-names-its-pages-by-route.md).
 
-**A screen with nobody at it,** such as a kiosk or a display on a wall, is no visitor. Where the site has one, give `LuxAnalytics(...)` `is_screen`, a function that answers `True` for a page such a screen asks for. The script then sends only which pages were up and for how long, about every 15 minutes, and the Web page shows them in a card of their own: how many screens were on each day, and the hours of each page. They are in no other figure. `may_count` and `has_consent` are asked for a screen as for any page: its random id needs the same yes, which the person who sets it up can give. See [ADR-008](adrs/008-a-screen-is-not-a-visitor.md).
+**A screen with nobody at it,** such as a kiosk or a display on a wall, is no visitor. Where the site has one, give `LuxAnalytics(...)` `is_screen`, a function that answers `True` for a page such a screen asks for. The script then sends only which pages were up and for how long, once an hour, and the Web page shows them in a card of their own: how many screens were on each day, and the hours of each page. They are no visitors and make no visits. The function answers `True` or `False`: with anything else no page is counted, and the site's log says so. `may_count` and `has_consent` are asked for a screen as for any page: its random id needs the same yes, which the person who sets it up can give. See [ADR-008](adrs/008-a-screen-is-not-a-visitor.md).
 
 Match the admin area by its place in the path, not as a word: `/people/administrator` is a page like any other. Where a page counts or not by who is asking, such as an admin, do not count one that is answered before the site has looked, as some 404s are. A signed-out visitor's page is not one of those.
 
@@ -178,11 +178,14 @@ location = /_lx/e {
 
 Leave it out of admin pages and of any page whose **path** holds a secret (a confirm or sign-in link). Query strings are never sent; paths are.
 
+**A screen with nobody at it,** such as a kiosk, needs `data-lx-screen` on its script tag (and on its `lx-beacon` mark, where there is one): only its pages and their hours are then counted.
+
 **3. Consent.** The beacon keeps two random ids in the visitor's `localStorage`, which in many places needs consent. The site decides: print the tag only for a visitor who agreed. When a visitor agrees on the page they are on, add the tag then, and that page and its referrer are still counted. When a visitor withdraws, call `window.lxForget()`: it removes both ids, every open tab on the same host stops counting, and a page printed before the withdrawal does not start again. On a page without the tag, do the same by hand:
 
 ```js
 localStorage.removeItem("lx_visitor");
 localStorage.removeItem("lx_session");
+localStorage.removeItem("lx_screen");
 localStorage.setItem("lx_withdrawn", "1");
 ```
 
@@ -230,16 +233,17 @@ The visitor's address is looked up in memory. LuxAnalytics neither stores nor lo
 
 `POST /api/v2/web/{project_id}/events` takes one visitor's batch of 1 to 20 events and answers 204 with no body. A site's server also sends the website's key as the Basic user name, with an empty password, and the visitor's address in `X-Visitor-Address` ([ADR-006](adrs/006-a-sites-server-may-speak-for-its-visitors.md)). The schema is in [openapi.json](../openapi.json) (`WebEventBatch`).
 
-| Sent as      | Stored as          | Holds                                                                                                     |
-| ------------ | ------------------ | --------------------------------------------------------------------------------------------------------- |
-| `view`       | `screen_viewed`    | `status` (HTTP, where the browser reports it); on a page load, `referrer_host` and `utm_*`                |
-| `leave`      | `page_left`        | `visible_ms`, `scroll_pct`, and for a page load `ttfb_ms`, `load_ms`, `fcp_ms`, `lcp_ms`, `inp_ms`, `cls` |
-| `link`       | `link_clicked`     | `link_host`, `label`                                                                                      |
-| `download`   | `file_downloaded`  | `file` (the path), `label`                                                                                |
-| `form`       | `form_submitted`   | `label`                                                                                                   |
-| `action`     | `action_performed` | `label`                                                                                                   |
-| `rage_click` | `rage_clicked`     | `element` (such as `button`), `label`                                                                     |
-| `error`      | `script_failed`    | `error_type`, `file` (the script's path, or another site's host), `line`                                  |
+| Sent as      | Stored as          | Holds                                                                                                       |
+| ------------ | ------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `view`       | `screen_viewed`    | `status` (HTTP, where the browser reports it); on a page load, `referrer_host` and `utm_*`                  |
+| `leave`      | `page_left`        | `visible_ms`, `scroll_pct`, and for a page load `ttfb_ms`, `load_ms`, `fcp_ms`, `lcp_ms`, `inp_ms`, `cls`   |
+| `link`       | `link_clicked`     | `link_host`, `label`                                                                                        |
+| `download`   | `file_downloaded`  | `file` (the path), `label`                                                                                  |
+| `form`       | `form_submitted`   | `label`                                                                                                     |
+| `action`     | `action_performed` | `label`                                                                                                     |
+| `rage_click` | `rage_clicked`     | `element` (such as `button`), `label`                                                                       |
+| `error`      | `script_failed`    | `error_type`, `file` (the script's path, or another site's host), `line`                                    |
+| `shown`      | `screen_shown`     | `shown_ms`: how long the page was up on a screen with nobody at it, an hour at most. Stored without a visit |
 
 Every one also holds `screen` (the path), `view_id`, `host` (of the page) and `beacon_version` (rises when a definition changes).
 

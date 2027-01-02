@@ -69,6 +69,11 @@ def _website_visit(visit: Visit) -> WebsiteVisit:
     )
 
 
+def _bucket_key(since: datetime, until: datetime) -> str:
+    key, _ = timeline_bucket(max(math.ceil((until - since) / timedelta(hours=1)), 1))
+    return key
+
+
 def _hours(milliseconds: float) -> float:
     return round(milliseconds / 3_600_000, 1)
 
@@ -134,8 +139,7 @@ class WebAnalyticsCoreService:
             # The buckets fit what is drawn: a range may begin long before the website did.
             until = selection.end - timedelta(microseconds=1)
             since = max(selection.start, first) if selection.start else first
-            hours = math.ceil((until - since) / timedelta(hours=1))
-            key, _ = timeline_bucket(max(hours, 1))
+            key = _bucket_key(since, until)
             counted = await web_crud.timeline(self.db, selection, key)
             return [
                 TimelinePoint(start=start, end=next_bucket(key, start), views=views)
@@ -148,16 +152,20 @@ class WebAnalyticsCoreService:
         with create_service_span(
             "WebAnalyticsCoreService", "screens_shown", app_id=selection.app_id
         ):
-            rows = await web_crud.screens_shown(self.db, selection)
-            days = sorted((row.day, row.screens) for row in rows if row.day)
-            if not days:
+            first = await web_crud.first_shown_at(self.db, selection)
+            if first is None:
                 return None
-            [ever] = [row for row in rows if not row.day and row.path is None]
             until = selection.end - timedelta(microseconds=1)
+            key = _bucket_key(first, until)
+            # A screen is on or not for a day: an hour's count would say less.
+            key = key if key in ("1week", "1month") else "1day"
+            rows = await web_crud.screens_shown(self.db, selection, key)
+            days = sorted((row.day, row.screens) for row in rows if row.day)
+            [ever] = [row for row in rows if not row.day and row.path is None]
             return ScreensShown(
                 screens=ever.screens,
                 hours=_hours(ever.ms),
-                days=filled_timeline(days, "1day", days[0][0], until),
+                days=filled_timeline(days, key, first, until),
                 pages=[
                     (row.path, row.screens, _hours(row.ms)) for row in rows if row.path
                 ],

@@ -660,13 +660,13 @@ class WebCRUD:
         return list((await _read(db, query)).all())
 
     async def screens_shown(
-        self, db: AsyncSession, selection: WebSelection
+        self, db: AsyncSession, selection: WebSelection, bucket_key: str
     ) -> list[Row[Any]]:
-        """(day, path, screens, milliseconds) of the pages on screens with nobody at them: for each
-        day (no path), for each of the PAGES_SHOWN pages longest up (no day), and in all (neither)."""
+        """(bucket, path, screens, milliseconds) of the pages on screens with nobody at them: for each
+        bucket (no path), each of the PAGES_SHOWN pages longest up (no bucket), and in all (neither)."""
         shown = (
             select(
-                bucket_of("1day", Event.received_at).label("day"),
+                bucket_of(bucket_key, Event.received_at).label("day"),
                 func.left(Event.properties["screen"].astext, PATH_LENGTH).label("path"),
                 Event.device_id,
                 number_or_null(Event.properties["shown_ms"].astext).label("ms"),
@@ -697,6 +697,19 @@ class WebCRUD:
         )
         ever = select(no_day, no_path, *figures)
         return list((await _read(db, union_all(days, select(pages), ever))).all())
+
+    async def first_shown_at(
+        self, db: AsyncSession, selection: WebSelection
+    ) -> datetime | None:
+        """When the first page of the range was on a screen with nobody at it."""
+        return await db.scalar(
+            select(func.min(Event.received_at)).where(
+                Event.app_id == selection.app_id,
+                Event.name == SCREEN_SHOWN,
+                *([Event.received_at >= selection.start] if selection.start else []),
+                Event.received_at < selection.end,
+            )
+        )
 
 
 web_crud = WebCRUD()

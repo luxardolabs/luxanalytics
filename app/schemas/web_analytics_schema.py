@@ -107,7 +107,7 @@ class ScreensShown(BaseModel):
 
     screens: int
     hours: float
-    # (the day, the screens on that day), a day with none too.
+    # (the day, or the week or month of a long range; the screens on in it), one with none too.
     days: list[tuple[datetime, int]]
     # (page, screens, hours), the longest shown first.
     pages: list[tuple[str, int, float]]

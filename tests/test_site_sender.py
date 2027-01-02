@@ -1468,16 +1468,24 @@ async def test_luxanalytics_keeps_a_page_by_its_route(
 # ── a screen with nobody at it ──
 
 
-@pytest.mark.parametrize("answer", [True, False, "yes", None])
+@pytest.mark.parametrize(
+    ("answer", "marks", "tags"),
+    [(True, 2, 2), (False, 0, 2), ("yes", 0, 0), (None, 0, 0)],
+)
 def test_a_page_says_that_it_is_on_a_screen(
-    start: Callable[..., Example], answer: object
+    start: Callable[..., Example],
+    caplog: pytest.LogCaptureFixture,
+    answer: object,
+    marks: int,
+    tags: int,
 ) -> None:
+    """A kiosk taken for a person would be counted as one, so an answer that is neither counts nobody."""
     example = start(FAKE_DSN, is_screen=lambda _: answer)
     scope = {"type": "http", "headers": [], "app": _shop(example)}
     printed = Environment(autoescape=True).from_string(HEAD.read_text())
     page = printed.render(luxanalytics_tag=example.tag(Request(scope)))
-    assert page.count(" data-lx-screen>") == (2 if answer is True else 0)
-    assert page.count('"/_lx/b.js"') == 2
+    assert (page.count(" data-lx-screen>"), page.count('"/_lx/b.js"')) == (marks, tags)
+    assert ("is_screen answers True or False" in caplog.text) is (tags == 0)
 
 
 async def test_what_a_screen_shows_is_stored_without_a_visit(

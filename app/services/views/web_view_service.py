@@ -305,14 +305,14 @@ class WebViewService:
         )
         if screens is None:
             return {"screens": None}
-        return {
-            "screens": screens,
-            "screens_chart_config": timeline_chart_config(
-                [day.isoformat() for day, _ in screens.days],
-                [count for _, count in screens.days],
-                "Screens on",
-            ),
-        }
+        chart = timeline_chart_config(
+            [day.isoformat() for day, _ in screens.days],
+            [count for _, count in screens.days],
+            "Screens on",
+        )
+        # A range of one day is one point, which no line shows.
+        chart["data"]["datasets"][0]["pointRadius"] = 3
+        return {"screens": screens, "screens_chart_config": chart}
 
     async def _websites(self) -> list[Context]:
         """Every website with its visits in the range, the most visited first."""

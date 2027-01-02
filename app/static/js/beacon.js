@@ -7,7 +7,7 @@
 // type and place), and two random ids kept in localStorage. Never a query string, fragment, title,
 // cookie, link address or text, anything typed, or an error's message.
 // On a screen with nobody at it (the tag's data-lx-screen: a kiosk, a display on a wall) none of that is
-// sent, only which pages were up and for how long, a few times an hour.
+// sent, only which pages were up and for how long, once an hour.
 // The site prints the script tag only for a visitor it may count. window.lxForget(), for a visitor
 // who withdraws consent, ends the counting, removes the ids and leaves a mark: a page printed before
 // the withdrawal still holds the tag, and Back or a prefetch can start it afterwards. The site
@@ -22,7 +22,7 @@
     // Set by lxIgnore() in the browsers of the site's own people. Consent does not touch it.
     var IGNORE_KEY = 'lx_ignore';
     // Rises when what is measured changes meaning, so stored events can be told apart.
-    var VERSION = 2;
+    var VERSION = 1;
 
     // Defined first, whatever the browser: the site's consent button calls it.
     window.lxForget = function() {
@@ -50,16 +50,15 @@
     var script = document.currentScript;
     if (!script || !navigator.sendBeacon || navigator.webdriver) return;
 
-    // A tag met twice (htmx swaps a body back in, a layout includes it twice) counts once.
-    if (window.lxCounting) return;
-    window.lxCounting = true;
+    // A tag met twice (htmx swaps a body back in, a layout includes it twice) counts once. One that is
+    // not the last one's kind, a screen's after a person's or the reverse, ends that one's counting.
+    var KIND = script.hasAttribute('data-lx-screen') ? 'screen' : 'person';
+    if (window.lxCounting === KIND) return;
+    if (window.lxCounting) document.dispatchEvent(new Event('lx:forget'));
+    window.lxCounting = KIND;
 
     var ENDPOINT = script.src.replace(/b\.js(\?.*)?$/, 'e');
     var SESSION_IDLE_MS = 30 * 60 * 1000;
-    // A page left open is a visit for each day it is. It says that it is in sight before the visit's
-    // idle time is up, or each time would begin another.
-    var SESSION_MOST_MS = 24 * 60 * 60 * 1000;
-    var STILL_OPEN_MS = 20 * 60 * 1000;
     var LONGEST_PATH = 2000;
     var UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
 
@@ -89,6 +88,7 @@
     document.addEventListener('lx:forget', stop);
 
     function stop() {
+        if (stopped) return;
         stopped = true;
         memory = {};
         queue = [];
@@ -119,14 +119,12 @@
         return id;
     }
 
-    // One visit across tabs, ended by 30 idle minutes or a day after it began. Every call is activity.
+    // One visit across tabs, ended by 30 idle minutes. Every call is activity.
     function sessionId() {
         var parts = (read(SESSION_KEY) || '').split('.');
-        var now = Date.now();
-        var began = Number(parts[2] || parts[1]);
-        var fresh = /^[0-9a-f]{32}$/.test(parts[0]) && now - Number(parts[1]) < SESSION_IDLE_MS && now - began < SESSION_MOST_MS;
+        var fresh = /^[0-9a-f]{32}$/.test(parts[0]) && Date.now() - Number(parts[1]) < SESSION_IDLE_MS;
         var id = fresh ? parts[0] : randomId();
-        write(SESSION_KEY, [id, now, fresh ? began : now].join('.'));
+        write(SESSION_KEY, id + '.' + Date.now());
         return id;
     }
 
@@ -150,20 +148,22 @@
         post(waiting[0].session, waiting.map(function(each) { return each.event; }));
     }
 
+    // Whether the browser took it: it refuses one when too much is under way.
     function post(session, events) {
-        var body = JSON.stringify({
+        var body = JSON.stringify(Object.assign({
             visitor_id: visitorId(),
             // False when the browser refuses storage: the next page is then a new visitor.
             visitor_kept: Boolean(stored),
             session_id: session,
             beacon_version: VERSION,
+            events: events
+        }, KIND === 'person' && {
             screen_resolution: screen.width + 'x' + screen.height,
             locale: navigator.language,
-            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-            events: events
-        });
+            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+        }));
         var blob = new Blob([body], { type: 'application/json' });
-        navigator.sendBeacon(ENDPOINT, blob);
+        return navigator.sendBeacon(ENDPOINT, blob);
     }
 
     function newEvent(type) {
@@ -486,19 +486,45 @@
 
     // Its pages can change every few seconds for weeks, so the time each was up is added up in the
     // browser, from one page to the next, and sent together.
-    var SCREEN_MS = 15 * 60 * 1000;
+    var SCREEN_MS = 60 * 60 * 1000;
     var TICK_MS = 60 * 1000;
+    // The server takes no longer time in one event, and windows of one browser add up in one record.
+    var MOST_SHOWN_MS = 60 * 60 * 1000;
+    // A browser lets only so much be under way at once.
+    var MOST_PAGES = 100;
 
     function showing() {
         var path = location.pathname.slice(0, LONGEST_PATH);
-        var since = document.visibilityState === 'visible' ? performance.now() : null;
+        var since = inSight();
+
+        function inSight() {
+            return document.visibilityState === 'visible' ? performance.now() : null;
+        }
 
         function kept() {
             try {
                 var all = JSON.parse(read(SCREEN_KEY));
-                if (all && all.since <= Date.now() && all.pages) return all;
-            } catch { /* not ours: begin again */ }
+                if (all.since <= Date.now() && all.pages.constructor === Object) return all;
+            } catch { /* none yet, or not ours */ }
             return { since: Date.now(), pages: {} };
+        }
+
+        function send(all) {
+            var waiting = [];
+            Object.keys(all.pages).forEach(function(each) {
+                var events = [];
+                for (var left = all.pages[each]; left > 0; left -= MOST_SHOWN_MS) {
+                    events.push({ id: randomId(), type: 'shown', view_id: randomId(), timestamp: new Date().toISOString(), path: each, shown_ms: Math.min(left, MOST_SHOWN_MS) });
+                }
+                waiting.push({ path: each, events: events });
+            });
+            while (waiting.length) {
+                var some = waiting.splice(0, MOST_QUEUED);
+                // What the browser does not take now waits for the next minute.
+                if (!post(randomId(), some.flatMap(function(one) { return one.events; }))) return;
+                some.forEach(function(one) { delete all.pages[one.path]; });
+            }
+            all.since = Date.now();
         }
 
         // `last`: this page is going, and a browser that refuses storage remembers nothing after it.
@@ -510,25 +536,33 @@
                 var shown = Math.min(performance.now() - since, 2 * TICK_MS);
                 all.pages[path] = Math.round((all.pages[path] || 0) + shown);
             }
-            since = document.visibilityState === 'visible' ? performance.now() : null;
+            path = location.pathname.slice(0, LONGEST_PATH);
+            since = inSight();
             visitorId();
-            if (Date.now() - all.since >= SCREEN_MS || (last && !stored)) {
-                var events = Object.keys(all.pages).map(function(each) {
-                    return { id: randomId(), type: 'shown', view_id: randomId(), timestamp: new Date().toISOString(), path: each, shown_ms: all.pages[each] };
-                });
-                while (events.length) post(randomId(), events.splice(0, MOST_QUEUED));
-                all = { since: Date.now(), pages: {} };
-            }
+            if (Date.now() - all.since >= SCREEN_MS || Object.keys(all.pages).length >= MOST_PAGES || (last && !stored)) send(all);
             write(SCREEN_KEY, JSON.stringify(all));
         }
 
         setInterval(safely(function() { add(false); }), TICK_MS);
         document.addEventListener('visibilitychange', safely(function() {
             if (document.visibilityState === 'hidden') add(true);
-            else since = performance.now();
+            else since = inSight();
         }));
         window.addEventListener('pagehide', safely(function() { add(true); since = null; }));
-        window.addEventListener('pageshow', safely(function(event) { if (event.persisted) since = performance.now(); }));
+        window.addEventListener('pageshow', safely(function(event) { if (event.persisted) since = inSight(); }));
+        moved(safely(function() { add(false); }));
+    }
+
+    // HTMX and single-page navigation change the URL without loading a page.
+    function moved(then) {
+        var push = history.pushState;
+        history.pushState = function() {
+            var result = push.apply(this, arguments);
+            // The site's own navigation never fails because of the counting.
+            then('push');
+            return result;
+        };
+        window.addEventListener('popstate', function() { then('popstate'); });
     }
 
     // Between the browser putting this page away whole and showing it again.
@@ -536,16 +570,9 @@
 
     function start() {
         if (forgotten()) return;
-        if (script.hasAttribute('data-lx-screen')) return showing();
+        if (KIND === 'screen') return showing();
         open(true);
         watch();
-        setInterval(safely(function() {
-            if (!view || view.visibleSince === null || forgotten()) return;
-            var another = sessionId() !== view.session;
-            leave();
-            if (another) open(false);
-            else view.visibleSince = performance.now();
-        }), STILL_OPEN_MS);
 
         document.addEventListener('visibilitychange', function() {
             if (document.visibilityState === 'hidden') {
@@ -569,15 +596,7 @@
             if (event.persisted) open(false);
         });
 
-        // HTMX and single-page navigation change the URL without loading a page.
-        var push = history.pushState;
-        history.pushState = function() {
-            var result = push.apply(this, arguments);
-            // The site's own navigation never fails because of the counting.
-            try { navigated('push'); } catch { /* this view is lost */ }
-            return result;
-        };
-        window.addEventListener('popstate', function() { navigated('popstate'); });
+        moved(safely(navigated));
     }
 
     // A page the browser prepares ahead of a click is a view only once it is shown.

@@ -567,7 +567,7 @@ def test_the_beacon_reports_what_a_visitor_did_and_nothing_they_wrote(
     assert _events(batches, "leave")[0]["scroll_pct"] == 100
     # The status is the browser's to report, and not every browser does.
     assert view.get("status") in (404, None)
-    assert {b["beacon_version"] for b in batches} == {2}
+    assert {b["beacon_version"] for b in batches} == {1}
     assert "s3cret" not in json.dumps(batches)
 
 
@@ -1016,30 +1016,45 @@ SCREEN_PAGE = SITE_PAGE.replace(
 ).replace("</button>", '</button><a href="/wall">Wall</a>')
 
 
+def _minutes(batches: list[dict[str, Any]]) -> dict[str, float]:
+    shown: dict[str, float] = {}
+    for event in _events(batches, "shown"):
+        assert event["shown_ms"] <= 3_600_000, "the server takes no longer one"
+        path = event["path"]
+        shown[path] = shown.get(path, 0) + event["shown_ms"] / 60_000
+    return shown
+
+
 def test_a_screen_sends_only_what_it_showed_and_for_how_long(anon_page: Page) -> None:
-    """From page to page, a quarter of an hour together."""
+    """From page to page, and to one the address moves to without a load, an hour together."""
     page = anon_page
     page.clock.install()
     batches = _beacon_site(page, html=SCREEN_PAGE)
     for path in ("/rain", "/wall") * 3:
         page.goto(f"{SITE}{path}")
+        page.clock.run_for(300_000)
         page.get_by_role("button", name="Next").click()
-        page.clock.run_for(120_000)
+        page.clock.run_for(60_000)
     assert batches == []
     with page.expect_response(f"{SITE}/_lx/e"):
-        page.clock.run_for(300_000)
+        page.clock.run_for(1_500_000)
     [batch] = batches
-    assert {(e["type"], e["path"]) for e in batch["events"]} == {
-        ("shown", "/rain"),
-        ("shown", "/wall"),
+    assert set(batch) == {
+        "visitor_id",
+        "visitor_kept",
+        "session_id",
+        "beacon_version",
+        "events",
     }
-    shown = {e["path"]: e["shown_ms"] / 60_000 for e in batch["events"]}
-    assert 5 <= shown["/rain"] <= 7
-    assert 8 <= shown["/wall"] <= 11
+    minutes = _minutes(batches)
+    assert set(minutes) == {"/rain", "/wall", "/second"}
+    assert minutes["/rain"] == pytest.approx(15, abs=1)
+    assert minutes["/wall"] == pytest.approx(15, abs=1)
+    assert minutes["/second"] == pytest.approx(30, abs=2)
     assert "lx_session" not in page.evaluate("Object.keys(localStorage)")
     page.evaluate("window.lxForget()")
     assert page.evaluate("Object.keys(localStorage)") == ["lx_withdrawn"]
-    page.clock.run_for(1_800_000)
+    page.clock.run_for(7_200_000)
     assert len(batches) == 1
 
 
@@ -1052,22 +1067,79 @@ def test_accepting_on_a_screen_starts_it_as_one(anon_page: Page) -> None:
     _answer(page, "analytics-accepted")
     page.wait_for_function("window.lxCounting")
     with page.expect_response(f"{SITE}/_lx/e"):
-        page.clock.run_for(960_000)
+        page.clock.run_for(3_660_000)
     assert {e["type"] for b in batches for e in b["events"]} == {"shown"}
 
 
-def test_a_page_left_open_is_a_visit_for_each_day(anon_page: Page) -> None:
+@pytest.mark.parametrize("slides", [60, 300])
+def test_every_page_of_a_long_playlist_arrives(anon_page: Page, slides: int) -> None:
+    page = anon_page
+    page.clock.install()
+    batches = _beacon_site(page, html=SCREEN_PAGE)
+    name = "a-page-with-a-name-as-long-as-a-shop-or-a-catalog-gives-to-what-it-sells"
+    page.goto(f"{SITE}/first")
+    for n in range(slides):
+        page.evaluate("path => history.pushState({}, '', path)", f"/{name}-{n}")
+        page.clock.run_for(3_600_000 // slides)
+    page.clock.run_for(180_000)
+    page.wait_for_timeout(500)
+    assert len(_minutes(batches)) >= slides
+
+
+def test_windows_of_one_browser_send_times_the_server_takes(anon_page: Page) -> None:
+    page = anon_page
+    page.clock.install()
+    batches = _beacon_site(page, html=SCREEN_PAGE)
+    page.goto(f"{SITE}/wall")
+    page.evaluate(
+        "localStorage.lx_screen = JSON.stringify({since: 0, pages: {'/wall': 5460000}})"
+    )
+    with page.expect_response(f"{SITE}/_lx/e"):
+        page.clock.run_for(61_000)
+    assert _minutes(batches)["/wall"] == pytest.approx(92, abs=1)
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        "x",
+        "null",
+        "7",
+        '{"since":0,"pages":"x"}',
+        '{"since":0,"pages":[]}',
+        '{"since":9e15,"pages":{}}',
+    ],
+)
+def test_a_screen_goes_on_after_a_record_that_is_not_its_own(
+    anon_page: Page, kept: str
+) -> None:
+    page = anon_page
+    page.clock.install()
+    batches = _beacon_site(page, html=SCREEN_PAGE)
+    page.goto(f"{SITE}/wall")
+    page.evaluate("kept => { localStorage.lx_screen = kept }", kept)
+    page.clock.run_for(3_780_000)
+    page.wait_for_timeout(200)
+    assert _minutes(batches)["/wall"] > 55
+
+
+def test_a_screen_reached_without_a_load_ends_the_persons_counting(
+    anon_page: Page,
+) -> None:
+    """Staff sign in, and a swap brings the wall's page with its tag."""
     page = anon_page
     page.clock.install()
     batches = _beacon_site(page)
     with page.expect_response(f"{SITE}/_lx/e"):
-        page.goto(f"{SITE}/first")
-    for _ in range(3 * 24 * 2):
-        page.clock.run_for(1_800_000)
-    page.wait_for_timeout(200)
-    views = _events(batches, "view")
-    assert 3 <= len(views) <= 4
-    assert len({b["session_id"] for b in batches}) == len(views)
-    hours = sum(e["visible_ms"] for e in _events(batches, "leave")) / 3_600_000
-    assert 71 <= hours <= 72.1
-    assert all(e["visible_ms"] <= 1_200_100 for e in _events(batches, "leave"))
+        page.goto(f"{SITE}/login")
+    page.evaluate(
+        """() => { const tag = document.createElement('script');
+        tag.src = '/_lx/b.js'; tag.setAttribute('data-lx-screen', '');
+        document.head.append(tag); }"""
+    )
+    page.wait_for_function("window.lxCounting === 'screen'")
+    page.evaluate("history.pushState({}, '', '/wall')")
+    with page.expect_response(lambda r: '"shown"' in (r.request.post_data or "")):
+        page.clock.run_for(3_720_000)
+    assert [e["path"] for e in _events(batches, "view")] == ["/login"]
+    assert _events(batches, "leave") == []
